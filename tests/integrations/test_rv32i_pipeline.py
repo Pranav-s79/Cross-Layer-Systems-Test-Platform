@@ -13,7 +13,7 @@ from crosslayer.core.adapters import Artifact, RunContext
 from crosslayer.core.contracts.evaluator import evaluate_contracts
 from crosslayer.core.diagnosis import localize
 from crosslayer.core.errors import AdapterError, ConfigError
-from crosslayer.core.orchestrator import ExperimentRunner
+from crosslayer.core.orchestrator import ExperimentRunner, load_experiment
 from crosslayer.core.orchestrator.experiment import parse_experiment
 from crosslayer.core.telemetry import read_events_jsonl
 from crosslayer.core.verdict import Verdict
@@ -241,7 +241,7 @@ def test_pipeline_profile_declares_includes_top_images_and_pipeline():
     assert {m.target_subsystem for m in profile.mutants.values() if m.model_fault in PIPELINE_FAULTS} == {"hazard"}
     summary = profile.summary()
     assert summary["top"] == "tb" and summary["pipeline"]["bypass_window"] == 2
-    assert "top" not in load_profile("picorv32").summary()  # unchanged for profiles without the keys
+    assert "top" not in load_profile("femtorv32-quark").summary()  # unchanged for profiles without the keys
 
 
 def _copy(tmp_path: Path, **changes) -> Path:
@@ -344,3 +344,19 @@ def test_wait_states_stretch_the_pipeline_clock_without_changing_results(tmp_pat
     result = _run(tmp_path, "rvfi", [{"name": "mem_wait_states", "params": {"cycles": 3}}])
     failing = {r.contract.id for r in result.results if r.verdict is Verdict.FAIL}
     assert failing == {"rv32i.cpi_budget"}
+
+
+@pytest.mark.skipif(not HAS_ICARUS, reason="Icarus Verilog is not installed")
+@pytest.mark.parametrize("seed", [1, 5, 10])
+@pytest.mark.parametrize("fault", sorted(PIPELINE_FAULTS))
+def test_hazard_sweep_seeds_diverge_where_the_model_predicts(tmp_path: Path, fault: str, seed: int):
+    """The sweeps assert only that each seed FAILs; this checks where, on a sample of them."""
+    experiments = Path(__file__).resolve().parents[2] / "experiments" / "rv32i-pipeline"
+    experiment = load_experiment(experiments / f"hazard_{fault}.yaml").with_seed(seed)
+    result = ExperimentRunner(tmp_path / "runs").run(experiment)
+    events = read_events_jsonl(result.bundle_dir / "normalized_events.jsonl")
+    first = next(e.attributes["rv.order"] for e in events if e.event_type == "cpu.retire" and any(
+        e.attributes[f"rv.{f}"] != e.attributes[f"rv.ref_{f}"] for f in FIELDS))
+    image = assemble(generate(seed, instructions=300, mix="hazards")).image()
+    clean, faulty = Model(image).run(LIMIT).retires, Model(image, faults={fault}).run(LIMIT).retires
+    assert first == first_divergence(clean, faulty)

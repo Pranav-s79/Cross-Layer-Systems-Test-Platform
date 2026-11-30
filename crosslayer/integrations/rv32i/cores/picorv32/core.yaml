@@ -9,6 +9,7 @@ isa: rv32i
 trace: [rvfi, commit-log, vcd-signals]   # the first is the default; see parameters.trace
 testbench: tb.v
 sources: [picorv32.v]
+top: tb                    # picorv32.v also defines AXI and Wishbone wrappers
 defines: [RISCV_FORMAL]
 clock_period_ns: 10
 provenance:
@@ -95,3 +96,37 @@ mutants:
       - file: picorv32.v
         find: "mem_la_wstrb = 4'b0001 << reg_op1[1:0];"
         replace: "mem_la_wstrb = 4'b0001;"
+
+# Where automatic mutants come from (crosslayer mutate): source spans between
+# two unique texts, labeled with the subsystem the code implements. Spans with
+# no subsystem are mutated but not used to score localization, because several
+# units share them (state machines, pipeline registers, result muxes). Code
+# for features this configuration disables, trace and debug code, and
+# declarations are left out.
+mutation_regions:
+  - {file: picorv32.v, from: "assign mem_xfer = (mem_valid", to: "assign mem_la_addr ="}
+  - {file: picorv32.v, from: "assign mem_la_addr =", to: "assign mem_rdata_latched_noshuffle"}
+  - {file: picorv32.v, from: "assign mem_rdata_latched_noshuffle", to: "assign mem_rdata_latched = COMPRESSED_ISA"}
+  - {file: picorv32.v, from: "case (mem_wordsize)", to: "if (mem_xfer) begin\n\t\t\tmem_rdata_q", subsystem: lsu}
+  - {file: picorv32.v, from: "if (mem_xfer) begin\n\t\t\tmem_rdata_q", to: "if (COMPRESSED_ISA && mem_done && (mem_do_prefetch"}
+  - {file: picorv32.v, from: "if (!resetn || trap) begin\n\t\t\tif (!resetn)", to: "if (clear_prefetched_high_word)\n"}
+  - {file: picorv32.v, from: "is_lui_auipc_jal <= |{", to: "decoded_rs1[regindex_bits-1] <= 1; // instr_getq", subsystem: decoder}
+  - {file: picorv32.v, from: "instr_beq   <= is_beq_bne", to: "instr_rdcycle  <= ((", subsystem: decoder}
+  - {file: picorv32.v, from: "instr_ecall_ebreak <= ((", to: "instr_fence <= (mem", subsystem: decoder}
+  - {file: picorv32.v, from: "is_slli_srli_srai <= is_alu_reg_imm", to: "is_lui_auipc_jal_jalr_addi_add_sub <= 0;", subsystem: decoder}
+  - {file: picorv32.v, from: "is_lui_auipc_jal_jalr_addi_add_sub <= 0;", to: "// Main State Machine", subsystem: decoder}
+  - {file: picorv32.v, from: "assign next_pc = latched_store", to: "reg [3:0] pcpi_timeout_counter;", subsystem: fetch}
+  - {file: picorv32.v, from: "alu_add_sub = instr_sub ? reg_op1 - reg_op2 : reg_op1 + reg_op2;", to: "`ifdef RISCV_FORMAL_BLACKBOX_ALU", subsystem: alu}
+  - {file: picorv32.v, from: "cpuregs_write = 0;", to: "assign launch_next_insn", subsystem: regfile}
+  - {file: picorv32.v, from: "assign launch_next_insn", to: "if (WITH_PCPI && CATCH_ILLINSN) begin\n"}
+  - {file: picorv32.v, from: "decoder_trigger <= mem_do_rinst && mem_done;", to: "trace_valid <= 0;\n\n\t\tif (!ENABLE_TRACE)"}
+  - {file: picorv32.v, from: "mem_do_rinst <= !decoder_trigger", to: "if (ENABLE_TRACE && latched_trace) begin", subsystem: fetch}
+  - {file: picorv32.v, from: "reg_pc <= current_pc;\n", to: "if (ENABLE_IRQ && ((decoder_trigger", subsystem: fetch}
+  - {file: picorv32.v, from: "irq_delay <= irq_active;", to: "reg_op1 <= 'bx;\n", subsystem: fetch}
+  - {file: picorv32.v, from: "is_lui_auipc_jal: begin", to: "ENABLE_IRQ && ENABLE_IRQ_QREGS && instr_getq: begin"}
+  - {file: picorv32.v, from: "is_lb_lh_lw_lbu_lhu && !instr_trap: begin", to: "WITH_PCPI && instr_trap: begin"}
+  - {file: picorv32.v, from: "reg_out <= reg_pc + decoded_imm;", to: "cpu_state_shift: begin", subsystem: alu, interface: branch_decision}
+  - {file: picorv32.v, from: "cpu_state_shift: begin", to: "cpu_state_stmem: begin", subsystem: alu}
+  - {file: picorv32.v, from: "cpu_state_stmem: begin", to: "next_irq_pending = next_irq_pending | irq;", subsystem: lsu}
+  - {file: picorv32.v, from: "if (CATCH_MISALIGN && resetn && (mem_do_rdata", to: "if (!CATCH_ILLINSN && decoder_trigger_q", subsystem: core}
+  - {file: picorv32.v, from: "if (!resetn || mem_done) begin", to: "irq_pending <= next_irq_pending & ~MASKED_IRQ;"}

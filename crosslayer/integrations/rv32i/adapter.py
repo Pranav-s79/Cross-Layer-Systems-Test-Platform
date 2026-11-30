@@ -19,7 +19,9 @@ still needed so the reference model can run.
 from __future__ import annotations
 
 import difflib
+import hashlib
 import json
+import re
 import shutil
 from dataclasses import replace
 from pathlib import Path
@@ -36,6 +38,7 @@ from crosslayer.core.adapters.base import (
     FaultRequest,
     FaultSpec,
     InterfaceSpec,
+    MutantSpec,
     NormalizationResult,
     ParseDiagnostic,
     RunContext,
@@ -48,7 +51,7 @@ from crosslayer.core.errors import AdapterError, ConfigError
 from crosslayer.core.orchestrator.process import run_process
 from crosslayer.core.telemetry.events import NormalizedEvent, Severity
 from crosslayer.core.telemetry.store import order_events
-from crosslayer.integrations.rv32i import simcache
+from crosslayer.integrations.rv32i import mutate, simcache
 from crosslayer.integrations.rv32i.asm import AsmError, Program, assemble
 from crosslayer.integrations.rv32i.iss import (
     ACCESS_BYTES,
@@ -144,9 +147,41 @@ WAIT_STATES_FAULT = FaultSpec(
 """Applies to every core: it is a testbench plusarg, not an RTL edit."""
 
 
+MUTATION_FAULT = FaultSpec(
+    "rtl_mutation", "One automatic RTL mutant (see `crosslayer mutate --list`); the ground truth names where it is.",
+    target_subsystem="core", parameters={"id": "mutant id, e.g. core.v:120:14:rel"},
+)
+_VVP_LABEL_RE = re.compile(r"(?<!\w)(?:[vo]|[A-Z]{1,3}_)(?:0x)?[0-9a-f]{8,16}(?:_[0-9]+)*\b")
+
+
+def _fingerprint(image: Path) -> str:
+    """Hash of a compiled simulation that two compiles of one design share.
+
+    Icarus names nodes after heap addresses, so they are renumbered in order
+    of first appearance. A mutant whose fingerprint equals the original's
+    compiled to the same netlist and cannot behave differently. Labels start
+    with ``v``, ``o``, or capitals and an underscore, which no constant contains
+    (``C4<01xz>``), so a changed constant is never renamed away."""
+    names: dict[str, str] = {}
+    text = image.read_text(encoding="utf-8", errors="replace")
+    return hashlib.sha256(
+        _VVP_LABEL_RE.sub(lambda m: names.setdefault(m[0], f"n{len(names)}"), text).encode()).hexdigest()[:32]
+
+
 def _load(core: str, base_dir: Path | None = None) -> CoreProfile:
     return load_profile(core, base_dir, subsystems=SUBSYSTEMS, interfaces={i.name for i in INTERFACES},
                         model_faults=MODEL_FAULTS)
+
+
+def _mutations(profile: CoreProfile) -> list[mutate.Mutation]:
+    out: list[mutate.Mutation] = []
+    for name in profile.sources:
+        try:
+            out += mutate.generate(name, profile.file(name).read_text(encoding="utf-8"), profile.regions,
+                                   profile.defines)
+        except mutate.RegionError as exc:
+            raise ConfigError(str(exc), location=f"{profile.path}: mutation_regions") from None
+    return out
 
 
 def _mutant_faults(profile: CoreProfile) -> list[FaultSpec]:
@@ -230,13 +265,22 @@ class Rv32iAdapter(SystemAdapter):
         for core in builtin_cores():
             for spec in _mutant_faults(_load(core)):
                 specs.setdefault(spec.name, spec)
-        return [*specs.values(), WAIT_STATES_FAULT]
+        return [*specs.values(), WAIT_STATES_FAULT, MUTATION_FAULT]
 
     def faults_for(self, parameters: Mapping[str, Any], base_dir: Path) -> list[FaultSpec]:
         """Mutants of the selected core only, plus the timing fault."""
         profile = _load(parameters.get("core", DEFAULT_CORE), base_dir)
         _trace_name(profile, parameters.get("trace"))  # an unsupported trace fails at plan time
-        return [*_mutant_faults(profile), WAIT_STATES_FAULT]
+        return [*_mutant_faults(profile), WAIT_STATES_FAULT, *([MUTATION_FAULT] if profile.regions else [])]
+
+    def mutants(self, parameters: Mapping[str, Any], base_dir: Path) -> list[MutantSpec]:
+        """Every automatic mutant of the selected core's ``mutation_regions``."""
+        profile = _load(parameters.get("core", DEFAULT_CORE), base_dir)
+        return [
+            MutantSpec(m.id, m.operator, m.description, FaultRequest(MUTATION_FAULT.name, {"id": m.id}), m.file, m.line,
+                       m.column, m.original, m.replacement, m.source_line, m.subsystem or None, m.interface)
+            for m in _mutations(profile)
+        ]
 
     def contracts(self) -> list[BoundaryContract]:
         return load_contracts_file(CONTRACTS_PATH)
@@ -300,6 +344,10 @@ class Rv32iAdapter(SystemAdapter):
 
     def validate_faults(self, faults: Sequence[FaultRequest]) -> None:
         for fault in faults:
+            if fault.name == MUTATION_FAULT.name:
+                if not isinstance(fault.params.get("id"), str):
+                    raise ConfigError("is required", location=f"faults.{fault.name}.id")
+                continue
             for param, value in fault.params.items():
                 cycles = _positive_int(value, f"faults.{fault.name}.{param}")
                 if cycles > 100:
@@ -373,6 +421,13 @@ class Rv32iAdapter(SystemAdapter):
             texts, mutant_defines = apply_mutants(profile, applied)
         except ConfigError as exc:
             raise AdapterError(str(exc)) from None
+        for fault in ctx.faults:
+            if fault.name == MUTATION_FAULT.name:
+                found = {m.id: m for m in _mutations(profile)}.get(fault.params["id"])
+                if found is None:
+                    raise AdapterError(f"core {profile.name!r} has no mutant {fault.params['id']!r}")
+                texts[found.file] = mutate.apply(texts[found.file], found)
+                applied.append(found.id)
         diff_lines: list[str] = []
         compiled: list[tuple[str, str]] = []
         for name in (profile.testbench, *profile.sources, *profile.includes):
@@ -401,6 +456,7 @@ class Rv32iAdapter(SystemAdapter):
         details["compile_cache"] = {"key": key[:16], "hit": False}
         if simcache.fetch(key, ctx.work_dir / "sim.vvp"):
             details["compile_cache"]["hit"] = True
+            details["fingerprint"] = _fingerprint(ctx.work_dir / "sim.vvp")
             return BuildResult(ok=True, details=details)
         stdout_log = ctx.work_dir / "iverilog.stdout.log"
         stderr_log = ctx.work_dir / "iverilog.stderr.log"
@@ -421,6 +477,7 @@ class Rv32iAdapter(SystemAdapter):
             details["log"] = "\n".join(logs)
             return BuildResult(ok=False, details=details)
         simcache.store(key, ctx.work_dir / "sim.vvp")
+        details["fingerprint"] = _fingerprint(ctx.work_dir / "sim.vvp")
         return BuildResult(ok=True, details=details)
 
     def execute(self, ctx: RunContext) -> ExecutionResult:

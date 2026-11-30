@@ -152,3 +152,33 @@ mutants:
       - file: pipeline6.v
         find: "(EM_addr[0] ? 4'b1000 : 4'b0100) :\n\t\t                (EM_addr[0] ? 4'b0010 : 4'b0001)"
         replace: "(4'b0001) :\n\t\t                (4'b0001)"
+
+# Where automatic mutants come from (crosslayer mutate): source spans between
+# two unique texts, labeled with the subsystem the code implements. Spans with
+# no subsystem are mutated but not used to score localization, because several
+# units share them (state machines, pipeline registers, result muxes). Code
+# for features this configuration disables, trace and debug code, and
+# declarations are left out.
+mutation_regions:
+  - {file: pipeline6.v, from: "/* The 10 \"recognizers\"", to: "function readsRs1;", subsystem: decoder}
+  - {file: pipeline6.v, from: "function readsRs1;", to: "reg [63:0] cycle;", subsystem: hazard, interface: pipeline_control}
+  - {file: pipeline6.v, from: "if(!F_stall) begin", to: "// Cannot write NOP to FD_instr", subsystem: fetch}
+  - {file: pipeline6.v, from: "FD_nop <= D_flush", to: "if(!resetn) begin\n\t F_PC <= 0;", subsystem: hazard, interface: pipeline_control}
+  - {file: pipeline6.v, from: "if(!D_stall) begin", to: "if(wbEnable) begin", subsystem: hazard, interface: pipeline_control}
+  - {file: pipeline6.v, from: "if(wbEnable) begin", to: "reg [31:0] DE_PC;", subsystem: regfile}
+  - {file: pipeline6.v, from: "wire [31:0] DE_rs1 =", to: "/*** E: Execute ***/", subsystem: regfile, interface: operand_read}
+  - {file: pipeline6.v, from: "wire E_M_fwd_rs1 =", to: "/*********** the ALU ***", subsystem: hazard, interface: bypass}
+  - {file: pipeline6.v, from: "wire [31:0] E_aluIn1 =", to: "reg E_takeBranch;", subsystem: alu}
+  - {file: pipeline6.v, from: "reg E_takeBranch;", to: "wire [31:0] E_JumpOrBranchAddr =", subsystem: alu, interface: branch_decision}
+  - {file: pipeline6.v, from: "wire [31:0] E_JumpOrBranchAddr =", to: "wire [31:0] E_result =", subsystem: decoder, interface: jump_target}
+  - {file: pipeline6.v, from: "wire [31:0] E_result =", to: "EM_PC      <= DE_PC;", subsystem: alu, interface: writeback}
+  - {file: pipeline6.v, from: "EM_PC      <= DE_PC;", to: "EM_addr    <= isStore(DE_instr)"}
+  - {file: pipeline6.v, from: "EM_addr    <= isStore(DE_instr)", to: "assign halt = resetn", subsystem: lsu}
+  - {file: pipeline6.v, from: "assign halt = resetn", to: "reg [31:0] EM_PC;", subsystem: core}
+  - {file: pipeline6.v, from: "wire [2:0] M_funct3", to: "reg [31:0] DATARAM", subsystem: lsu, interface: data_bus}
+  - {file: pipeline6.v, from: "MW_Mdata <= DATARAM", to: "$readmemh(\"DATARAM.hex\"", subsystem: memory}
+  - {file: pipeline6.v, from: "MW_PC        <= EM_PC;", to: "case(csrId(EM_instr))"}
+  - {file: pipeline6.v, from: "wire [2:0] W_funct3", to: "assign wbData =", subsystem: lsu, interface: load_data}
+  - {file: pipeline6.v, from: "assign wbData =", to: "assign wbEnable ="}
+  - {file: pipeline6.v, from: "assign wbEnable =", to: "assign jumpOrBranchAddress =", subsystem: regfile}
+  - {file: pipeline6.v, from: "wire rs1Hazard =", to: "if(halt) $finish();", subsystem: hazard, interface: pipeline_control}

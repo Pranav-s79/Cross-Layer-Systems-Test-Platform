@@ -1,0 +1,12 @@
+# yaml-language-server: $schema=../../schemas/mutation.schema.json
+schema_version: 1
+name: rv32i-picorv32
+description: >
+  Automatic RTL mutants of PicoRV32, one at a time, against its self-test and
+  seeded random programs. Multi-cycle, RVFI trace.
+battery:
+  - {id: selftest, path: ../rv32i/baseline.yaml}
+  - {id: random, path: ../rv32i/random_programs.yaml, seeds: {count: 4}}
+parameters: {max_cycles: 20000}   # the cheapest limit every unmodified run fits in
+timeout_s: 30
+seed: 1

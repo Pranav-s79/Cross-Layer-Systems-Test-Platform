@@ -1,0 +1,13 @@
+# yaml-language-server: $schema=../../schemas/mutation.schema.json
+schema_version: 1
+name: rv32i-pipeline
+description: >
+  Automatic RTL mutants of the five-stage pipeline, one at a time, against its self-test and
+  seeded random programs. Adds hazard-heavy random programs.
+battery:
+  - {id: selftest, path: ../rv32i-pipeline/baseline.yaml}
+  - {id: random, path: ../rv32i-pipeline/random_programs.yaml, seeds: {count: 2}}
+  - {id: hazards, path: ../rv32i-pipeline/hazard_programs.yaml, seeds: {count: 2}}
+parameters: {max_cycles: 20000}   # the cheapest limit every unmodified run fits in
+timeout_s: 30
+seed: 1

@@ -1,0 +1,12 @@
+# yaml-language-server: $schema=../../schemas/mutation.schema.json
+schema_version: 1
+name: rv32i-quark
+description: >
+  Automatic RTL mutants of FemtoRV32 Quark, one at a time, against its self-test and
+  seeded random programs. Multi-cycle, no RVFI (waveform trace).
+battery:
+  - {id: selftest, path: ../rv32i-quark/baseline.yaml}
+  - {id: random, path: ../rv32i-quark/random_programs.yaml, seeds: {count: 4}}
+parameters: {max_cycles: 20000}   # the cheapest limit every unmodified run fits in
+timeout_s: 30
+seed: 1

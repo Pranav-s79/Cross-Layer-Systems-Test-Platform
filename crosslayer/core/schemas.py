@@ -229,6 +229,56 @@ def contract_tests_schema() -> dict[str, Any]:
     })
 
 
+_SEEDS = {
+    "description": "Run once per seed (ids become <id>@<seed>): a list, or {count, start}",
+    "oneOf": [
+        {"type": "array", "items": {"type": "integer", "minimum": 0}, "minItems": 1,
+         "maxItems": 1000, "uniqueItems": True},
+        {"type": "object", "additionalProperties": False, "required": ["count"],
+         "properties": {"count": {"type": "integer", "minimum": 1, "maximum": 1000},
+                        "start": {"type": "integer", "minimum": 0}}},
+    ],
+}
+
+
+def mutation_schema() -> dict[str, Any]:
+    item = {
+        "type": "object", "additionalProperties": False, "required": ["id", "path"],
+        "properties": {
+            "id": {"type": "string", "pattern": r"^[a-z0-9][a-z0-9_-]*$"},
+            "path": {**_STR, "description": "Experiment file, relative to the campaign; it must pass unmutated"},
+            "seeds": _SEEDS,
+        },
+    }
+    equivalent = {
+        "type": "object", "additionalProperties": False, "required": ["id", "line", "reason"],
+        "properties": {
+            "id": {**_STR, "description": "Mutant id, from the campaign's results.json or `crosslayer mutate --list`"},
+            "line": {**_STR, "description": "The reviewed source line; the entry is stale if it changes"},
+            "reason": {**_STR, "description": "Why no experiment of this kind can detect it"},
+        },
+    }
+    return _document("mutation", "CrossLayer mutation campaign", {
+        "type": "object",
+        "additionalProperties": False,
+        "required": ["schema_version", "name", "battery"],
+        "properties": {
+            "schema_version": {"const": 1},
+            "name": _STR,
+            "description": _OPT_TEXT,
+            "battery": {"type": "array", "items": item, "minItems": 1,
+                        "description": "Experiments on the unmodified system, run in order until one detects the mutant"},
+            "parameters": {"type": "object", "description": "Overrides merged into every battery experiment"},
+            "timeout_s": {"type": "number", "exclusiveMinimum": 0},
+            "sample": {"type": ["integer", "null"], "minimum": 1, "description": "Run a seeded random subset"},
+            "seed": {"type": ["integer", "null"], "minimum": 0},
+            "operators": {"type": ["array", "null"], "items": {"type": "string"}, "minItems": 1},
+            "diagnose": {"type": "boolean", "description": "Run guided follow-ups on every localized kill"},
+            "equivalent": {"type": ["array", "null"], "items": equivalent},
+        },
+    })
+
+
 def suite_schema() -> dict[str, Any]:
     entry = {
         "type": "object",
@@ -240,16 +290,7 @@ def suite_schema() -> dict[str, Any]:
             "expect": {"enum": ["pass", "fail", "inconclusive", "skipped", "error"],
                        "description": "Verdict this experiment should produce (default pass)"},
             "depends_on": _STR_OR_LIST,
-            "seeds": {
-                "description": "Run once per seed (ids become <id>@<seed>): a list, or {count, start}",
-                "oneOf": [
-                    {"type": "array", "items": {"type": "integer", "minimum": 0}, "minItems": 1,
-                     "maxItems": 1000, "uniqueItems": True},
-                    {"type": "object", "additionalProperties": False, "required": ["count"],
-                     "properties": {"count": {"type": "integer", "minimum": 1, "maximum": 1000},
-                                    "start": {"type": "integer", "minimum": 0}}},
-                ],
-            },
+            "seeds": _SEEDS,
         },
     }
     return _document("suite", "CrossLayer experiment suite", {
@@ -270,4 +311,5 @@ SCHEMAS: dict[str, Callable[[], dict[str, Any]]] = {
     "experiment": experiment_schema,
     "contract-tests": contract_tests_schema,
     "suite": suite_schema,
+    "mutation": mutation_schema,
 }

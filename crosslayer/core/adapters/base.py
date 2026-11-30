@@ -141,6 +141,28 @@ class FaultRequest:
 
 
 @dataclass(frozen=True)
+class MutantSpec:
+    """One small automatic fault an adapter can inject, for mutation testing."""
+
+    id: str
+    """Stable while the source is unchanged, for example ``core.v:12:7:rel``."""
+    operator: str
+    description: str
+    fault: FaultRequest
+    """What to inject: a fault the adapter accepts for this configuration."""
+    file: str
+    line: int
+    column: int
+    original: str
+    replacement: str
+    source_line: str
+    """The unmutated source line, stripped."""
+    subsystem: str | None = None
+    """Ground truth for localization; None where ownership is ambiguous."""
+    interface: str | None = None
+
+
+@dataclass(frozen=True)
 class Artifact:
     """A raw file produced by the system under test, stored in the bundle."""
 
@@ -280,6 +302,16 @@ class SystemAdapter(ABC):
         validate contracts against ``describe()``, the full catalog.
         """
         return self.describe()
+
+    def mutants(self, parameters: Mapping[str, Any], base_dir: Path) -> list[MutantSpec]:
+        """Every small automatic fault that can be injected into this
+        configuration, in a stable order; none by default. ``crosslayer
+        mutate`` injects them one at a time to measure how many a battery of
+        experiments catches (``crosslayer.core.mutation``). A build that
+        reports ``details["fingerprint"]`` lets it recognize mutants that
+        build to exactly the original artifact.
+        """
+        return []
 
     def diagnostic_actions(self, parameters: Mapping[str, Any], base_dir: Path) -> list[DiagnosticAction]:
         """Follow-up experiment variants for one configuration; none by default.

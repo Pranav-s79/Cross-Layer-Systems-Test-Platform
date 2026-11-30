@@ -21,6 +21,7 @@ from typing import Any, Collection, Mapping
 
 from crosslayer.core.errors import ConfigError
 from crosslayer.core.yamlio import YAMLError, load_yaml
+from crosslayer.integrations.rv32i.mutate import Region
 from crosslayer.integrations.rv32i.traces import RETIRE_FIELDS, TRACE_FORMATS
 
 CORES_DIR = Path(__file__).resolve().parent / "cores"
@@ -37,7 +38,9 @@ MAX_IMAGE_WORDS = 1 << 20
 _TOP_KEYS = {
     "schema_version", "name", "description", "isa", "trace", "testbench", "sources", "includes", "top",
     "memory_images", "defines", "clock_period_ns", "pipeline", "provenance", "signals", "mutants",
+    "mutation_regions",
 }
+_REGION_KEYS = {"file", "from", "to", "subsystem", "interface"}
 _PIPELINE_KEYS = {"stages", "bypass_window"}
 _SIGNAL_KEYS = {"clock", "valid", "fields"}
 _SIGNAL_NAME_RE = re.compile(r"^[A-Za-z_][\w$]*(\.[A-Za-z_][\w$]*)*$")
@@ -87,6 +90,9 @@ class CoreProfile:
     memory_images: Mapping[str, int] = field(default_factory=dict)
     """File name -> memory depth in words: the program image is written under
     each name, zero-padded to that depth, for RTL that loads its own memory."""
+    regions: tuple[Region, ...] = ()
+    """Source spans automatic mutants come from, labeled with the subsystem they
+    implement ("" where ownership is ambiguous: mutated, but not localized)."""
     pipeline: Mapping[str, int] | None = None
     """For a pipelined core: ``stages`` and ``bypass_window`` (how many of the
     previous instructions' results can reach execute by forwarding). None for a
@@ -263,7 +269,35 @@ def _load_profile(
         testbench=testbench, sources=tuple(sources), defines=tuple(defines), clock_period_ns=period,
         provenance=provenance, mutants=mutants, signals=signals, includes=tuple(includes), top=top,
         memory_images=memory_images, pipeline=pipeline,
+        regions=_regions(doc.get("mutation_regions") or [], f"{where}: mutation_regions", sources, subsystems,
+                         interfaces),
     )
+
+
+def _regions(value: Any, loc: str, sources: list[str], subsystems: Collection[str],
+             interfaces: Collection[str]) -> tuple[Region, ...]:
+    if not isinstance(value, list):
+        raise ConfigError("must be a list", location=loc)
+    out = []
+    for i, raw in enumerate(value):
+        rloc = f"{loc}[{i}]"
+        if not isinstance(raw, dict):
+            raise ConfigError("must be a mapping with file, from and to", location=rloc)
+        _keys(raw, _REGION_KEYS, rloc)
+        file = _str(raw.get("file"), f"{rloc}.file")
+        if file not in sources:
+            raise ConfigError(f"must name one of the core's sources {sources}", location=f"{rloc}.file")
+        subsystem, interface = raw.get("subsystem"), raw.get("interface")
+        if subsystem is not None and (not isinstance(subsystem, str) or (subsystems and subsystem not in subsystems)):
+            raise ConfigError(f"unknown subsystem {subsystem!r} (adapter declares {sorted(subsystems)})",
+                              location=f"{rloc}.subsystem")
+        if interface is not None and (subsystem is None or not isinstance(interface, str)
+                                      or (interfaces and interface not in interfaces)):
+            raise ConfigError(f"unknown interface {interface!r}, or given without a subsystem",
+                              location=f"{rloc}.interface")
+        out.append(Region(file, _str(raw.get("from"), f"{rloc}.from"), _str(raw.get("to"), f"{rloc}.to"),
+                          subsystem or "", interface))
+    return tuple(out)
 
 
 def _pipeline(value: Any, loc: str) -> dict[str, int]:

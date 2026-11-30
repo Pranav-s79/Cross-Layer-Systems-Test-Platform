@@ -86,6 +86,21 @@ def core_profile_schema() -> dict[str, Any]:
             },
             "defines": _DEFINES,
             "clock_period_ns": {"type": "integer", "minimum": 1},
+            "mutation_regions": {
+                "type": ["array", "null"],
+                "description": "Source spans automatic mutants come from (crosslayer mutate)",
+                "items": {
+                    "type": "object", "additionalProperties": False, "required": ["file", "from", "to"],
+                    "properties": {
+                        "file": {**_STR, "description": "One of the profile's sources"},
+                        "from": {**_STR, "description": "Text that occurs exactly once; the region starts there"},
+                        "to": {**_STR, "description": "Text that occurs exactly once; the region ends before it"},
+                        "subsystem": {"type": ["string", "null"],
+                                      "description": "Ground truth; omit where ownership is ambiguous"},
+                        "interface": {"type": ["string", "null"]},
+                    },
+                },
+            },
             "pipeline": {
                 "type": "object", "additionalProperties": False, "required": ["stages", "bypass_window"],
                 "properties": {"stages": {"type": "integer", "minimum": 2},

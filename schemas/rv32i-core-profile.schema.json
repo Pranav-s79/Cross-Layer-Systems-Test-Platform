@@ -133,6 +133,52 @@
       "type": "integer",
       "minimum": 1
     },
+    "mutation_regions": {
+      "type": [
+        "array",
+        "null"
+      ],
+      "description": "Source spans automatic mutants come from (crosslayer mutate)",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "file",
+          "from",
+          "to"
+        ],
+        "properties": {
+          "file": {
+            "type": "string",
+            "minLength": 1,
+            "description": "One of the profile's sources"
+          },
+          "from": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Text that occurs exactly once; the region starts there"
+          },
+          "to": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Text that occurs exactly once; the region ends before it"
+          },
+          "subsystem": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Ground truth; omit where ownership is ambiguous"
+          },
+          "interface": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      }
+    },
     "pipeline": {
       "type": "object",
       "additionalProperties": false,

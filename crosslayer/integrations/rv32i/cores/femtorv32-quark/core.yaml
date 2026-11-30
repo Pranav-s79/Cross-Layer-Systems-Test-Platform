@@ -96,3 +96,29 @@ mutants:
       - file: femtorv32_quark.v
         find: "(loadstore_addr[0] ? 4'b1000 : 4'b0100) :\n\t\t          (loadstore_addr[0] ? 4'b0010 : 4'b0001)"
         replace: "(4'b0001) :\n\t\t          (4'b0001)"
+
+# Where automatic mutants come from (crosslayer mutate): source spans between
+# two unique texts, labeled with the subsystem the code implements. Spans with
+# no subsystem are mutated but not used to score localization, because several
+# units share them (state machines, pipeline registers, result muxes). Code
+# for features this configuration disables, trace and debug code, and
+# declarations are left out.
+mutation_regions:
+  - {file: femtorv32_quark.v, from: "wire [4:0] rdId = instr[11:7];", to: "reg [31:0] rs1;", subsystem: decoder}
+  - {file: femtorv32_quark.v, from: "if (writeBack)", to: "// The ALU. Does operations", subsystem: regfile}
+  - {file: femtorv32_quark.v, from: "wire [31:0] aluIn1 = rs1;", to: "// The predicate for conditional", subsystem: alu}
+  - {file: femtorv32_quark.v, from: "wire predicate =", to: "// Program counter and branch target", subsystem: alu, interface: branch_decision}
+  - {file: femtorv32_quark.v, from: "wire [ADDR_WIDTH-1:0] PCplus4", to: "// An adder used to compute branch", subsystem: fetch}
+  - {file: femtorv32_quark.v, from: "wire [ADDR_WIDTH-1:0] PCplusImm", to: "// A separate adder to compute", subsystem: decoder, interface: jump_target}
+  - {file: femtorv32_quark.v, from: "wire [ADDR_WIDTH-1:0] loadstore_addr", to: "/* verilator lint_off WIDTH */", subsystem: lsu}
+  - {file: femtorv32_quark.v, from: "assign mem_addr = state", to: "// The value written back to"}
+  - {file: femtorv32_quark.v, from: "wire [31:0] writeBackData", to: "// LOAD/STORE"}
+  - {file: femtorv32_quark.v, from: "wire mem_byteAccess", to: "// And, last but not least", subsystem: lsu}
+  - {file: femtorv32_quark.v, from: "wire writeBack = ~", to: "assign aluWr = state"}
+  - {file: femtorv32_quark.v, from: "assign aluWr = state", to: "wire jumpToPCplusImm", subsystem: alu}
+  - {file: femtorv32_quark.v, from: "wire jumpToPCplusImm", to: "`ifdef NRV_IS_IO_ADDR", subsystem: alu, interface: branch_decision}
+  - {file: femtorv32_quark.v, from: "`ifdef NRV_IS_IO_ADDR", to: "rs1 <= registerFile"}
+  - {file: femtorv32_quark.v, from: "rs1 <= registerFile", to: "instr <= mem_rdata[31:2];", subsystem: regfile, interface: operand_read}
+  - {file: femtorv32_quark.v, from: "instr <= mem_rdata[31:2];", to: "PC <= isJALR"}
+  - {file: femtorv32_quark.v, from: "PC <= isJALR", to: "state <= needToWait ?", subsystem: fetch}
+  - {file: femtorv32_quark.v, from: "state <= needToWait ?", to: "// Cycle counter"}

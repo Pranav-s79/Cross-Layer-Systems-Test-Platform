@@ -8,6 +8,8 @@
                                       ranked fault hypotheses; --score: accuracy against fault labels
     crosslayer diagnose BUNDLE|DIR... [--budget N] [--threshold P] [--all] [--min-top1 R] [--json]
                                       run the follow-up experiments that best separate the suspects
+    crosslayer mutate CAMPAIGN [-j N] [--sample N] [--seed S] [--only ID,...] [--min-score R] [--list] [--json]
+                                      inject many small faults; how many does the battery catch?
     crosslayer compare BASELINE_BUNDLE CANDIDATE_BUNDLE [--json]
     crosslayer adapters [--json] [--check]
     crosslayer check FILE...          validate contract or experiment files
@@ -430,6 +432,8 @@ def _file_kind(doc: object) -> str:
             return "suite"
         if "cases" in doc:
             return "contract-tests"
+        if "battery" in doc:
+            return "mutation"
         if "seed" in doc or "adapter" in doc:
             return "experiment"
     return "contracts"
@@ -442,6 +446,10 @@ def _cmd_check(args: argparse.Namespace) -> int:
             kind = _file_kind(read_document(path))
             if kind == "suite":
                 detail = f"suite, {len(load_suite(path).entries)} experiments"
+            elif kind == "mutation":
+                from crosslayer.core.mutation.campaign import load_campaign
+
+                detail = f"mutation campaign, {len(load_campaign(path).battery)} battery experiments"
             elif kind == "contract-tests":
                 detail = f"contract tests, {len(load_contract_tests(path)[1])} cases"
             elif kind == "experiment":
@@ -573,6 +581,57 @@ def _cmd_suite(args: argparse.Namespace) -> int:
     print(f"result    {'PASSED' if outcome.passed else 'FAILED'}")
     print(f"output    {outcome.suite_dir}")
     return 0 if outcome.passed else 1
+
+
+def _cmd_mutate(args: argparse.Namespace) -> int:
+    from dataclasses import replace
+
+    from crosslayer.core.mutation.campaign import CampaignRunner, load_campaign, select
+
+    campaign = load_campaign(args.campaign)
+    overrides = {k: v for k, v in (("sample", args.sample), ("seed", args.seed)) if v is not None}
+    campaign = replace(campaign, **overrides)
+    only = {name for group in args.only or [] for name in group}
+    runner = CampaignRunner(args.out, jobs=args.jobs, only=only or None)
+    if args.list:
+        for m in select(campaign, runner.population(campaign)):
+            print(f"{m.id:<44} {m.subsystem or '-':<10} {m.description}")
+        return 0
+
+    tally: dict[str, int] = {}
+
+    def show(r: dict[str, Any]) -> None:
+        tally[r["status"]] = tally.get(r["status"], 0) + 1
+        if not args.json and r["status"] in ("survived", "inconclusive", "error"):
+            print(f"  {r['status'].upper():<12} {r['description']}")
+        elif not args.json and sum(tally.values()) % 100 == 0:
+            print(f"  ... {sum(tally.values())} mutants: " + ", ".join(f"{n} {s}" for s, n in sorted(tally.items())))
+
+    outcome = runner.run(campaign, on_result=show)
+    summary = outcome.results["summary"]
+    failed = args.min_score is not None and (summary["score"] is None or summary["score"] < args.min_score)
+    if args.json:
+        print(json.dumps({"summary": summary, "conflicts": outcome.conflicts, "output": str(outcome.out_dir)}, indent=2))
+        return 1 if failed or outcome.conflicts else 0
+    counts, loc, diag = summary["counts"], summary["localization"], summary["diagnosis"]
+    score = "n/a" if summary["score"] is None else f"{summary['score']:.1%}"
+    raw = "n/a" if summary["score_unreviewed"] is None else f"{summary['score_unreviewed']:.1%}"
+    print(f"mutants   {outcome.results['selected']} of {outcome.results['population']}: "
+          + ", ".join(f"{n} {s}" for s, n in counts.items() if n))
+    print(f"score     {score} ({summary['detected']}/{summary['valid']} detected); "
+          f"{raw} counting reviewed equivalents as missed")
+    if loc["scored"]:
+        print(f"localize  top-1 {loc['top1']}/{loc['scored']}, top-3 {loc['top3']}/{loc['scored']}, "
+              f"confident {loc['confident_right']}/{loc['confident']} right")
+    if diag:
+        print(f"diagnose  top-1 {diag['top1_before']}/{diag['scored']} -> {diag['top1_after']}/{diag['scored']} "
+              f"after {diag['experiments_run']} follow-up runs")
+    for conflict in outcome.conflicts:
+        print(f"CONFLICT  {conflict}")
+    if failed:
+        print(f"GATE      score {score} is below the minimum {args.min_score:.1%}")
+    print(f"output    {outcome.out_dir}")
+    return 1 if failed or outcome.conflicts else 0
 
 
 def _cmd_diff_contracts(args: argparse.Namespace) -> int:
@@ -773,6 +832,20 @@ def build_parser() -> argparse.ArgumentParser:
                          help="run up to N experiments at once once their dependencies are done; "
                               "'auto' uses every CPU (default: 1)")
     suite_p.set_defaults(func=_cmd_suite)
+
+    mutate = sub.add_parser("mutate", help="mutation testing: how many injected faults does a battery catch?")
+    mutate.add_argument("campaign", type=Path)
+    mutate.add_argument("--out", type=Path, default=Path("runs"), help="output directory (default: runs/)")
+    mutate.add_argument("-j", "--jobs", type=_jobs, default=1, metavar="N",
+                        help="run up to N mutants at once; 'auto' uses every CPU (default: 1)")
+    mutate.add_argument("--sample", type=int, metavar="N", help="run a seeded random subset of N mutants")
+    mutate.add_argument("--seed", type=int, metavar="S", help="seed of the sample")
+    mutate.add_argument("--only", action="append", type=_id_list, metavar="ID[,ID...]",
+                        help="run only these mutants (repeatable)")
+    mutate.add_argument("--min-score", type=_rate, metavar="R", help="exit 1 if the mutation score is below R (0-1)")
+    mutate.add_argument("--list", action="store_true", help="list the selected mutants without running them")
+    mutate.add_argument("--json", action="store_true", help="print one JSON document")
+    mutate.set_defaults(func=_cmd_mutate)
 
     replay = sub.add_parser("replay", help="re-run a bundle's configuration and compare hashes")
     replay.add_argument("bundle", type=Path)

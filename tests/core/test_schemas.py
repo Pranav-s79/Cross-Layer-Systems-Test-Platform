@@ -43,6 +43,8 @@ def _kind(path: Path) -> str:
         return "suite"
     if "cases" in doc:
         return "contract-tests"
+    if "battery" in doc:
+        return "mutation"
     return "experiment" if "seed" in doc or "adapter" in doc else "contracts"
 
 
