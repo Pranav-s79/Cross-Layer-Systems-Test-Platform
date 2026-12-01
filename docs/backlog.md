@@ -158,7 +158,7 @@ with a one-line reason and take the next one.
 - [x] **Compressed log inputs for textlog.** Accept `.gz` inputs (stdlib
   `gzip`): decompress into `raw_artifacts/` under the uncompressed name so
   evidence line references stay valid; record both SHA-256 values.
-- [ ] **Multi-line log records for textlog.** An optional profile key
+- [x] **Multi-line log records for textlog.** An optional profile key
   `continuation: <regex>` appends matching lines to the previous record
   (stack traces, wrapped messages); the event keeps the first line's number
   and records how many lines it spans. Document it in `log-analysis.md`.
