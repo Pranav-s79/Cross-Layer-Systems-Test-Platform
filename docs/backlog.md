@@ -162,7 +162,7 @@ with a one-line reason and take the next one.
   `continuation: <regex>` appends matching lines to the previous record
   (stack traces, wrapped messages); the event keeps the first line's number
   and records how many lines it spans. Document it in `log-analysis.md`.
-- [ ] **`crosslayer export BUNDLE`.** Write one `.zip` with the bundle and a
+- [x] **`crosslayer export BUNDLE`.** Write one `.zip` with the bundle and a
   short README (verdict, top hypotheses, how to verify and replay);
   `crosslayer verify` accepts the zip directly.
 
