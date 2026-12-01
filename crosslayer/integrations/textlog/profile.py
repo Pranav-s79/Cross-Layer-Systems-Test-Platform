@@ -31,6 +31,11 @@ PROFILES_DIR = Path(__file__).resolve().parent / "profiles"
 SCHEMA_VERSION = 1
 SOURCE_ATTRIBUTE = "log.source"
 """Attribute set on every event: the name of the profile that parsed it."""
+LINES_ATTRIBUTE = "log.lines"
+"""Set on an event whose record has continuation lines: the number of lines it spans."""
+CONTINUATION_ATTRIBUTE = "log.continuation"
+"""Set with ``log.lines``: the continuation lines (without line endings) joined by newlines."""
+RESERVED_ATTRIBUTES = (SOURCE_ATTRIBUTE, LINES_ATTRIBUTE, CONTINUATION_ATTRIBUTE)
 ATTRIBUTE_TYPES = ("str", "int", "hex", "float")
 ID_TYPES = ("str", "int", "hex")
 UNMATCHED = ("diagnostic", "ignore")
@@ -40,7 +45,7 @@ _SUBSYSTEM_RE = re.compile(r"^[a-z][a-z0-9_-]*$")
 _OFFSET_RE = re.compile(r"^([+-])(\d{2}):(\d{2})$")
 _TOP_KEYS = {
     "schema_version", "name", "description", "source_system", "subsystem", "timestamp", "clock",
-    "skip", "unmatched", "derived_correlation", "rules",
+    "skip", "continuation", "unmatched", "derived_correlation", "rules",
 }
 _REQUIRED = ("schema_version", "name", "source_system", "subsystem", "timestamp", "clock", "rules")
 _TIMESTAMP_KEYS = {"group", "format", "utc_offset", "year"}
@@ -150,6 +155,8 @@ class LogProfile:
     derived_correlation: tuple[str, ...] = ()
     """Correlation ids added by a configured post-parse join, for event-catalog linting."""
     skip: tuple[re.Pattern[str], ...] = ()
+    continuation: re.Pattern[str] | None = None
+    """Lines that match belong to the previous record instead of starting a new one."""
     unmatched: str = "diagnostic"
     sha256: str = field(default="", compare=False)
 
@@ -159,6 +166,9 @@ class LogProfile:
 
     def skips(self, line: str) -> bool:
         return any(p.search(line) for p in self.skip)
+
+    def continues(self, line: str) -> bool:
+        return self.continuation is not None and self.continuation.search(line) is not None
 
     def match(self, line: str) -> ParsedLine | str | None:
         """The first matching rule's values, an error message, or None if no rule matches."""
@@ -263,6 +273,7 @@ def _load_profile(path: Path, builtin: bool, subsystems: Collection[str]) -> Log
         raise ConfigError("must be a non-empty mapping describing the log's clock", location=f"{where}: clock")
     clock = _json_safe(clock, f"{where}: clock")
     skip = [_regex(p, f"{where}: skip[{i}]") for i, p in enumerate(_list(doc.get("skip", []), f"{where}: skip"))]
+    continuation = _regex(doc["continuation"], f"{where}: continuation") if "continuation" in doc else None
     unmatched = doc.get("unmatched", "diagnostic")
     if unmatched not in UNMATCHED:
         raise ConfigError(f"must be one of {list(UNMATCHED)}", location=f"{where}: unmatched")
@@ -287,7 +298,7 @@ def _load_profile(path: Path, builtin: bool, subsystems: Collection[str]) -> Log
     return LogProfile(
         name=name, path=path, builtin=builtin, description=description.strip(), source_system=source_system,
         subsystem=subsystem, timestamp=timestamp, clock=clock, rules=tuple(rules), skip=tuple(skip),
-        derived_correlation=tuple(derived_correlation), unmatched=unmatched,
+        continuation=continuation, derived_correlation=tuple(derived_correlation), unmatched=unmatched,
         sha256=hashlib.sha256(data).hexdigest()[:12],
     )
 
@@ -408,8 +419,8 @@ def _rule(raw: Any, loc: str, ts_group: str, default_subsystem: str, allowed: se
 
     attributes = _fields(raw.get("attributes", {}), pattern, ATTRIBUTE_TYPES, f"{loc}.attributes")
     for key in attributes:
-        if key == SOURCE_ATTRIBUTE:
-            raise ConfigError(f"{SOURCE_ATTRIBUTE!r} is reserved: it is set to the profile name",
+        if key in RESERVED_ATTRIBUTES:
+            raise ConfigError(f"{key!r} is reserved: the adapter sets it",
                               location=f"{loc}.attributes.{key}")
         _probe(f"{loc}.attributes.{key}", attributes={key: 0})
     correlation = _fields(raw.get("correlation", {}), pattern, ID_TYPES, f"{loc}.correlation")

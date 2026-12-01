@@ -23,6 +23,9 @@ plus optional facts about that capture::
              Configured joins add a composite correlation id from exact id
              pairs, or from an unambiguous bounded time-window fallback.
              Unmatched lines and failed conversions become diagnostics.
+             A profile's ``continuation`` regex folds the lines it matches into
+             the previous record: one event, numbered by its first line, with
+             ``log.lines`` and ``log.continuation`` attributes.
 
 Sources are validated at plan time (``faults_for``), before anything runs;
 the runner does not pass ``inputs`` to plan-time hooks, so the check that
@@ -57,6 +60,8 @@ from crosslayer.core.telemetry.events import NormalizedEvent
 from crosslayer.core.telemetry.store import order_events
 from crosslayer.core.units import ms_to_ns
 from crosslayer.integrations.textlog.profile import (
+    CONTINUATION_ATTRIBUTE,
+    LINES_ATTRIBUTE,
     SOURCE_ATTRIBUTE,
     LogProfile,
     TimestampParser,
@@ -71,6 +76,8 @@ _PARAMETERS = {"sources", "joins"}
 _SOURCE_KEYS = {"input", "profile", "offset_ms", "utc_offset", "year"}
 _JOIN_KEYS = {"name", "keys", "fallback_window_ms"}
 _CORRELATION_NAME_RE = re.compile(r"^[a-z][a-z0-9_]*$")
+_DROPPED = object()
+"""Marks a record that failed to convert, so its continuation lines are dropped silently."""
 
 
 @dataclass(frozen=True)
@@ -286,6 +293,8 @@ class TextLogAdapter(SystemAdapter):
             for rule in profile.rules:
                 subsystems, attributes, ids, notes = merged.setdefault(
                     rule.event_type, (set(), {SOURCE_ATTRIBUTE}, set(), []))
+                if profile.continuation is not None:
+                    attributes.update((LINES_ATTRIBUTE, CONTINUATION_ATTRIBUTE))
                 subsystems.add(rule.subsystem)
                 attributes.update(rule.attributes)
                 ids.update(rule.correlation)
@@ -431,12 +440,34 @@ def _read_source(
         "input": src.source.input, "artifact": name, "profile": profile.name, "builtin": profile.builtin,
         "profile_sha256": profile.sha256, "offset_ms": src.source.offset_ms,
         "input_sha256": _sha256(src.path), "artifact_sha256": _sha256(path),
-        "lines": 0, "blank": 0, "skipped": 0, "unmatched": 0, "events": 0, "diagnostics": 0,
+        "lines": 0, "blank": 0, "skipped": 0, "continuation": 0, "unmatched": 0, "events": 0, "diagnostics": 0,
     }
 
     def problem(line: int, message: str) -> None:
         diagnostics.append(ParseDiagnostic(name, line, message))
         stats["diagnostics"] += 1
+
+    # The record being read: (first line number, event fields, continuation lines), or
+    # _DROPPED after a record that failed to convert (its continuation lines are dropped
+    # with it), or None when no record is open.
+    current: tuple[int, dict[str, Any], list[str]] | object | None = None
+
+    def flush() -> None:
+        nonlocal current
+        record, current = current, None
+        if not isinstance(record, tuple):
+            return
+        lineno, fields, extra = record
+        rule_name = fields.pop("rule")
+        if extra:
+            fields["attributes"] = {**fields["attributes"], LINES_ATTRIBUTE: 1 + len(extra),
+                                    CONTINUATION_ATTRIBUTE: "\n".join(extra)}
+        try:
+            events.append(NormalizedEvent(**fields))
+        except ValueError as exc:
+            problem(lineno, f"rule {rule_name!r}: {exc}")
+            return
+        stats["events"] += 1
 
     with path.open("rb") as fh:
         for lineno, raw in enumerate(fh, start=1):
@@ -446,14 +477,29 @@ def _read_source(
             try:
                 line = raw.decode("utf-8").rstrip("\r\n")
             except UnicodeDecodeError as exc:
+                flush()
                 problem(lineno, f"not valid UTF-8 ({exc.reason} at byte {exc.start})")
                 continue
             if not line.strip():
+                flush()
                 stats["blank"] += 1
                 continue
             if profile.skips(line):
+                flush()
                 stats["skipped"] += 1
                 continue
+            if profile.continues(line):
+                if isinstance(current, tuple):
+                    current[2].append(line)
+                    stats["continuation"] += 1
+                elif current is _DROPPED:
+                    stats["continuation"] += 1
+                else:
+                    stats["unmatched"] += 1
+                    if profile.unmatched == "diagnostic":
+                        problem(lineno, f"continuation line with no record before it: {line[:120]!r}")
+                continue
+            flush()
             parsed = profile.match(line)
             if parsed is None:
                 stats["unmatched"] += 1
@@ -462,30 +508,32 @@ def _read_source(
                 continue
             if isinstance(parsed, str):
                 problem(lineno, parsed)
+                current = _DROPPED if profile.continuation is not None else None
                 continue
             rule = parsed.rule
             try:
                 timestamp = src.parser.parse(parsed.timestamp_text) - src.offset_ns
                 if timestamp < 0:
                     raise ValueError("timestamp is before 1970-01-01T00:00:00Z after offset_ms")
-                event = NormalizedEvent(
-                    run_id=ctx.run_id,
-                    event_id=f"{name}:{lineno}",
-                    source_system=profile.source_system,
-                    subsystem=rule.subsystem,
-                    timestamp_ns=timestamp,
-                    event_type=rule.event_type,
-                    severity=rule.severity,
-                    correlation_ids=parsed.correlation,
-                    attributes={**parsed.attributes, SOURCE_ATTRIBUTE: profile.name},
-                    raw_artifact_ref=ctx.raw_ref(name, lineno),
-                    confidence_metadata=confidence,
-                )
             except ValueError as exc:
                 problem(lineno, f"rule {rule.name!r}: timestamp {parsed.timestamp_text!r}: {exc}")
+                current = _DROPPED if profile.continuation is not None else None
                 continue
-            events.append(event)
-            stats["events"] += 1
+            current = (lineno, {
+                "rule": rule.name,  # not an event field: flush() removes it
+                "run_id": ctx.run_id,
+                "event_id": f"{name}:{lineno}",
+                "source_system": profile.source_system,
+                "subsystem": rule.subsystem,
+                "timestamp_ns": timestamp,
+                "event_type": rule.event_type,
+                "severity": rule.severity,
+                "correlation_ids": parsed.correlation,
+                "attributes": {**parsed.attributes, SOURCE_ATTRIBUTE: profile.name},
+                "raw_artifact_ref": ctx.raw_ref(name, lineno),
+                "confidence_metadata": confidence,
+            }, [])
+    flush()
     return stats
 
 

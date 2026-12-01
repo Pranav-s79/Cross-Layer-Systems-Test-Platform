@@ -181,6 +181,10 @@ def _rule(**fields: Any) -> Callable[[dict[str, Any]], None]:
         (_rule(attributes={"app.n": {"group": "n", "unit": "ms"}}), r"rules\[0\]\.attributes\.app\.n: unknown keys"),
         (_rule(attributes={"count": "n"}), r"rules\[0\]\.attributes\.count: attribute key 'count' must be namespaced"),
         (_rule(attributes={"log.source": "n"}), r"rules\[0\]\.attributes\.log\.source: 'log\.source' is reserved"),
+        (_rule(attributes={"log.lines": "n"}), r"attributes\.log\.lines: 'log\.lines' is reserved"),
+        (_rule(attributes={"log.continuation": "n"}), r"attributes\.log\.continuation: 'log\.continuation' is reserved"),
+        (lambda doc: doc.update(continuation="(unclosed"), r"continuation: invalid regex"),
+        (lambda doc: doc.update(continuation=5), r"continuation: must be a non-empty string"),
         (_rule(correlation={"Item": "id"}), r"rules\[0\]\.correlation\.Item: correlation id key 'Item'"),
         (_rule(correlation={"item": {"group": "id", "type": "float"}}),
          r"rules\[0\]\.correlation\.item\.type: must be one of \['str', 'int', 'hex'\]"),
@@ -411,6 +415,90 @@ def test_unmatched_lines_are_diagnostics_unless_ignored(tmp_path, unmatched, dia
     assert "not valid UTF-8" in result.diagnostics[-1].message and result.diagnostics[-1].line == 5
     [stats] = result.stats["sources"]
     assert (stats["lines"], stats["blank"], stats["skipped"], stats["unmatched"]) == (6, 1, 1, 1)
+
+
+# -- multi-line records -------------------------------------------------------------------
+
+
+def _multiline(tmp_path, content, **profile):
+    doc = {**_profile_doc(), "continuation": r"^\s", **profile}
+    _write_profile(tmp_path, doc)
+    return _normalize(tmp_path / "run", [{"input": "a.log", "profile": str(tmp_path / "custom.yaml")}],
+                      {"a.log": content})
+
+
+def test_continuation_lines_fold_into_the_previous_record(tmp_path):
+    result = _multiline(tmp_path, "\n".join([
+        "2026-11-17 09:00:00.0 hello id=1 n=1",
+        "    at frame one",
+        "    at frame two",
+        "2026-11-17 09:00:01.0 hello id=2 n=2",
+        "2026-11-17 09:00:02.0 hello id=3 n=3\r",
+        "  tail\r",
+    ]) + "\n")
+    assert result.diagnostics == []
+    first, second, third = result.events
+    assert (first.event_id, first.raw_artifact_ref.endswith("#L1")) == ("a.log:1", True)
+    assert first.attributes["log.lines"] == 3
+    assert first.attributes["log.continuation"] == "    at frame one\n    at frame two"
+    assert first.attributes["app.n"] == 1  # the rule still reads the first line only
+    assert "log.lines" not in second.attributes and "log.continuation" not in second.attributes
+    assert (third.event_id, third.attributes["log.lines"], third.attributes["log.continuation"]) == ("a.log:5", 2, "  tail")
+    [stats] = result.stats["sources"]
+    assert (stats["lines"], stats["continuation"], stats["events"], stats["unmatched"]) == (6, 3, 3, 0)
+
+
+def test_profile_without_continuation_is_unchanged(tmp_path):
+    _write_profile(tmp_path, _profile_doc())
+    result = _normalize(tmp_path / "run", [{"input": "a.log", "profile": str(tmp_path / "custom.yaml")}], {
+        "a.log": "2026-11-17 09:00:00.0 hello id=1 n=1\n    at frame one\n"})
+    assert len(result.events) == 1 and "log.lines" not in result.events[0].attributes
+    assert [d.line for d in result.diagnostics] == [2]  # an indented line is just unmatched
+    assert result.stats["sources"][0]["continuation"] == 0
+
+
+@pytest.mark.parametrize("unmatched, diagnostics", [("diagnostic", 1), ("ignore", 0)])
+def test_continuation_without_a_record_is_unmatched(tmp_path, unmatched, diagnostics):
+    result = _multiline(tmp_path, "  orphan\n2026-11-17 09:00:00.0 hello id=1 n=1\n", unmatched=unmatched)
+    assert [e.event_id for e in result.events] == ["a.log:2"]
+    assert "log.lines" not in result.events[0].attributes
+    assert len(result.diagnostics) == diagnostics
+    if diagnostics:
+        assert result.diagnostics[0].line == 1 and "no record before it" in result.diagnostics[0].message
+    assert result.stats["sources"][0]["unmatched"] == 1
+
+
+def test_blank_and_skipped_lines_end_a_record(tmp_path):
+    result = _multiline(tmp_path, "2026-11-17 09:00:00.0 hello id=1 n=1\n  a\n\n  b\n"
+                        "2026-11-17 09:00:01.0 hello id=2 n=2\n# c\n  d\n", skip=[r"^#"])
+    assert [(e.attributes.get("log.lines")) for e in result.events] == [2, None]
+    assert [d.line for d in result.diagnostics] == [4, 7]  # both stranded lines are orphans
+
+
+def test_continuation_of_a_failed_record_is_dropped_with_it(tmp_path):
+    result = _multiline(tmp_path, "2026-11-17 09:00:00.0 hello id=1 n=five\n  detail\n"
+                        "2026-11-17 09:00:01.0 hello id=2 n=2\n")
+    assert [e.event_id for e in result.events] == ["a.log:3"]
+    assert [d.line for d in result.diagnostics] == [1]  # the detail line adds no second diagnostic
+    assert result.stats["sources"][0]["continuation"] == 1
+
+
+def test_invalid_utf8_continuation_ends_the_record(tmp_path):
+    result = _multiline(tmp_path, b"2026-11-17 09:00:00.0 hello id=1 n=1\n  a\n \xff\n  b\n")
+    [event] = result.events
+    assert event.attributes["log.lines"] == 2
+    assert [d.line for d in result.diagnostics] == [3, 4]  # bad UTF-8, then an orphan
+
+
+def test_continuation_attributes_are_in_the_event_catalog(tmp_path, monkeypatch):
+    from crosslayer.integrations.textlog import adapter as adapter_module
+
+    plain = {a for spec in TextLogAdapter().event_catalog() for a in spec.attributes}
+    assert "log.lines" not in plain  # no built-in profile folds lines
+    _write_profile(tmp_path, {**_profile_doc(), "continuation": r"^\s"})
+    monkeypatch.setattr(adapter_module, "_builtins", lambda: [load_profile(str(tmp_path / "custom.yaml"))])
+    [spec] = TextLogAdapter().event_catalog()
+    assert {"log.lines", "log.continuation", "log.source"} <= set(spec.attributes)
 
 
 # -- the synthetic two-source example ----------------------------------------------------
