@@ -445,3 +445,116 @@ def test_with_parameters_nested_does_not_mutate_original():
     new = exp.with_parameters(parse_overrides(["x.y.z=[1, 2]", "flag=true"]))
     assert new.parameters["x"] == {"y": {"z": [1, 2]}} and new.parameters["flag"] is True
     assert "x" not in exp.parameters
+
+
+# --- export ---------------------------------------------------------------
+
+def _faulty_bundle(tmp_path: Path) -> Path:
+    out = tmp_path / "runs"
+    main(["run", str(EXPERIMENTS / "fault_silent_drop.yaml"), "--out", str(out), "--quiet"])
+    return _bundle(out)
+
+
+def test_export_writes_verifiable_zip(tmp_path, capsys):
+    import zipfile
+
+    bundle = _faulty_bundle(tmp_path)
+    capsys.readouterr()
+    assert main(["export", str(bundle)]) == 0
+    archive = bundle.parent / f"{bundle.name}.zip"
+    assert archive.is_file() and str(archive) in capsys.readouterr().out
+    with zipfile.ZipFile(archive) as zf:
+        names = zf.namelist()
+        readme = zf.read("README.md").decode()
+    assert names[0] == "README.md"
+    assert f"{bundle.name}/manifest.json" in names and f"{bundle.name}/report.html" in names
+    assert not any("/work/" in n for n in names)
+    assert "sensor-pipeline-silent-drop" in readme and "FAIL" in readme and "Likely origin" in readme and f"crosslayer replay {bundle.name}" in readme
+    assert main(["verify", str(archive)]) == 0
+    assert "bundle intact" in capsys.readouterr().out
+
+
+def test_export_is_deterministic_and_honours_out(tmp_path, capsys):
+    bundle = _faulty_bundle(tmp_path)
+    a = tmp_path / "a.zip"
+    assert main(["export", str(bundle), "--out", str(a)]) == 0
+    (tmp_path / "dest").mkdir()
+    assert main(["export", str(bundle), "--out", str(tmp_path / "dest")]) == 0
+    b = tmp_path / "dest" / f"{bundle.name}.zip"
+    assert a.read_bytes() == b.read_bytes()
+
+
+def test_export_json(tmp_path, capsys):
+    bundle = _faulty_bundle(tmp_path)
+    capsys.readouterr()
+    assert main(["export", str(bundle), "--out", str(tmp_path / "x.zip"), "--json"]) == 0
+    doc = json.loads(capsys.readouterr().out)
+    assert doc["archive"] == str(tmp_path / "x.zip") and doc["bytes"] > 0
+
+
+def test_export_refuses_tampered_bundle(tmp_path, capsys):
+    bundle = _faulty_bundle(tmp_path)
+    (bundle / "report.md").write_text("edited", encoding="utf-8")
+    assert main(["export", str(bundle)]) == 4
+    err = capsys.readouterr().err
+    assert "refusing to export" in err and "modified: report.md" in err
+    assert not (bundle.parent / f"{bundle.name}.zip").exists()
+
+
+def test_export_not_a_bundle(tmp_path, capsys):
+    assert main(["export", str(tmp_path)]) == 4
+    assert "not a run bundle" in capsys.readouterr().err
+
+
+def _rewrite_zip(src: Path, dst: Path, edit) -> None:
+    import zipfile
+
+    with zipfile.ZipFile(src) as zin, zipfile.ZipFile(dst, "w") as zout:
+        items = {i.filename: zin.read(i) for i in zin.infolist()}
+        for name, data in edit(items).items():
+            zout.writestr(name, data)
+
+
+def test_verify_zip_names_tampered_member(tmp_path, capsys):
+    bundle = _faulty_bundle(tmp_path)
+    archive = tmp_path / "x.zip"
+    main(["export", str(bundle), "--out", str(archive)])
+    bad = tmp_path / "bad.zip"
+    run = bundle.name
+
+    def edit(items):
+        items[f"{run}/report.md"] = b"edited"
+        del items[f"{run}/junit.xml"]
+        items[f"{run}/extra.txt"] = b"x"
+        return items
+
+    _rewrite_zip(archive, bad, edit)
+    capsys.readouterr()
+    assert main(["verify", str(bad), "--json"]) == 1
+    doc = json.loads(capsys.readouterr().out)
+    assert doc["intact"] is False
+    assert {"modified: report.md", "missing: junit.xml", "unexpected: extra.txt"} <= set(doc["problems"])
+
+
+@pytest.mark.parametrize("mutate, message", [
+    (lambda items, run: {**items, "../evil.txt": b"x"}, "unsafe path in archive"),
+    (lambda items, run: {**items, "/abs.txt": b"x"}, "unsafe path in archive"),
+    (lambda items, run: {k: v for k, v in items.items() if not k.endswith("manifest.json")}, "exactly one bundle"),
+    (lambda items, run: {**items, "other/manifest.json": b"{}"}, "exactly one bundle"),
+])
+def test_verify_zip_rejects_malformed_archives(tmp_path, capsys, mutate, message):
+    bundle = _faulty_bundle(tmp_path)
+    archive = tmp_path / "x.zip"
+    main(["export", str(bundle), "--out", str(archive)])
+    bad = tmp_path / "bad.zip"
+    _rewrite_zip(archive, bad, lambda items: mutate(items, bundle.name))
+    capsys.readouterr()
+    assert main(["verify", str(bad)]) == 4
+    assert message in capsys.readouterr().err
+
+
+def test_verify_rejects_non_zip_file(tmp_path, capsys):
+    junk = tmp_path / "junk.zip"
+    junk.write_text("not a zip", encoding="utf-8")
+    assert main(["verify", str(junk)]) == 4
+    assert "not a readable zip archive" in capsys.readouterr().err

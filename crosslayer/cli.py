@@ -16,7 +16,8 @@
     crosslayer schema [NAME]          JSON Schemas for editors (--write DIR)
     crosslayer diff-contracts OLD NEW [--json] per-owner changelog; fails on unversioned semantic changes
     crosslayer new adapter NAME       scaffold a working adapter project (--dir DIR)
-    crosslayer verify BUNDLE [--json]  check bundle files against manifest hashes
+    crosslayer verify BUNDLE|ZIP [--json]  check bundle files against manifest hashes
+    crosslayer export BUNDLE [--out FILE|DIR] [--json]  pack a verified bundle and a README into one .zip
     crosslayer index add PATH... [--db FILE] [--json]   record bundles in a SQLite run index
     crosslayer index runs [--db FILE] [--experiment N] [--verdict V] [--since D] [--limit N] [--json]
     crosslayer history CONTRACT_ID [--experiment N] [--db FILE] [--limit N] [--json]
@@ -42,6 +43,7 @@ from typing import Any, Callable, Sequence
 
 from crosslayer.core.adapters.conformance import check_adapter_conformance
 from crosslayer.core.adapters.registry import available_adapters, load_adapter
+from crosslayer.core.artifacts.export import export_bundle, verify_archive
 from crosslayer.core.artifacts.bundle import MANIFEST, load_json, load_manifest, verify_bundle
 from crosslayer.core.artifacts.first_failure import first_failure, render_first_failure
 from crosslayer.core.contracts.loader import load_contracts_file, read_document
@@ -636,7 +638,7 @@ def _cmd_schema(args: argparse.Namespace) -> int:
 
 
 def _cmd_verify(args: argparse.Namespace) -> int:
-    problems = verify_bundle(args.bundle)
+    problems = verify_archive(args.bundle) if args.bundle.is_file() else verify_bundle(args.bundle)
     if args.json:
         print(json.dumps({"intact": not problems, "problems": problems}, indent=2))
         return 1 if problems else 0
@@ -644,6 +646,15 @@ def _cmd_verify(args: argparse.Namespace) -> int:
         print(problem)
     print("bundle intact" if not problems else f"{len(problems)} problem(s)")
     return 1 if problems else 0
+
+
+def _cmd_export(args: argparse.Namespace) -> int:
+    archive = export_bundle(args.bundle, args.out)
+    if args.json:
+        print(json.dumps({"archive": str(archive), "bytes": archive.stat().st_size}, indent=2))
+    else:
+        print(f"wrote {archive} ({archive.stat().st_size} bytes); check it with: crosslayer verify {archive}")
+    return 0
 
 
 def _cmd_index(args: argparse.Namespace) -> int:
@@ -859,9 +870,15 @@ def build_parser() -> argparse.ArgumentParser:
     schema.set_defaults(func=_cmd_schema)
 
     verify = sub.add_parser("verify", help="verify a bundle against its manifest hashes")
-    verify.add_argument("bundle", type=Path)
+    verify.add_argument("bundle", type=Path, help="a bundle directory or an exported .zip")
     verify.add_argument("--json", action="store_true", help="print one JSON document")
     verify.set_defaults(func=_cmd_verify)
+
+    export = sub.add_parser("export", help="pack a verified bundle into one .zip with a README")
+    export.add_argument("bundle", type=Path)
+    export.add_argument("--out", type=Path, help="archive file or directory (default: <run_id>.zip beside the bundle)")
+    export.add_argument("--json", action="store_true", help="print one JSON document")
+    export.set_defaults(func=_cmd_export)
 
     index = sub.add_parser("index", help="record run bundles in a SQLite index and list them")
     index_sub = index.add_subparsers(dest="index_command", required=True)
