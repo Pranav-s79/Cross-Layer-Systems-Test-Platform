@@ -5,6 +5,7 @@ All notable changes are recorded here, in the
 
 ## [Unreleased]
 
+- Test every `parse_experiment` error path: each message names the offending key (`core/orchestrator/experiment.py` coverage 89% to 100%).
 - Add `crosslayer export BUNDLE`: packs a verified bundle and a README (verdict, top hypotheses, verify and replay commands) into one deterministic `.zip`; `crosslayer verify` accepts the archive directly.
 - Add `continuation: <regex>` to textlog profiles: matching lines fold into the previous record, which stays one event (numbered by its first line) with `log.lines` and `log.continuation` attributes.
 - Accept `.gz` inputs in the textlog adapter: they are decompressed into `raw_artifacts/` without the suffix so evidence line references stay valid, and each source's stats record the SHA-256 of the input and of the stored text.
