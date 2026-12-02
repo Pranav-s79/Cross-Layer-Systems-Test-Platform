@@ -558,3 +558,20 @@ def test_verify_rejects_non_zip_file(tmp_path, capsys):
     junk.write_text("not a zip", encoding="utf-8")
     assert main(["verify", str(junk)]) == 4
     assert "not a readable zip archive" in capsys.readouterr().err
+
+
+def test_python_dash_m_entry_point(tmp_path):
+    import subprocess
+    import sys
+    from importlib import metadata
+
+    ok = subprocess.run([sys.executable, "-m", "crosslayer", "--version"], capture_output=True, text=True, timeout=60)
+    assert ok.returncode == 0
+    assert ok.stdout.strip() == f"crosslayer {metadata.version('crosslayer')}"
+    # The exit code of main() must reach the shell.
+    bad = tmp_path / "bad.yaml"
+    bad.write_text("schema_version: 1\nname: x\nadapter: nope\nseed: 1\n", encoding="utf-8")
+    failed = subprocess.run(
+        [sys.executable, "-m", "crosslayer", "run", str(bad), "--out", str(tmp_path / "o")],
+        capture_output=True, text=True, timeout=60)
+    assert failed.returncode == 4

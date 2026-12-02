@@ -5,6 +5,7 @@ All notable changes are recorded here, in the
 
 ## [Unreleased]
 
+- Test `python -m crosslayer`: `--version` succeeds and a config error's exit code reaches the shell.
 - Test that a timed-out system-under-test process takes its grandchildren down with it, and that an unstartable command still leaves empty log files.
 - Test every `parse_experiment` error path: each message names the offending key (`core/orchestrator/experiment.py` coverage 89% to 100%).
 - Add `crosslayer export BUNDLE`: packs a verified bundle and a README (verdict, top hypotheses, verify and replay commands) into one deterministic `.zip`; `crosslayer verify` accepts the archive directly.
