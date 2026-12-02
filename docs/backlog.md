@@ -172,7 +172,7 @@ capability item above is open, and prefer folding such tests into a feature.
 - [x] **Test `core/orchestrator/experiment.py` config errors.** Coverage is 87%;
   add parametrized cases for the uncovered `ConfigError` paths, asserting each
   message names the offending key.
-- [ ] **Test `core/orchestrator/process.py` failure paths.** Coverage is 90%;
+- [x] **Test `core/orchestrator/process.py` failure paths.** Coverage is 90%;
   cover a command that exits non-zero, times out, or is missing.
 - [ ] **Test `python -m crosslayer`.** `crosslayer/__main__.py` is at 0%
   coverage; add a subprocess test that `python -m crosslayer --version` exits 0.
