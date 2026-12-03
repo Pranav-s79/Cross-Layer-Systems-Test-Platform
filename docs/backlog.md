@@ -176,7 +176,7 @@ capability item above is open, and prefer folding such tests into a feature.
   cover a command that exits non-zero, times out, or is missing.
 - [x] **Test `python -m crosslayer`.** `crosslayer/__main__.py` is at 0%
   coverage; add a subprocess test that `python -m crosslayer --version` exits 0.
-- [ ] **Test `rv32i/simcache.py` misses.** Coverage is 87%; cover a corrupt or
+- [x] **Test `rv32i/simcache.py` misses.** Coverage is 87%; cover a corrupt or
   unreadable cache entry and `CROSSLAYER_CACHE_DIR=off`, without needing Icarus.
 
 When the list runs out, review the code for bugs, missing tests, unclear
