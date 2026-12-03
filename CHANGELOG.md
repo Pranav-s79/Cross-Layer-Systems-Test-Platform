@@ -5,6 +5,7 @@ All notable changes are recorded here, in the
 
 ## [Unreleased]
 
+- Add `crosslayer index prune --keep-last N [--experiment N] [--dry-run]`: deletes all but the newest N runs per experiment and seed from the run index (with their contract results and hypotheses); bundles on disk are untouched.
 - Test the RV32I compiled-simulation cache directly: location rules, round trip, and that an unreadable entry, unwritable target, or unusable cache root is a miss, never an error (`simcache.py` coverage 87% to 96% from its own tests, Python 3.11, Linux).
 - Test `python -m crosslayer`: `--version` succeeds and a config error's exit code reaches the shell.
 - Test that a timed-out system-under-test process takes its grandchildren down with it, and that an unstartable command still leaves empty log files.

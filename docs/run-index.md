@@ -14,6 +14,7 @@ crosslayer history pipeline.rx_accounted --experiment sensor-pipeline-silent-dro
 | Command | Does |
 |---|---|
 | `index add PATH... [--db FILE] [--json]` | Indexes each bundle, or every bundle under a directory (found by `manifest.json`). A run id that is already indexed is left unchanged. Every bundle is read before any row is written, so one unreadable bundle adds nothing. Follow-up runs inside `<bundle>.diagnosis/` are skipped. |
+| `index prune --keep-last N [--experiment N] [--dry-run] [--db FILE] [--json]` | Keeps the newest N runs of each experiment and seed (by start time) and deletes the rest from the index, with their contract results and hypotheses, in one transaction. `--dry-run` lists them and changes nothing. Bundles on disk are never touched, and a pruned bundle can be indexed again with `index add`. No runs (or none for `--experiment`) is a config error (exit 4). |
 | `index runs [--experiment N] [--verdict V] [--since D] [--limit N] [--json]` | Runs, newest first. `--since` takes `YYYY-MM-DD` or an ISO date-time (UTC unless it names a zone). |
 | `history CONTRACT_ID [--experiment N] [--limit N] [--json]` | That contract's verdict in each run, newest first, with the first-violation time of failures. An id the index has never seen is a config error (exit 4); a filter that matches nothing is an empty list. |
 
@@ -120,5 +121,5 @@ new file instead.
 ## Limits
 
 The index records bundles by path and does not copy them; moving a bundle
-leaves a stale `bundle_path`. Rows are never updated or removed, so a bundle
-edited after indexing keeps its old row.
+leaves a stale `bundle_path`. Rows are never updated, so a bundle edited
+after indexing keeps its old row; the only removal is `index prune`.
