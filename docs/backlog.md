@@ -178,7 +178,7 @@ with a one-line reason and take the next one.
   `contracts.json` by hand. Text and `--json`; an unknown id fails with the
   list of ids in the bundle. Tests on a failing sensor-pipeline bundle and a
   textlog bundle; document in `docs/run-bundle.md`.
-- [ ] **`crosslayer suite --junit PATH`.** Write one JUnit file for a whole
+- [x] **`crosslayer suite --junit PATH`.** Write one JUnit file for a whole
   suite, one test suite per experiment (reusing the per-bundle JUnit writer),
   so a CI system shows every experiment's contracts in one report; skipped
   experiments are `<skipped>`. Test by parsing the XML for a suite with a

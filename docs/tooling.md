@@ -141,6 +141,13 @@ crosslayer suite experiments/reference/suite.yaml --out runs
   suite; an unknown id is a configuration error (exit 4) listing the valid
   ones. Only the selected experiments are validated before the run;
   `summary.json` records `only`, and each entry a `skip_reason`.
+* `--junit PATH` also writes one JUnit file for the whole suite: a
+  `<testsuite>` per experiment holding its contract cases (from the bundle's
+  `junit.xml`) and an `expectation` case that fails when the verdict missed
+  `expect`. When an experiment met a non-PASS expectation, its failing
+  contract cases become skips, so a fault experiment does not turn the report
+  red. Blocked and skipped experiments are one `<skipped>` case. Parent
+  directories are created; a directory path is a configuration error (exit 4).
 * Output: `runs/suite-<name>-<time>/` with `summary.json`, `report.md`,
   `junit.xml`, and each run's bundle. Exit 0 only if every experiment met its
   expectation.
@@ -162,7 +169,7 @@ jobs:
           python-version: "3.11"
       - run: python -m pip install git+https://github.com/Pranav-s79/Cross-Layer-Systems-Test-Platform
       - run: crosslayer lint experiments/suite.yaml --strict
-      - run: crosslayer suite experiments/suite.yaml --out runs
+      - run: crosslayer suite experiments/suite.yaml --out runs --junit runs/junit.xml
       - if: always()
         uses: actions/upload-artifact@v4
         with:
@@ -170,8 +177,9 @@ jobs:
           path: runs/
 ```
 
-`runs/suite-<name>-<time>/junit.xml` holds the per-contract results. Point a
-test-report action at `runs/*/junit.xml` to show them in the pull request.
+`runs/junit.xml` (from `--junit`) holds every experiment's contract results in
+one report. Point a test-report action at it to show them in the pull request.
+(`runs/suite-<name>-<time>/junit.xml` has only one case per experiment.)
 
 ## Fault localization
 

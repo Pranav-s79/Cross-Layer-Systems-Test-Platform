@@ -523,6 +523,69 @@ class SuiteRunner:
         return [done[entry.id] for entry in order]
 
 
+def _count_cases(node: ET.Element) -> dict[str, int]:
+    cases = node.findall("testcase")
+    return {
+        "tests": len(cases),
+        "failures": sum(c.find("failure") is not None for c in cases),
+        "errors": sum(c.find("error") is not None for c in cases),
+        "skipped": sum(c.find("skipped") is not None for c in cases),
+    }
+
+
+def _entry_testsuite(r: SuiteEntryResult) -> ET.Element:
+    """One ``<testsuite>`` for a suite entry: its bundle's contract cases plus an expectation case.
+
+    A run that met a non-PASS expectation (a fault experiment) has its failing
+    contract cases turned into skips, so an expected failure does not turn the
+    CI report red; the expectation case carries the suite-level outcome.
+    """
+    node = ET.Element("testsuite", name=r.entry.id)
+    props = ET.SubElement(node, "properties")
+    for key, value in (("experiment", r.entry.experiment.name), ("expect", r.entry.expect.upper()),
+                       ("verdict", r.verdict.upper() if r.verdict else "none"), ("status", r.status),
+                       ("run_id", r.run_id or "")):
+        ET.SubElement(props, "property", name=key, value=value)
+
+    expectation = ET.Element("testcase", classname="crosslayer.suite", name="expectation")
+    if r.status == "unmet":
+        got = r.verdict.upper() if r.verdict else "none"
+        ET.SubElement(expectation, "failure", message=f"expected {r.entry.expect.upper()}, got {got}")
+    elif r.status in ("blocked", "skipped"):
+        reason = f"skipped: {r.skip_reason}" if r.status == "skipped" else f"blocked by {', '.join(r.blocked_by)}"
+        ET.SubElement(expectation, "skipped", message=reason)
+    node.append(expectation)
+
+    bundle_junit = r.bundle_dir / "junit.xml" if r.bundle_dir else None
+    if bundle_junit is not None and bundle_junit.is_file():
+        for case in ET.parse(bundle_junit).getroot().findall("testcase"):
+            if r.status == "met" and r.entry.expect is not Verdict.PASS:
+                for tag in ("failure", "error"):
+                    for bad in case.findall(tag):
+                        case.remove(bad)
+                        ET.SubElement(case, "skipped",
+                                      message=f"expected {r.entry.expect.upper()}: {bad.get('message', '')}"[:500])
+            node.append(case)
+    for key, count in _count_cases(node).items():
+        node.set(key, str(count))
+    return node
+
+
+def render_suite_junit(outcome: SuiteResult) -> str:
+    """JUnit for the whole suite: one ``<testsuite>`` per experiment, skipped ones as ``<skipped>``."""
+    root = ET.Element("testsuites", name=outcome.suite.name)
+    totals = {"tests": 0, "failures": 0, "errors": 0, "skipped": 0}
+    for r in outcome.results:
+        node = _entry_testsuite(r)
+        root.append(node)
+        for key in totals:
+            totals[key] += int(node.get(key, "0"))
+    for key, count in totals.items():
+        root.set(key, str(count))
+    ET.indent(root)
+    return '<?xml version="1.0" encoding="utf-8"?>\n' + ET.tostring(root, encoding="unicode") + "\n"
+
+
 def _write_outputs(outcome: SuiteResult) -> None:
     d = outcome.suite_dir
     sweeps = sweep_summaries(outcome.results)

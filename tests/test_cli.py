@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import pytest
@@ -575,3 +576,21 @@ def test_python_dash_m_entry_point(tmp_path):
         [sys.executable, "-m", "crosslayer", "run", str(bad), "--out", str(tmp_path / "o")],
         capture_output=True, text=True, timeout=60)
     assert failed.returncode == 4
+
+
+def test_suite_junit_flag_writes_one_file(tmp_path, capsys):
+    out = tmp_path / "nested" / "suite.xml"
+    suite = EXPERIMENTS / "suite.yaml"
+    assert main(["suite", str(suite), "--out", str(tmp_path / "runs"), "--only", "baseline",
+                 "--junit", str(out)]) == 0
+    root = ET.parse(out).getroot()
+    assert root.tag == "testsuites"
+    assert [s.get("name") for s in root.findall("testsuite")][0] == "baseline"
+    assert f"junit     {out}" in capsys.readouterr().out
+
+
+def test_suite_junit_flag_rejects_a_directory_before_running(tmp_path, capsys):
+    assert main(["suite", str(EXPERIMENTS / "suite.yaml"), "--out", str(tmp_path / "runs"),
+                 "--junit", str(tmp_path)]) == 4
+    assert "is a directory" in capsys.readouterr().err
+    assert not (tmp_path / "runs").exists()
