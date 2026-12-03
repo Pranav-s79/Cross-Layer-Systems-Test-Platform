@@ -183,6 +183,24 @@ with a one-line reason and take the next one.
   so a CI system shows every experiment's contracts in one report; skipped
   experiments are `<skipped>`. Test by parsing the XML for a suite with a
   skipped entry; update the CI example in `docs/tooling.md`.
+- [ ] **`crosslayer compare --explain`.**
+  `compare` reports that verdicts differ; add `--explain` to print, for each
+  contract whose result changed, the first finding in each bundle with its
+  resolved evidence lines side by side (reuse the `show --contract`
+  resolver). Text and `--json`. Tests: a passing and a faulted sensor-pipeline
+  bundle, and a textlog pair; document in `docs/run-bundle.md`.
+- [ ] **`crosslayer index import-suite DIR`.** Add every bundle under a
+  suite output directory (found by `manifest.json`) to the run index in one
+  command, skipping bundles already recorded and reporting counts
+  (added, skipped, unreadable). Unreadable or tampered bundles are listed, not
+  fatal. Tests: a suite output with a corrupt bundle; idempotent re-run;
+  document in `docs/run-index.md`.
+- [ ] **`crosslayer suite --since-ref GIT_REF`.** Run only the experiments
+  whose adapter, contract, fixture, or config files changed since a git ref
+  (plus their dependencies), reporting the rest as `skipped`, so CI on a
+  large repository stays fast. Uses `git diff --name-only` through
+  `subprocess`; a missing git or unknown ref fails with a clear config
+  error. Tests with a temporary git repository; document in `docs/tooling.md`.
 
 Coverage-only items below are lower priority: take them only when no
 capability item above is open, and prefer folding such tests into a feature.
