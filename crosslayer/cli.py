@@ -1,7 +1,7 @@
 """Command-line entry point.
 
     crosslayer run EXPERIMENT [--out DIR] [--seed N]
-    crosslayer suite SUITE [--out DIR] [--fail-fast] [--only ID[,ID...]] [-j N] experiments in dependency order, with expected verdicts
+    crosslayer suite SUITE [--out DIR] [--fail-fast] [--only ID[,ID...]] [--junit PATH] [-j N] experiments in dependency order, with expected verdicts
     crosslayer replay BUNDLE [--out DIR] [--json]   re-run a bundle's configuration and compare hashes
     crosslayer show BUNDLE [--contract ID] [--limit N] [--json]   summarize an existing bundle without re-running it
     crosslayer localize BUNDLE|DIR... [--score] [--min-top1 R] [--min-top3 R] [--json]
@@ -58,7 +58,7 @@ from crosslayer.core.errors import ConfigError
 from crosslayer.core.orchestrator.compare import compare_bundles, render_comparison
 from crosslayer.core.orchestrator.experiment import load_experiment, parse_overrides
 from crosslayer.core.orchestrator.runner import ExperimentRunner
-from crosslayer.core.orchestrator.suite import SuiteEntryResult, SuiteRunner, load_suite
+from crosslayer.core.orchestrator.suite import SuiteEntryResult, SuiteRunner, load_suite, render_suite_junit
 from crosslayer.core.diagnosis.scoring import score_paths, summarize
 from crosslayer.core.results import (
     DEFAULT_DB,
@@ -567,6 +567,8 @@ def _id_list(text: str) -> list[str]:
 
 def _cmd_suite(args: argparse.Namespace) -> int:
     suite = load_suite(args.suite)
+    if args.junit is not None and args.junit.is_dir():
+        raise ConfigError(f"--junit: {args.junit} is a directory; give a file path")
     print(f"suite     {suite.name} ({len(suite.entries)} experiments)")
 
     def show(r: SuiteEntryResult) -> None:
@@ -579,8 +581,13 @@ def _cmd_suite(args: argparse.Namespace) -> int:
     outcome = SuiteRunner(args.out, jobs=args.jobs).run(
         suite, on_result=show, fail_fast=args.fail_fast,
         only=[n for group in args.only for n in group] if args.only else None)
+    if args.junit is not None:
+        args.junit.parent.mkdir(parents=True, exist_ok=True)
+        args.junit.write_text(render_suite_junit(outcome), encoding="utf-8", newline="\n")
     print(f"result    {'PASSED' if outcome.passed else 'FAILED'}")
     print(f"output    {outcome.suite_dir}")
+    if args.junit is not None:
+        print(f"junit     {args.junit}")
     return 0 if outcome.passed else 1
 
 
@@ -800,6 +807,8 @@ def build_parser() -> argparse.ArgumentParser:
     suite_p.add_argument("--only", action="append", type=_id_list, metavar="ID[,ID...]",
                          help="run only these experiments and what they depend on (repeatable); a sweep id "
                               "selects every seed, 'id@3' one seed; the rest are reported as skipped")
+    suite_p.add_argument("--junit", type=Path, metavar="PATH",
+                         help="also write one JUnit file for the whole suite: a test suite per experiment")
     suite_p.add_argument("-j", "--jobs", type=_jobs, default=1, metavar="N",
                          help="run up to N experiments at once once their dependencies are done; "
                               "'auto' uses every CPU (default: 1)")

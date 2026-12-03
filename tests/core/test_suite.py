@@ -11,7 +11,7 @@ import yaml
 
 from crosslayer.core.errors import ConfigError
 from crosslayer.core.orchestrator import ExperimentRunner
-from crosslayer.core.orchestrator.suite import SuiteRunner, execution_order, load_suite
+from crosslayer.core.orchestrator.suite import SuiteRunner, execution_order, load_suite, render_suite_junit
 from crosslayer.core.verdict import Verdict
 from tests.core.test_runner import CONTRACTS, FakeAdapter
 
@@ -381,3 +381,53 @@ def test_parallel_only_matches_sequential(tmp_path):
     parallel = _parallel(tmp_path, 3).run(suite, only=["sweep@1"])
     assert _statuses(parallel) == _statuses(sequential)
     assert [r.skip_reason for r in parallel.results] == [r.skip_reason for r in sequential.results]
+
+
+# -- suite-wide JUnit ---------------------------------------------------------------
+
+
+def test_suite_junit_has_a_testsuite_per_experiment_with_skips(tmp_path):
+    suite = load_suite(_suite(tmp_path, [
+        {"id": "base", "path": _experiment(tmp_path, "base")},
+        {"id": "fault", "path": _experiment(tmp_path, "fault", ["lose_ack"]), "expect": "fail",
+         "depends_on": ["base"]},
+        {"id": "other", "path": _experiment(tmp_path, "other")},
+    ]))
+    outcome = _runner(tmp_path).run(suite, only=["fault"])
+    root = ET.fromstring(render_suite_junit(outcome))
+    assert root.tag == "testsuites" and root.get("name") == "Demo Suite"
+    by_id = {s.get("name"): s for s in root.findall("testsuite")}
+    assert list(by_id) == ["base", "fault", "other"]
+
+    # a PASS experiment carries its contract cases and a passing expectation
+    base_cases = {c.get("name") for c in by_id["base"].findall("testcase")}
+    assert "expectation" in base_cases and len(base_cases) > 1
+    assert by_id["base"].get("failures") == "0"
+
+    # an expected FAIL: failing contract cases become skips, nothing is red
+    fault = by_id["fault"]
+    assert fault.get("failures") == "0" and fault.get("errors") == "0"
+    skips = [c.find("skipped").get("message") for c in fault.findall("testcase") if c.find("skipped") is not None]
+    assert skips and all(m.startswith("expected FAIL: FAIL:") for m in skips)
+
+    # an unselected experiment is one skipped case
+    other = by_id["other"].findall("testcase")
+    assert len(other) == 1 and other[0].find("skipped").get("message") == "skipped: not selected"
+
+    totals = {k: sum(int(s.get(k)) for s in by_id.values()) for k in ("tests", "failures", "errors", "skipped")}
+    assert {k: int(root.get(k)) for k in totals} == totals
+
+
+def test_suite_junit_reports_unmet_and_blocked(tmp_path):
+    suite = load_suite(_suite(tmp_path, [
+        {"id": "baseline", "path": _experiment(tmp_path, "broken", ["lose_ack"])},
+        {"id": "dep", "path": _experiment(tmp_path, "dep"), "depends_on": ["baseline"]},
+    ]))
+    root = ET.fromstring(render_suite_junit(_runner(tmp_path).run(suite)))
+    base, dep = root.findall("testsuite")
+    # unmet: the expectation case fails and the contract failures stay failures
+    expectation = next(c for c in base.findall("testcase") if c.get("name") == "expectation")
+    assert expectation.find("failure").get("message") == "expected PASS, got FAIL"
+    assert int(base.get("failures")) >= 2
+    assert [c.find("skipped").get("message") for c in dep.findall("testcase")] == ["blocked by baseline"]
+    assert root.get("failures") == str(sum(int(s.get("failures")) for s in (base, dep)))
