@@ -172,7 +172,7 @@ with a one-line reason and take the next one.
   Bundles on disk are never touched. Tests: counts before and after, the
   dry run changes nothing, history and regressions still work afterwards.
   Document in `docs/run-index.md`.
-- [ ] **`crosslayer show --contract ID`.** Print one contract's full result
+- [x] **`crosslayer show --contract ID`.** Print one contract's full result
   from a bundle: severity, owner, boundary, every finding with its evidence
   lines resolved to the raw log text (or the trace event), without opening
   `contracts.json` by hand. Text and `--json`; an unknown id fails with the

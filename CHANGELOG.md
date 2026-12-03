@@ -5,6 +5,7 @@ All notable changes are recorded here, in the
 
 ## [Unreleased]
 
+- Add `crosslayer show BUNDLE --contract ID [--limit N] [--json]`: one contract's severity, owner, boundary, stats and findings, with each evidence reference resolved to its raw log line (or the event's attributes); an unknown id lists the bundle's contract ids.
 - Add `crosslayer index prune --keep-last N [--experiment N] [--dry-run]`: deletes all but the newest N runs per experiment and seed from the run index (with their contract results and hypotheses); bundles on disk are untouched.
 - Test the RV32I compiled-simulation cache directly: location rules, round trip, and that an unreadable entry, unwritable target, or unusable cache root is a miss, never an error (`simcache.py` coverage 87% to 96% from its own tests, Python 3.11, Linux).
 - Test `python -m crosslayer`: `--version` succeeds and a config error's exit code reaches the shell.
