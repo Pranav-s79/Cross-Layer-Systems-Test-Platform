@@ -3,7 +3,7 @@
     crosslayer run EXPERIMENT [--out DIR] [--seed N]
     crosslayer suite SUITE [--out DIR] [--fail-fast] [--only ID[,ID...]] [-j N] experiments in dependency order, with expected verdicts
     crosslayer replay BUNDLE [--out DIR] [--json]   re-run a bundle's configuration and compare hashes
-    crosslayer show BUNDLE [--limit N] [--json]   summarize an existing bundle without re-running it
+    crosslayer show BUNDLE [--contract ID] [--limit N] [--json]   summarize an existing bundle without re-running it
     crosslayer localize BUNDLE|DIR... [--score] [--min-top1 R] [--min-top3 R] [--json]
                                       ranked fault hypotheses; --score: accuracy against fault labels
     crosslayer diagnose BUNDLE|DIR... [--budget N] [--threshold P] [--all] [--min-top1 R] [--json]
@@ -47,6 +47,7 @@ from crosslayer.core.adapters.conformance import check_adapter_conformance
 from crosslayer.core.adapters.registry import available_adapters, load_adapter
 from crosslayer.core.artifacts.export import export_bundle, verify_archive
 from crosslayer.core.artifacts.bundle import MANIFEST, load_json, load_manifest, verify_bundle
+from crosslayer.core.artifacts.contract_detail import contract_detail, render_contract_detail
 from crosslayer.core.artifacts.first_failure import first_failure, render_first_failure
 from crosslayer.core.contracts.loader import load_contracts_file, read_document
 from crosslayer.core.contracts.lint import LintLevel
@@ -292,6 +293,10 @@ def _cmd_diagnose(args: argparse.Namespace) -> int:
 
 def _cmd_show(args: argparse.Namespace) -> int:
     manifest = load_manifest(args.bundle)
+    if args.contract:
+        detail = contract_detail(args.bundle, args.contract, args.limit)
+        print(json.dumps(detail, indent=2) if args.json else render_contract_detail(detail))
+        return 0
     doc = load_json(args.bundle, "contracts.json")
     if args.json:
         return _show_json(args.bundle, manifest, doc, args.limit)
@@ -808,7 +813,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     show = sub.add_parser("show", help="summarize an existing run bundle without re-running it")
     show.add_argument("bundle", type=Path)
-    show.add_argument("--limit", type=int, default=5, help="violations to list (default: 5)")
+    show.add_argument("--limit", type=int, default=5, help="violations (or, with --contract, findings) to list (default: 5)")
+    show.add_argument("--contract", metavar="ID", help="print one contract's full result with evidence resolved to raw lines")
     show.add_argument("--json", action="store_true", help="print one JSON document")
     show.set_defaults(func=_cmd_show)
 
