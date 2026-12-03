@@ -165,6 +165,24 @@ with a one-line reason and take the next one.
 - [x] **`crosslayer export BUNDLE`.** Write one `.zip` with the bundle and a
   short README (verdict, top hypotheses, how to verify and replay);
   `crosslayer verify` accepts the zip directly.
+- [ ] **`crosslayer index add --prune` and `index gc`.** The run index only
+  grows. Add `crosslayer index prune --keep-last N [--experiment NAME]` that
+  deletes the runs beyond the newest N per experiment and seed (with their
+  contract results and hypotheses), and `--dry-run` to list what would go.
+  Bundles on disk are never touched. Tests: counts before and after, the
+  dry run changes nothing, history and regressions still work afterwards.
+  Document in `docs/run-index.md`.
+- [ ] **`crosslayer show --contract ID`.** Print one contract's full result
+  from a bundle: severity, owner, boundary, every finding with its evidence
+  lines resolved to the raw log text (or the trace event), without opening
+  `contracts.json` by hand. Text and `--json`; an unknown id fails with the
+  list of ids in the bundle. Tests on a failing sensor-pipeline bundle and a
+  textlog bundle; document in `docs/run-bundle.md`.
+- [ ] **`crosslayer suite --junit PATH`.** Write one JUnit file for a whole
+  suite, one test suite per experiment (reusing the per-bundle JUnit writer),
+  so a CI system shows every experiment's contracts in one report; skipped
+  experiments are `<skipped>`. Test by parsing the XML for a suite with a
+  skipped entry; update the CI example in `docs/tooling.md`.
 
 Coverage-only items below are lower priority: take them only when no
 capability item above is open, and prefer folding such tests into a feature.
