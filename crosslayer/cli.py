@@ -19,6 +19,8 @@
     crosslayer verify BUNDLE|ZIP [--json]  check bundle files against manifest hashes
     crosslayer export BUNDLE [--out FILE|DIR] [--json]  pack a verified bundle and a README into one .zip
     crosslayer index add PATH... [--db FILE] [--json]   record bundles in a SQLite run index
+    crosslayer index prune --keep-last N [--db FILE] [--experiment N] [--dry-run] [--json]
+                                      forget all but the newest N runs per experiment and seed
     crosslayer index runs [--db FILE] [--experiment N] [--verdict V] [--since D] [--limit N] [--json]
     crosslayer history CONTRACT_ID [--experiment N] [--db FILE] [--limit N] [--json]
                                       one contract's verdicts over time, from the index
@@ -671,6 +673,19 @@ def _cmd_index(args: argparse.Namespace) -> int:
                 print(f"{'added    ' if o.added else 'unchanged'} {o.run_id}")
             print(f"index     {args.db}: {added} added, {len(outcomes) - added} already indexed")
         return 0
+    if args.index_command == "prune":
+        with RunIndex(args.db) as index:
+            pruned, kept = index.prune(keep_last=args.keep_last, experiment=args.experiment, dry_run=args.dry_run)
+        if args.json:
+            print(json.dumps({"db": str(args.db), "dry_run": args.dry_run, "kept": kept, "pruned": [
+                {"run_id": d.run_id, "bundle_path": d.bundle_path, "experiment": d.experiment, "seed": d.seed,
+                 "started_at": d.started_at} for d in pruned]}, indent=2))
+        else:
+            verb = "would remove" if args.dry_run else "removed"
+            for d in pruned:
+                print(f"{verb:<12} {d.started_at or '-':<25} {d.experiment:<44} seed {d.seed!s:<6} {d.run_id}")
+            print(f"index     {args.db}: {verb} {len(pruned)} run(s), kept {kept}; bundles on disk are untouched")
+        return 0
     since = parse_since(args.since) if args.since else None
     with RunIndex(args.db) as index:
         runs = index.runs(experiment=args.experiment, verdict=args.verdict, since=since, limit=args.limit)
@@ -887,6 +902,14 @@ def build_parser() -> argparse.ArgumentParser:
     add.add_argument("--db", type=Path, default=DEFAULT_DB, help=f"index file (default: {DEFAULT_DB})")
     add.add_argument("--json", action="store_true", help="print one JSON document")
     add.set_defaults(func=_cmd_index)
+    prune = index_sub.add_parser("prune", help="forget all but the newest N runs per experiment and seed (bundles stay)")
+    prune.add_argument("--db", type=Path, default=DEFAULT_DB, help=f"index file (default: {DEFAULT_DB})")
+    prune.add_argument("--keep-last", type=_positive, required=True, metavar="N",
+                       help="runs to keep for each experiment and seed")
+    prune.add_argument("--experiment", help="only prune this experiment name")
+    prune.add_argument("--dry-run", action="store_true", help="list what would be removed and change nothing")
+    prune.add_argument("--json", action="store_true", help="print one JSON document")
+    prune.set_defaults(func=_cmd_index)
     runs = index_sub.add_parser("runs", help="list indexed runs, newest first")
     runs.add_argument("--db", type=Path, default=DEFAULT_DB, help=f"index file (default: {DEFAULT_DB})")
     runs.add_argument("--experiment", help="only this experiment name")

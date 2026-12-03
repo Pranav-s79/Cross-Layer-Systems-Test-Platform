@@ -11,7 +11,7 @@ import pytest
 
 from crosslayer.cli import main
 from crosslayer.core.errors import ConfigError
-from crosslayer.core.results import SCHEMA_VERSION, RunIndex, parse_since
+from crosslayer.core.results import SCHEMA_VERSION, RunIndex, analyze, parse_since
 
 EXPERIMENTS = Path(__file__).resolve().parents[2] / "experiments" / "reference"
 
@@ -264,3 +264,117 @@ def test_ground_truth_is_stored_as_recorded(tmp_path, runs_dir):
     with RunIndex(tmp_path / "i.sqlite", create=True) as idx:
         idx.add([bundle])
         assert idx.runs()[0]["ground_truth"] == {"target_subsystem": "proc", "target_interface": None}
+
+
+# -- prune --------------------------------------------------------------
+
+
+def _clone(source: Path, dest: Path, *, run_id: str, started_at: str, seed: int | None = None) -> Path:
+    """A copy of a bundle with a new run id and start time (the index reads, never verifies, bundles)."""
+    shutil.copytree(source, dest)
+    manifest = json.loads((dest / "manifest.json").read_text())
+    manifest["run_id"], manifest["started_at"] = run_id, started_at
+    if seed is not None:
+        manifest["experiment"]["seed"] = seed
+    (dest / "manifest.json").write_text(json.dumps(manifest))
+    return dest
+
+
+@pytest.fixture
+def history(tmp_path, runs_dir):
+    """Baseline x4 (seed 1234; the real run is the oldest) and one at seed 7, silent-drop x2; run ids distinct."""
+    base = _bundle(runs_dir, "sensor-pipeline-baseline")
+    drop = _bundle(runs_dir, "sensor-pipeline-silent-drop")
+    root = tmp_path / "bundles"
+    for day in range(1, 4):
+        _clone(base, root / f"base{day}", run_id=f"base-{day}", started_at=f"2030-01-0{day}T00:00:00.000Z")
+    _clone(base, root / "base-seed7", run_id="seed7-1", started_at="2030-01-01T00:00:00.000Z", seed=7)
+    _clone(drop, root / "drop1", run_id="drop-1", started_at="2030-01-01T00:00:00.000Z")
+    with RunIndex(tmp_path / "h.sqlite", create=True) as idx:
+        idx.add([runs_dir, root])
+        yield idx
+
+
+def _counts(idx) -> tuple[int, int, int]:
+    return tuple(idx._db.execute(f"SELECT count(*) FROM {t}").fetchone()[0]
+                 for t in ("runs", "contract_results", "hypotheses"))  # type: ignore[return-value]
+
+
+def test_prune_keeps_newest_per_experiment_and_seed(history):
+    before = _counts(history)
+    assert before[0] == 7
+    pruned, kept = history.prune(keep_last=2)
+    # baseline seed 1234 has 4 runs (the real one plus three clones): the two oldest go.
+    assert len(pruned) == 2 and kept == 5
+    assert {d.experiment for d in pruned} == {"sensor-pipeline-baseline"} and {d.seed for d in pruned} == {1234}
+    remaining = {r["run_id"] for r in history.runs(experiment="sensor-pipeline-baseline")}
+    assert {"base-3", "base-2", "seed7-1"} <= remaining and "base-1" not in remaining
+    after = _counts(history)
+    assert after[0] == 5 and after[1] < before[1] and after[2] <= before[2]
+    # nothing is left behind for a removed run
+    for table in ("contract_results", "hypotheses"):
+        orphans = history._db.execute(
+            f"SELECT count(*) FROM {table} WHERE run_id NOT IN (SELECT run_id FROM runs)").fetchone()[0]
+        assert orphans == 0
+
+
+def test_prune_dry_run_changes_nothing(history):
+    before = _counts(history)
+    pruned, kept = history.prune(keep_last=1, dry_run=True)
+    assert pruned and kept + len(pruned) == before[0]
+    assert _counts(history) == before
+    # the real run removes exactly what the dry run listed
+    assert [d.run_id for d in history.prune(keep_last=1)[0]] == [d.run_id for d in pruned]
+
+
+def test_prune_experiment_filter_and_idempotence(history):
+    pruned, _ = history.prune(keep_last=1, experiment="sensor-pipeline-silent-drop")
+    assert [d.run_id for d in pruned] == [] or all(d.experiment == "sensor-pipeline-silent-drop" for d in pruned)
+    assert len(history.runs(experiment="sensor-pipeline-baseline")) == 5  # untouched
+    history.prune(keep_last=1)
+    assert history.prune(keep_last=1)[0] == []
+
+
+def test_history_and_regressions_still_work_after_prune(history):
+    history.prune(keep_last=2)
+    rows = history.history("pipeline.rx_accounted", experiment="sensor-pipeline-baseline")
+    assert len(rows) == 3  # two seed-1234 runs and the seed-7 run
+    reports = analyze(history.runs())
+    assert sorted((r.experiment, r.seed) for r in reports) == [
+        ("sensor-pipeline-baseline", 7), ("sensor-pipeline-baseline", 1234), ("sensor-pipeline-silent-drop", 1234)]
+
+
+def test_prune_errors(tmp_path, history):
+    with pytest.raises(ConfigError, match="--keep-last 0"):
+        history.prune(keep_last=0)
+    with pytest.raises(ConfigError, match="no runs in the index for experiment 'nope'"):
+        history.prune(keep_last=1, experiment="nope")
+    with RunIndex(tmp_path / "empty.sqlite", create=True) as empty, pytest.raises(ConfigError, match="no runs in the index"):
+        empty.prune(keep_last=1)
+
+
+def test_prune_leaves_bundles_on_disk(history, tmp_path):
+    bundles = sorted(p.name for p in (tmp_path / "bundles").iterdir())
+    history.prune(keep_last=1)
+    assert sorted(p.name for p in (tmp_path / "bundles").iterdir()) == bundles
+    assert (tmp_path / "bundles" / "base1" / "manifest.json").is_file()
+
+
+def test_cli_prune(tmp_path, runs_dir, history, capsys):
+    db = str(history.path)
+    assert main(["index", "prune", "--keep-last", "1", "--db", db, "--dry-run", "--json"]) == 0
+    doc = json.loads(capsys.readouterr().out)
+    assert doc["dry_run"] is True and doc["kept"] == 3 and len(doc["pruned"]) == 4
+    assert {"run_id", "bundle_path", "experiment", "seed", "started_at"} <= set(doc["pruned"][0])
+    assert main(["index", "runs", "--db", db, "--json"]) == 0
+    assert len(json.loads(capsys.readouterr().out)["runs"]) == 7
+    assert main(["index", "prune", "--keep-last", "1", "--db", db]) == 0
+    out = capsys.readouterr().out
+    assert out.count("removed") == 5 and "removed 4 run(s), kept 3" in out and "bundles on disk are untouched" in out
+    assert main(["index", "prune", "--keep-last", "1", "--db", db, "--experiment", "nope"]) == 4
+    assert "no runs in the index for experiment 'nope'" in capsys.readouterr().err
+    assert main(["index", "prune", "--keep-last", "1", "--db", str(tmp_path / "none.sqlite")]) == 4
+    with pytest.raises(SystemExit):
+        main(["index", "prune", "--db", db])  # --keep-last is required
+    with pytest.raises(SystemExit):
+        main(["index", "prune", "--keep-last", "0", "--db", db])

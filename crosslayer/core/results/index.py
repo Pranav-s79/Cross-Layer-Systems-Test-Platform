@@ -72,6 +72,15 @@ CREATE TABLE hypotheses (
 
 
 @dataclass(frozen=True)
+class PruneOutcome:
+    run_id: str
+    bundle_path: str
+    experiment: str
+    seed: int | None
+    started_at: str | None
+
+
+@dataclass(frozen=True)
 class AddOutcome:
     bundle: Path
     run_id: str
@@ -180,6 +189,33 @@ class RunIndex:
                 seen.add(run_id)
                 outcomes.append(AddOutcome(record["bundle"], run_id, added=not exists))
         return outcomes
+
+    def prune(self, *, keep_last: int, experiment: str | None = None, dry_run: bool = False) -> tuple[list[PruneOutcome], int]:
+        """Delete all but the newest ``keep_last`` runs of each experiment and seed.
+
+        Newest means latest ``started_at`` (ties broken by run id, as in :meth:`runs`). Rows of the run, its
+        contract results and its hypotheses go together, in one transaction; bundles on disk are never touched.
+        Returns the pruned runs and how many runs were kept. With ``dry_run`` nothing is deleted.
+        """
+        if keep_last < 1:
+            raise ConfigError(f"--keep-last {keep_last}: must be at least 1")
+        runs = self.runs(experiment=experiment)
+        if not runs:
+            raise ConfigError("no runs in the index" + (f" for experiment {experiment!r}" if experiment else ""),
+                              location=str(self.path))
+        seen: dict[tuple[str, int | None], int] = {}
+        doomed: list[PruneOutcome] = []
+        for run in runs:  # newest first
+            key = (run["experiment"], run["seed"])
+            seen[key] = seen.get(key, 0) + 1
+            if seen[key] > keep_last:
+                doomed.append(PruneOutcome(run["run_id"], run["bundle_path"], run["experiment"], run["seed"],
+                                           run["started_at"]))
+        if not dry_run:
+            with self._db:
+                for table in ("hypotheses", "contract_results", "runs"):
+                    self._db.executemany(f"DELETE FROM {table} WHERE run_id = ?", [(d.run_id,) for d in doomed])
+        return doomed, len(runs) - len(doomed)
 
     def _read(self, bundle: Path) -> dict[str, Any]:
         manifest = load_manifest(bundle)

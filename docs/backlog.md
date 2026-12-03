@@ -165,7 +165,7 @@ with a one-line reason and take the next one.
 - [x] **`crosslayer export BUNDLE`.** Write one `.zip` with the bundle and a
   short README (verdict, top hypotheses, how to verify and replay);
   `crosslayer verify` accepts the zip directly.
-- [ ] **`crosslayer index add --prune` and `index gc`.** The run index only
+- [x] **`crosslayer index prune`.** The run index only
   grows. Add `crosslayer index prune --keep-last N [--experiment NAME]` that
   deletes the runs beyond the newest N per experiment and seed (with their
   contract results and hypotheses), and `--dry-run` to list what would go.
