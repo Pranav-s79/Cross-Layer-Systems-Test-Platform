@@ -183,7 +183,7 @@ with a one-line reason and take the next one.
   so a CI system shows every experiment's contracts in one report; skipped
   experiments are `<skipped>`. Test by parsing the XML for a suite with a
   skipped entry; update the CI example in `docs/tooling.md`.
-- [ ] **`crosslayer compare --explain`.**
+- [x] **`crosslayer compare --explain`.**
   `compare` reports that verdicts differ; add `--explain` to print, for each
   contract whose result changed, the first finding in each bundle with its
   resolved evidence lines side by side (reuse the `show --contract`

@@ -8,7 +8,7 @@
                                       ranked fault hypotheses; --score: accuracy against fault labels
     crosslayer diagnose BUNDLE|DIR... [--budget N] [--threshold P] [--all] [--min-top1 R] [--json]
                                       run the follow-up experiments that best separate the suspects
-    crosslayer compare BASELINE_BUNDLE CANDIDATE_BUNDLE [--json]
+    crosslayer compare BASELINE_BUNDLE CANDIDATE_BUNDLE [--json] [--explain]
     crosslayer adapters [--json] [--check]
     crosslayer check FILE...          validate contract or experiment files
     crosslayer test-contracts FILE... run contract tests (known-good / known-bad traces); --json
@@ -55,7 +55,7 @@ from crosslayer.core.contracts.testing import load_contract_tests, run_contract_
 from crosslayer.core.contracts.versioning import diff_contracts, render_changelog
 from crosslayer.core.orchestrator.lint import lint_contract_file, lint_experiment
 from crosslayer.core.errors import ConfigError
-from crosslayer.core.orchestrator.compare import compare_bundles, render_comparison
+from crosslayer.core.orchestrator.compare import compare_bundles, explain_comparison, render_comparison
 from crosslayer.core.orchestrator.experiment import load_experiment, parse_overrides
 from crosslayer.core.orchestrator.runner import ExperimentRunner
 from crosslayer.core.orchestrator.suite import SuiteEntryResult, SuiteRunner, load_suite, render_suite_junit
@@ -382,6 +382,8 @@ def _show_json(bundle: Path, manifest: dict, doc: dict, limit: int) -> int:
 
 def _cmd_compare(args: argparse.Namespace) -> int:
     comparison = compare_bundles(args.baseline, args.candidate)
+    if args.explain:
+        explain_comparison(comparison, args.baseline, args.candidate)
     if args.json:
         print(json.dumps(comparison.to_dict(), indent=2))
     else:
@@ -856,6 +858,8 @@ def build_parser() -> argparse.ArgumentParser:
     compare.add_argument("baseline", type=Path)
     compare.add_argument("candidate", type=Path)
     compare.add_argument("--json", action="store_true")
+    compare.add_argument("--explain", action="store_true",
+                         help="for each contract whose verdict changed, print each side's first finding with its evidence lines")
     compare.set_defaults(func=_cmd_compare)
 
     adapters = sub.add_parser("adapters", help="list registered adapters")
