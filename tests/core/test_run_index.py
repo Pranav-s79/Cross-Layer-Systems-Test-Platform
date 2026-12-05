@@ -378,3 +378,70 @@ def test_cli_prune(tmp_path, runs_dir, history, capsys):
         main(["index", "prune", "--db", db])  # --keep-last is required
     with pytest.raises(SystemExit):
         main(["index", "prune", "--keep-last", "0", "--db", db])
+
+
+# -- import-suite ------------------------------------------------------
+
+
+@pytest.fixture
+def suite_out(tmp_path, runs_dir):
+    """A suite output directory: two good bundles, one tampered, one with an unparseable manifest."""
+    out = tmp_path / "suite-out"
+    shutil.copytree(runs_dir, out)
+    good = sorted(m.parent for m in out.glob("*/manifest.json"))
+    assert len(good) == 2
+    tampered = out / "tampered"
+    shutil.copytree(good[0], tampered)
+    with (tampered / "contracts.json").open("a") as fh:
+        fh.write(" ")
+    corrupt = out / "corrupt"
+    corrupt.mkdir()
+    (corrupt / "manifest.json").write_text("{not json")
+    return out
+
+
+def test_import_suite_reports_and_skips_bad_bundles(tmp_path, suite_out):
+    with RunIndex(tmp_path / "i.sqlite", create=True) as idx:
+        report = idx.import_suite(suite_out)
+        assert (len(report.added), len(report.skipped), len(report.unreadable)) == (2, 0, 2)
+        reasons = {b.name: why for b, why in report.unreadable}
+        assert set(reasons) == {"tampered", "corrupt"}
+        assert "contracts.json" in reasons["tampered"] and "verification" in reasons["tampered"]
+        assert len(idx.runs()) == 2
+
+
+def test_import_suite_is_idempotent(tmp_path, suite_out):
+    with RunIndex(tmp_path / "i.sqlite", create=True) as idx:
+        idx.import_suite(suite_out)
+        before = _counts(idx)
+        again = idx.import_suite(suite_out)
+        assert (len(again.added), len(again.skipped), len(again.unreadable)) == (0, 2, 2)
+        assert _counts(idx) == before
+
+
+def test_import_suite_errors(tmp_path, runs_dir):
+    with RunIndex(tmp_path / "i.sqlite", create=True) as idx:
+        with pytest.raises(ConfigError, match="no such file or directory"):
+            idx.import_suite(tmp_path / "missing")
+        empty = tmp_path / "empty"
+        empty.mkdir()
+        with pytest.raises(ConfigError, match="no run bundles found"):
+            idx.import_suite(empty)
+        file = tmp_path / "f.txt"
+        file.write_text("x")
+        with pytest.raises(ConfigError, match="not a directory"):
+            idx.import_suite(file)
+        assert idx.runs() == []
+
+
+def test_cli_import_suite(tmp_path, suite_out, capsys):
+    db = tmp_path / "cli.sqlite"
+    assert main(["index", "import-suite", str(suite_out), "--db", str(db)]) == 0
+    text = capsys.readouterr().out
+    assert "2 added, 0 skipped (already indexed), 2 unreadable" in text and "unreadable" in text
+    assert main(["index", "import-suite", str(suite_out), "--db", str(db), "--json"]) == 0
+    doc = json.loads(capsys.readouterr().out)
+    assert (doc["added"], doc["skipped"], doc["unreadable"]) == (0, 2, 2)
+    assert {Path(p["bundle"]).name for p in doc["problems"]} == {"tampered", "corrupt"}
+    assert {b["status"] for b in doc["bundles"]} == {"skipped"}
+    assert main(["index", "import-suite", str(tmp_path / "nope"), "--db", str(db)]) == 4
