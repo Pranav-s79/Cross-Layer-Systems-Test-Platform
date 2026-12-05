@@ -189,7 +189,7 @@ with a one-line reason and take the next one.
   resolved evidence lines side by side (reuse the `show --contract`
   resolver). Text and `--json`. Tests: a passing and a faulted sensor-pipeline
   bundle, and a textlog pair; document in `docs/run-bundle.md`.
-- [ ] **`crosslayer index import-suite DIR`.** Add every bundle under a
+- [x] **`crosslayer index import-suite DIR`.** Add every bundle under a
   suite output directory (found by `manifest.json`) to the run index in one
   command, skipping bundles already recorded and reporting counts
   (added, skipped, unreadable). Unreadable or tampered bundles are listed, not

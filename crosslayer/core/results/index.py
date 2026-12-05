@@ -21,7 +21,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterable
 
-from crosslayer.core.artifacts.bundle import MANIFEST, load_json, load_manifest
+from crosslayer.core.artifacts.bundle import MANIFEST, load_json, load_manifest, verify_bundle
 from crosslayer.core.errors import ConfigError
 
 DEFAULT_DB = Path("runs") / "index.sqlite"
@@ -85,6 +85,15 @@ class AddOutcome:
     bundle: Path
     run_id: str
     added: bool
+
+
+@dataclass(frozen=True)
+class ImportReport:
+    """Outcome of :meth:`RunIndex.import_suite`: counts and the bundles that could not be indexed."""
+
+    added: list[AddOutcome]
+    skipped: list[AddOutcome]
+    unreadable: list[tuple[Path, str]]
 
 
 def parse_since(text: str) -> str:
@@ -189,6 +198,41 @@ class RunIndex:
                 seen.add(run_id)
                 outcomes.append(AddOutcome(record["bundle"], run_id, added=not exists))
         return outcomes
+
+    def import_suite(self, directory: Path) -> ImportReport:
+        """Index every bundle under a suite output directory, one bundle at a time.
+
+        Unlike :meth:`add`, a bundle that fails :func:`verify_bundle` (tampered or incomplete) or cannot be read
+        is reported in ``unreadable`` and the rest are still indexed. Bundles whose run id is already indexed
+        are ``skipped``. Raises ``ConfigError`` if ``directory`` is missing, not a directory, or has no bundle.
+        """
+        directory = Path(directory)
+        if directory.exists() and not directory.is_dir():
+            raise ConfigError("not a directory (import-suite takes a suite output directory)", location=str(directory))
+        bundles = _find_bundles(directory)
+        if not bundles:
+            raise ConfigError(f"no run bundles found (looked for {MANIFEST})", location=str(directory))
+        added: list[AddOutcome] = []
+        skipped: list[AddOutcome] = []
+        unreadable: list[tuple[Path, str]] = []
+        with self._db:
+            for bundle in dict.fromkeys(b.resolve() for b in bundles):
+                try:
+                    problems = verify_bundle(bundle)
+                    if problems:
+                        raise ConfigError("bundle failed verification: " + "; ".join(problems[:3])
+                                          + (f" (+{len(problems) - 3} more)" if len(problems) > 3 else ""))
+                    record = self._read(bundle)
+                except (ConfigError, OSError, ValueError) as exc:
+                    unreadable.append((bundle, str(exc)))
+                    continue
+                run_id = record["run"]["run_id"]
+                if self._db.execute("SELECT 1 FROM runs WHERE run_id = ?", (run_id,)).fetchone() is not None:
+                    skipped.append(AddOutcome(bundle, run_id, added=False))
+                else:
+                    self._insert(record)
+                    added.append(AddOutcome(bundle, run_id, added=True))
+        return ImportReport(added, skipped, unreadable)
 
     def prune(self, *, keep_last: int, experiment: str | None = None, dry_run: bool = False) -> tuple[list[PruneOutcome], int]:
         """Delete all but the newest ``keep_last`` runs of each experiment and seed.

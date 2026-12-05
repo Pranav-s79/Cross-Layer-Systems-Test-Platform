@@ -19,6 +19,7 @@
     crosslayer verify BUNDLE|ZIP [--json]  check bundle files against manifest hashes
     crosslayer export BUNDLE [--out FILE|DIR] [--json]  pack a verified bundle and a README into one .zip
     crosslayer index add PATH... [--db FILE] [--json]   record bundles in a SQLite run index
+    crosslayer index import-suite DIR [--db FILE] [--json]   index a suite's bundles; unreadable ones are listed
     crosslayer index prune --keep-last N [--db FILE] [--experiment N] [--dry-run] [--json]
                                       forget all but the newest N runs per experiment and seed
     crosslayer index runs [--db FILE] [--experiment N] [--verdict V] [--since D] [--limit N] [--json]
@@ -687,6 +688,24 @@ def _cmd_index(args: argparse.Namespace) -> int:
                 print(f"{'added    ' if o.added else 'unchanged'} {o.run_id}")
             print(f"index     {args.db}: {added} added, {len(outcomes) - added} already indexed")
         return 0
+    if args.index_command == "import-suite":
+        with RunIndex(args.db, create=True) as index:
+            report = index.import_suite(args.directory)
+        if args.json:
+            print(json.dumps({
+                "db": str(args.db), "added": len(report.added), "skipped": len(report.skipped),
+                "unreadable": len(report.unreadable),
+                "bundles": [{"bundle": str(o.bundle), "run_id": o.run_id, "status": "added" if o.added else "skipped"}
+                            for o in sorted(report.added + report.skipped, key=lambda o: str(o.bundle))],
+                "problems": [{"bundle": str(b), "reason": why} for b, why in report.unreadable]}, indent=2))
+        else:
+            for o in report.added:
+                print(f"added      {o.run_id}")
+            for bundle, why in report.unreadable:
+                print(f"unreadable {bundle}: {why}")
+            print(f"index     {args.db}: {len(report.added)} added, {len(report.skipped)} skipped (already indexed), "
+                  f"{len(report.unreadable)} unreadable")
+        return 0
     if args.index_command == "prune":
         with RunIndex(args.db) as index:
             pruned, kept = index.prune(keep_last=args.keep_last, experiment=args.experiment, dry_run=args.dry_run)
@@ -921,6 +940,11 @@ def build_parser() -> argparse.ArgumentParser:
     add.add_argument("--db", type=Path, default=DEFAULT_DB, help=f"index file (default: {DEFAULT_DB})")
     add.add_argument("--json", action="store_true", help="print one JSON document")
     add.set_defaults(func=_cmd_index)
+    imp = index_sub.add_parser("import-suite", help="index every bundle of a suite output directory; bad bundles are listed, not fatal")
+    imp.add_argument("directory", type=Path, metavar="SUITE_OUT_DIR")
+    imp.add_argument("--db", type=Path, default=DEFAULT_DB, help=f"index file (default: {DEFAULT_DB})")
+    imp.add_argument("--json", action="store_true", help="print one JSON document")
+    imp.set_defaults(func=_cmd_index)
     prune = index_sub.add_parser("prune", help="forget all but the newest N runs per experiment and seed (bundles stay)")
     prune.add_argument("--db", type=Path, default=DEFAULT_DB, help=f"index file (default: {DEFAULT_DB})")
     prune.add_argument("--keep-last", type=_positive, required=True, metavar="N",
