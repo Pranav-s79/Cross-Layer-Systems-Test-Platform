@@ -5,6 +5,7 @@ All notable changes are recorded here, in the
 
 ## [Unreleased]
 
+- Add `crosslayer compare --explain`: for each contract whose verdict changed, prints both bundles' first finding with its evidence resolved to raw log lines (text and `--json`).
 - Add `crosslayer suite --junit PATH`: one JUnit file for the whole suite with a test suite per experiment (its contract cases plus an `expectation` case); expected fault failures, blocked and skipped experiments show as skips.
 - Add `crosslayer show BUNDLE --contract ID [--limit N] [--json]`: one contract's severity, owner, boundary, stats and findings, with each evidence reference resolved to its raw log line (or the event's attributes); an unknown id lists the bundle's contract ids.
 - Add `crosslayer index prune --keep-last N [--experiment N] [--dry-run]`: deletes all but the newest N runs per experiment and seed from the run index (with their contract results and hypotheses); bundles on disk are untouched.
