@@ -141,6 +141,17 @@ crosslayer suite experiments/reference/suite.yaml --out runs
   suite; an unknown id is a configuration error (exit 4) listing the valid
   ones. Only the selected experiments are validated before the run;
   `summary.json` records `only`, and each entry a `skip_reason`.
+* `--since-ref GIT_REF` runs only the experiments a change since that ref can
+  affect, plus what they depend on; the rest are `skipped` (reason
+  `not selected`) and do not fail the suite. The change is the working tree
+  against `GIT_REF` (`git diff`, including deletions) plus untracked files.
+  An experiment is affected when it changes its own file, a `contracts` file,
+  an `inputs` file, or anything in the directory of its adapter's source; a
+  change to the suite file or to `crosslayer/core` affects all. Files opened
+  through `parameters` are not tracked, so list them under `inputs`; an adapter
+  whose source cannot be located is always run. Not combinable with `--only`.
+  A missing `git`, a directory outside a repository, or an unknown ref is a
+  configuration error (exit 4). `summary.json` records `since_ref`.
 * `--junit PATH` also writes one JUnit file for the whole suite: a
   `<testsuite>` per experiment holding its contract cases (from the bundle's
   `junit.xml`) and an `expectation` case that fails when the verdict missed

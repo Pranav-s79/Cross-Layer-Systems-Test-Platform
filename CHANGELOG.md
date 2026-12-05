@@ -5,6 +5,7 @@ All notable changes are recorded here, in the
 
 ## [Unreleased]
 
+- Add `crosslayer suite --since-ref GIT_REF`: runs only the experiments whose own file, contracts, inputs, or adapter source changed since the ref (plus their dependencies) and reports the rest as skipped; a change to the suite file or `crosslayer/core` runs everything.
 - Add `crosslayer index import-suite DIR`: indexes every bundle of a suite output directory, verifying each one; tampered or unreadable bundles are listed and skipped instead of aborting, and already indexed runs are counted as skipped.
 - Add `crosslayer compare --explain`: for each contract whose verdict changed, prints both bundles' first finding with its evidence resolved to raw log lines (text and `--json`).
 - Add `crosslayer suite --junit PATH`: one JUnit file for the whole suite with a test suite per experiment (its contract cases plus an `expectation` case); expected fault failures, blocked and skipped experiments show as skips.

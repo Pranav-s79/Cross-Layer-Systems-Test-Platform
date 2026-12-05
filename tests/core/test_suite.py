@@ -431,3 +431,159 @@ def test_suite_junit_reports_unmet_and_blocked(tmp_path):
     assert int(base.get("failures")) >= 2
     assert [c.find("skipped").get("message") for c in dep.findall("testcase")] == ["blocked by baseline"]
     assert root.get("failures") == str(sum(int(s.get("failures")) for s in (base, dep)))
+
+
+# -- --since-ref ---------------------------------------------------------------------
+
+
+def _git(repo: Path, *args: str) -> None:
+    import subprocess
+    subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.com", *args],
+                   check=True, capture_output=True)
+
+
+@pytest.fixture
+def repo(tmp_path):
+    """A git repository holding the `_only_suite` files, committed once."""
+    path = tmp_path / "repo"
+    path.mkdir()
+    suite = load_suite(_only_suite(path))
+    _git(path, "init", "-q")
+    _git(path, "add", "-A")
+    _git(path, "commit", "-q", "-m", "init")
+    return path, suite
+
+
+def _by_dir(directory):
+    return lambda adapter: directory
+
+
+def _selected(repo_dir, suite, **kw):
+    from crosslayer.core.orchestrator.changes import changed_files, select_changed
+    return select_changed(suite, changed_files("HEAD", repo_dir), **kw)
+
+
+def test_nothing_changed_selects_nothing(repo, tmp_path):
+    path, suite = repo
+    assert _selected(path, suite, adapter_dir=_by_dir(tmp_path / "adapter")) == set()
+
+
+def test_changed_experiment_file_selects_it_and_its_dependencies(repo, tmp_path):
+    path, suite = repo
+    (path / "fault.yaml").write_text((path / "fault.yaml").read_text() + "# touched\n")
+    assert _selected(path, suite, adapter_dir=_by_dir(tmp_path / "adapter")) == {"base", "fault"}
+
+
+def test_a_changed_sweep_file_selects_every_seed(repo, tmp_path):
+    path, suite = repo
+    (path / "sweep.yaml").write_text((path / "sweep.yaml").read_text() + "# touched\n")
+    assert _selected(path, suite, adapter_dir=_by_dir(tmp_path / "adapter")) == {"base", "sweep@1", "sweep@2"}
+
+
+def test_untracked_and_deleted_files_count_as_changes(repo, tmp_path):
+    path, suite = repo
+    (path / "other.yaml").unlink()
+    (path / "new.txt").write_text("x")
+    assert _selected(path, suite, adapter_dir=_by_dir(tmp_path / "adapter")) == {"other"}
+    from crosslayer.core.orchestrator.changes import changed_files
+    assert (path / "new.txt").resolve() in changed_files("HEAD", path)
+
+
+def test_a_change_under_the_adapters_directory_selects_every_experiment_using_it(repo, tmp_path):
+    path, suite = repo
+    adapter = path / "adapter"
+    adapter.mkdir()
+    (adapter / "code.py").write_text("x = 1\n")
+    assert _selected(path, suite, adapter_dir=_by_dir(adapter)) == {e.id for e in suite.entries}
+
+
+def test_an_unlocatable_adapter_is_always_selected(repo):
+    path, suite = repo
+    assert _selected(path, suite, adapter_dir=lambda adapter: None) == {e.id for e in suite.entries}
+
+
+def test_a_change_to_the_suite_file_selects_everything(repo, tmp_path):
+    path, suite = repo
+    (path / "suite.yaml").write_text((path / "suite.yaml").read_text() + "# touched\n")
+    assert _selected(path, suite, adapter_dir=_by_dir(tmp_path / "adapter")) == {e.id for e in suite.entries}
+
+
+def test_a_changed_contract_or_input_file_selects_its_experiment(tmp_path):
+    from crosslayer.core.orchestrator.changes import changed_files, select_changed
+    repo_dir = tmp_path / "r"
+    repo_dir.mkdir()
+    doc = {"schema_version": 1, "name": "e", "adapter": "fake", "seed": 1, "contracts": ["c.yaml"],
+           "inputs": ["in.log"]}
+    (repo_dir / "c.yaml").write_text(yaml.safe_dump({"schema_version": 1, "contracts": CONTRACTS}), encoding="utf-8")
+    (repo_dir / "in.log").write_text("a\n")
+    (repo_dir / "a.yaml").write_text(yaml.safe_dump({**doc, "name": "a"}), encoding="utf-8")
+    other = {k: v for k, v in doc.items() if k not in ("contracts", "inputs")}
+    (repo_dir / "b.yaml").write_text(yaml.safe_dump({**other, "name": "b", "contracts": CONTRACTS}), encoding="utf-8")
+    suite = load_suite(_suite(repo_dir, [{"id": "a", "path": "a.yaml"}, {"id": "b", "path": "b.yaml"}]))
+    _git(repo_dir, "init", "-q")
+    _git(repo_dir, "add", "-A")
+    _git(repo_dir, "commit", "-q", "-m", "init")
+    elsewhere = _by_dir(tmp_path / "adapter")
+    (repo_dir / "in.log").write_text("changed\n")
+    assert select_changed(suite, changed_files("HEAD", repo_dir), adapter_dir=elsewhere) == {"a"}
+
+
+def test_core_changes_select_everything(repo, tmp_path):
+    from crosslayer.core.orchestrator.changes import _CORE_DIR, select_changed
+    path, suite = repo
+    changed = {(_CORE_DIR / "verdict.py").resolve()}
+    assert select_changed(suite, changed, adapter_dir=_by_dir(tmp_path / "adapter")) == {e.id for e in suite.entries}
+
+
+def test_unknown_ref_and_non_repository_are_config_errors(repo, tmp_path):
+    from crosslayer.core.orchestrator.changes import changed_files
+    path, _ = repo
+    with pytest.raises(ConfigError, match="unknown git ref 'nope'"):
+        changed_files("nope", path)
+    with pytest.raises(ConfigError, match="not a git ref"):
+        changed_files("--output=x", path)
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    with pytest.raises(ConfigError, match="git rev-parse failed"):
+        changed_files("HEAD", plain)
+
+
+def test_missing_git_is_a_config_error(repo, monkeypatch):
+    from crosslayer.core.orchestrator.changes import changed_files
+    monkeypatch.setenv("PATH", "")
+    with pytest.raises(ConfigError, match="needs git"):
+        changed_files("HEAD", repo[0])
+
+
+def test_since_runs_the_selection_and_reports_the_rest(repo):
+    from crosslayer.core.orchestrator.suite import ChangeSelection
+    path, suite = repo
+    outcome = _runner(path.parent).run(suite, since=ChangeSelection("main~1", frozenset({"base", "fault"})))
+    assert {r.entry.id: r.status for r in outcome.results} == {
+        "base": "met", "fault": "met", "other": "skipped", "sweep@1": "skipped", "sweep@2": "skipped"}
+    assert outcome.passed
+    summary = json.loads((outcome.suite_dir / "summary.json").read_text(encoding="utf-8"))
+    assert summary["since_ref"] == "main~1" and summary["only"] is None
+    assert "Selected by changes since `main~1`" in (outcome.suite_dir / "report.md").read_text(encoding="utf-8")
+
+
+def test_an_empty_change_selection_runs_nothing_and_passes(repo):
+    from crosslayer.core.orchestrator.suite import ChangeSelection
+    outcome = _runner(repo[0].parent).run(repo[1], since=ChangeSelection("HEAD", frozenset()))
+    assert outcome.passed and {r.status for r in outcome.results} == {"skipped"}
+    assert not (outcome.suite_dir / "runs").exists() or not list((outcome.suite_dir / "runs").iterdir())
+
+
+def test_only_and_since_cannot_be_combined(repo):
+    from crosslayer.core.orchestrator.suite import ChangeSelection
+    with pytest.raises(ConfigError, match="cannot be combined"):
+        _runner(repo[0].parent).run(repo[1], only=["base"], since=ChangeSelection("HEAD", frozenset()))
+
+
+def test_adapter_source_dir_finds_a_registered_package_and_tolerates_unknown_names():
+    from crosslayer.core.adapters.registry import adapter_source_dir
+    found = adapter_source_dir("sensor_pipeline")
+    assert found is not None and found.name == "sensor_pipeline" and (found / "__init__.py").is_file()
+    assert adapter_source_dir("tests.core.test_runner:FakeAdapter") == Path(__file__).resolve().parent
+    assert adapter_source_dir("no_such_adapter") is None
+    assert adapter_source_dir("no.such.module:Thing") is None

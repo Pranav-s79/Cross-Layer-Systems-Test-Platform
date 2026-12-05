@@ -195,7 +195,7 @@ with a one-line reason and take the next one.
   (added, skipped, unreadable). Unreadable or tampered bundles are listed, not
   fatal. Tests: a suite output with a corrupt bundle; idempotent re-run;
   document in `docs/run-index.md`.
-- [ ] **`crosslayer suite --since-ref GIT_REF`.** Run only the experiments
+- [x] **`crosslayer suite --since-ref GIT_REF`.** Run only the experiments
   whose adapter, contract, fixture, or config files changed since a git ref
   (plus their dependencies), reporting the rest as `skipped`, so CI on a
   large repository stays fast. Uses `git diff --name-only` through
