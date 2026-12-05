@@ -594,3 +594,46 @@ def test_suite_junit_flag_rejects_a_directory_before_running(tmp_path, capsys):
                  "--junit", str(tmp_path)]) == 4
     assert "is a directory" in capsys.readouterr().err
     assert not (tmp_path / "runs").exists()
+
+
+def _reference_repo(tmp_path):
+    """A temporary git repository holding a copy of the reference suite."""
+    import shutil
+    import subprocess
+
+    repo = tmp_path / "repo"
+    shutil.copytree(EXPERIMENTS, repo / "reference")
+    git = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.com"]
+    subprocess.run([*git, "init", "-q"], check=True)
+    subprocess.run([*git, "add", "-A"], check=True)
+    subprocess.run([*git, "commit", "-q", "-m", "init"], check=True)
+    return repo
+
+
+def test_suite_since_ref_runs_only_affected_experiments(tmp_path, capsys):
+    repo = _reference_repo(tmp_path)
+    fault = repo / "reference" / "fault_reorder.yaml"
+    fault.write_text(fault.read_text(encoding="utf-8") + "# touched\n", encoding="utf-8")
+    assert main(["suite", str(repo / "reference" / "suite.yaml"), "--out", str(tmp_path / "out"),
+                 "--since-ref", "HEAD"]) == 0
+    out = capsys.readouterr().out
+    assert "since     HEAD: 2 of 6 experiments affected" in out
+    assert "MET      baseline" in out and "MET      reorder" in out
+    assert out.count("SKIPPED") == 4 and "result    PASSED" in out
+
+
+def test_suite_since_ref_with_no_changes_runs_nothing(tmp_path, capsys):
+    repo = _reference_repo(tmp_path)
+    assert main(["suite", str(repo / "reference" / "suite.yaml"), "--out", str(tmp_path / "out"),
+                 "--since-ref", "HEAD"]) == 0
+    out = capsys.readouterr().out
+    assert "0 of 6 experiments affected" in out and out.count("SKIPPED") == 6
+
+
+def test_suite_since_ref_errors_are_config_errors(tmp_path, capsys):
+    repo = _reference_repo(tmp_path)
+    suite = str(repo / "reference" / "suite.yaml")
+    assert main(["suite", suite, "--out", str(tmp_path / "out"), "--since-ref", "no-such-ref"]) == 4
+    assert "unknown git ref 'no-such-ref'" in capsys.readouterr().err
+    assert main(["suite", suite, "--out", str(tmp_path / "out"), "--since-ref", "HEAD", "--only", "baseline"]) == 4
+    assert "--since-ref and --only cannot be combined" in capsys.readouterr().err

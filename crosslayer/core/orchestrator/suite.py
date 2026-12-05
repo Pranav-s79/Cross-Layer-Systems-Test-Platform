@@ -107,6 +107,13 @@ class SuiteEntryResult:
         }
 
 
+@dataclass(frozen=True)
+class ChangeSelection:
+    """The entries a change since git ref ``ref`` can affect (see ``changes.select_changed``)."""
+    ref: str
+    ids: frozenset[str]
+
+
 @dataclass
 class SuiteResult:
     suite: Suite
@@ -114,6 +121,8 @@ class SuiteResult:
     results: list[SuiteEntryResult]
     only: tuple[str, ...] | None = None
     """The ``only`` selection this run used, as given."""
+    since_ref: str | None = None
+    """The git ref the selection was computed against (``--since-ref``)."""
 
     @property
     def passed(self) -> bool:
@@ -309,6 +318,13 @@ def select_entries(suite: Suite, only: Iterable[str]) -> set[str]:
             valid = sorted({e.sweep or e.id for e in suite.entries} | set(by_id))
             raise ConfigError(f"unknown experiment '{name}' in only (valid: {', '.join(valid)})")
         chosen.update(matched)
+    return dependency_closure(suite, chosen)
+
+
+def dependency_closure(suite: Suite, ids: Iterable[str]) -> set[str]:
+    """``ids`` plus every entry they depend on, transitively."""
+    by_id = {e.id: e for e in suite.entries}
+    chosen = set(ids)
     stack = list(chosen)
     while stack:
         for dep in by_id[stack.pop()].depends_on:
@@ -404,11 +420,17 @@ class SuiteRunner:
         on_result: Callable[[SuiteEntryResult], None] | None = None,
         fail_fast: bool = False,
         only: Iterable[str] | None = None,
+        since: ChangeSelection | None = None,
     ) -> SuiteResult:
         """``only`` runs the named experiments and what they depend on (see
-        ``select_entries``); the rest are reported as skipped."""
+        ``select_entries``); ``since`` runs the ones a git change affects; the
+        rest are reported as skipped. The two exclude each other."""
+        if only is not None and since is not None:
+            raise ConfigError("'only' and a change selection cannot be combined")
         only_names = tuple(only) if only is not None else None
         selected = select_entries(suite, only_names) if only_names is not None else None
+        if since is not None:
+            selected = set(since.ids)
         # Validate every experiment that will run (adapter, faults, contracts) before
         # running any of them, so a mistake in the last entry cannot leave a half-run suite.
         planner = self._runner_factory(self.output_root)
@@ -426,7 +448,7 @@ class SuiteRunner:
             results = self._run_sequential(order, suite_dir / "runs", on_result, fail_fast, selected)
         else:
             results = self._run_parallel(order, suite_dir / "runs", on_result, fail_fast, selected)
-        outcome = SuiteResult(suite, suite_dir, results, only_names)
+        outcome = SuiteResult(suite, suite_dir, results, only_names, since.ref if since else None)
         _write_outputs(outcome)
         return outcome
 
@@ -594,14 +616,17 @@ def _write_outputs(outcome: SuiteResult) -> None:
         "source": str(outcome.suite.source_path) if outcome.suite.source_path else None,
         "passed": outcome.passed,
         "only": list(outcome.only) if outcome.only is not None else None,
+        "since_ref": outcome.since_ref,
         "counts": {s: sum(r.status == s for r in outcome.results) for s in ("met", "unmet", "blocked", "skipped")},
         "experiments": [r.to_dict() for r in outcome.results],
         "sweeps": sweeps,
     }
     (d / "summary.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8", newline="\n")
 
-    lines = [f"# Suite `{outcome.suite.name}`: {'PASSED' if outcome.passed else 'FAILED'}\n",
-             "| Experiment | Expected | Verdict | Status | Bundle |", "|---|---|---|---|---|"]
+    lines = [f"# Suite `{outcome.suite.name}`: {'PASSED' if outcome.passed else 'FAILED'}\n"]
+    if outcome.since_ref is not None:
+        lines.append(f"Selected by changes since `{outcome.since_ref}`; the other experiments are skipped.\n")
+    lines += ["| Experiment | Expected | Verdict | Status | Bundle |", "|---|---|---|---|---|"]
     for r in outcome.results:
         bundle = (f"`runs/{r.bundle_dir.name}`" if r.bundle_dir
                   else f"skipped ({r.skip_reason})" if r.status == "skipped"
