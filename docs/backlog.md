@@ -209,7 +209,7 @@ with a one-line reason and take the next one.
   validated. First step of Phase 14 (metrics export). Tests: parse the output
   for a passing and a faulted bundle, label escaping, unknown bundle exits 4;
   document in `docs/tooling.md`.
-- [ ] **`crosslayer run --fail-on SEVERITY`.** Today any contract failure
+- [x] **`crosslayer run --fail-on SEVERITY`.** Today any contract failure
   changes the exit code; add a threshold so CI can fail only on failures at or
   above a severity (`minor`, `major`, `critical`, as defined in the
   contract language), while lower ones still appear in the report.

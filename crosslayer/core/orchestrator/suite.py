@@ -23,6 +23,10 @@ baseline. Order is a topological sort (Kahn's algorithm) with file order as
 the tie-breaker, so runs are deterministic. Cycles are configuration errors
 and name the cycle.
 
+With ``fail_on``, an entry that expects PASS and got FAIL counts as PASS when
+every failing contract is below that severity; entries expecting a fault are
+judged as before.
+
 ``seeds`` turns an entry into a *sweep*: one run per seed, with ids
 ``<id>@<seed>``, each of which must meet the expectation. A dependency on a
 sweep means every seed of it, except between two sweeps over the same seeds,
@@ -43,7 +47,9 @@ from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping
 
 from crosslayer.core.artifacts.report import coverage_bins
+from crosslayer.core.contracts.evaluator import verdict_at_threshold
 from crosslayer.core.contracts.loader import read_document
+from crosslayer.core.contracts.model import Criticality
 from crosslayer.core.errors import ConfigError
 from crosslayer.core.orchestrator.experiment import ExperimentConfig, load_experiment
 from crosslayer.core.orchestrator.runner import ExperimentRunner
@@ -366,6 +372,13 @@ def _coverage_of(bundle_dir: Path | None) -> dict[str, dict[str, int]] | None:
     return coverage_bins(json.loads((bundle_dir / "normalization.json").read_text(encoding="utf-8")).get("stats"))
 
 
+def _verdict_at_threshold(bundle_dir: Path, threshold: Criticality) -> Verdict:
+    """A bundle's run verdict when only contract FAILs at or above ``threshold`` count."""
+    results = json.loads((bundle_dir / "contracts.json").read_text(encoding="utf-8"))["contracts"]
+    rows = [item["result"] for item in results]
+    return verdict_at_threshold(((r["severity"], r["on_fail"], r["verdict"]) for r in rows), threshold)
+
+
 # -- running -----------------------------------------------------------------------
 
 
@@ -393,6 +406,7 @@ class SuiteRunner:
         runner_factory: Callable[[Path], ExperimentRunner] = ExperimentRunner,
         clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
         jobs: int = 1,
+        fail_on: Criticality | None = None,
     ) -> None:
         """``jobs`` > 1 runs experiments whose dependencies are done in parallel:
         in worker processes with the default runner, in threads with a custom
@@ -403,6 +417,7 @@ class SuiteRunner:
         self._runner_factory = runner_factory
         self._clock = clock
         self.jobs = jobs
+        self.fail_on = fail_on
 
     def _suite_dir(self, suite: Suite) -> Path:
         base = f"suite-{_slug(suite.name)}-{self._clock():%Y%m%dT%H%M%SZ}"
@@ -464,8 +479,9 @@ class SuiteRunner:
         blockers = [d for d in entry.depends_on if status.get(d) != "met"]
         return SuiteEntryResult(entry, "blocked", blocked_by=blockers) if blockers else None
 
-    @staticmethod
-    def _finished(entry: SuiteEntry, verdict: Verdict, run_id: str, bundle_dir: Path) -> SuiteEntryResult:
+    def _finished(self, entry: SuiteEntry, verdict: Verdict, run_id: str, bundle_dir: Path) -> SuiteEntryResult:
+        if self.fail_on is not None and entry.expect is Verdict.PASS and verdict is Verdict.FAIL:
+            verdict = _verdict_at_threshold(bundle_dir, self.fail_on)
         status = "met" if verdict is entry.expect else "unmet"
         return SuiteEntryResult(entry, status, verdict, run_id, bundle_dir, coverage=_coverage_of(bundle_dir))
 

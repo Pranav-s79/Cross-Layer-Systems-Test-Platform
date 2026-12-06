@@ -5,6 +5,7 @@ All notable changes are recorded here, in the
 
 ## [Unreleased]
 
+- Add `--fail-on SEVERITY` (`critical`, `major`, `minor`) to `crosslayer run` and `crosslayer suite`: a FAIL exits non-zero only when a failing contract has that severity or worse; lower failures stay in the report and bundle.
 - Add `crosslayer metrics BUNDLE [--out FILE]`: a bundle's run and contract verdicts, violation counts, event count, stage timings and top localization probability as Prometheus text exposition, labeled with experiment, seed and config hash; `--out` writes atomically for a node-exporter textfile collector.
 - Add `crosslayer suite --since-ref GIT_REF`: runs only the experiments whose own file, contracts, inputs, or adapter source changed since the ref (plus their dependencies) and reports the rest as skipped; a change to the suite file or `crosslayer/core` runs everything.
 - Add `crosslayer index import-suite DIR`: indexes every bundle of a suite output directory, verifying each one; tampered or unreadable bundles are listed and skipped instead of aborting, and already indexed runs are counted as skipped.
