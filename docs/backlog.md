@@ -201,6 +201,28 @@ with a one-line reason and take the next one.
   large repository stays fast. Uses `git diff --name-only` through
   `subprocess`; a missing git or unknown ref fails with a clear config
   error. Tests with a temporary git repository; document in `docs/tooling.md`.
+- [ ] **`crosslayer metrics BUNDLE`.** Print a bundle's verdicts and
+  numbers in the Prometheus text exposition format (verdict as 0/1 per
+  contract, violation count, stage durations, top localization probability,
+  all labeled with experiment, seed, and config hash), and `--out FILE` for a
+  node-exporter textfile collector. Stdlib only; metric and label names
+  validated. First step of Phase 14 (metrics export). Tests: parse the output
+  for a passing and a faulted bundle, label escaping, unknown bundle exits 4;
+  document in `docs/tooling.md`.
+- [ ] **`crosslayer run --fail-on SEVERITY`.** Today any contract failure
+  changes the exit code; add a threshold so CI can fail only on failures at or
+  above a severity (`minor`, `major`, `critical`, as defined in the
+  contract language), while lower ones still appear in the report.
+  Same flag on `suite`. Unknown severities fail at parse time naming the
+  valid ones. Tests: exit code per threshold on a bundle with mixed-severity
+  failures; document in `docs/tooling.md`.
+- [ ] **`crosslayer index export --csv`.** Write the run index tables
+  (runs, contract results, hypotheses) as CSV files in a directory so results
+  can be opened in a spreadsheet or notebook without SQLite. Stdlib `csv`;
+  one file per table with a header row; fields containing commas, quotes,
+  and newlines round-trip. Tests: row counts match the index, a quoted field
+  round-trips, empty index writes headers only; document in
+  `docs/run-index.md`.
 
 Coverage-only items below are lower priority: take them only when no
 capability item above is open, and prefer folding such tests into a feature.
