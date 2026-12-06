@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import traceback
-from typing import Sequence
+from typing import Iterable, Sequence
 
 from crosslayer.core.contracts.model import (
     BoundaryContract,
     ContractResult,
+    Criticality,
     FailurePolicy,
 )
 from crosslayer.core.telemetry.events import NormalizedEvent
@@ -110,6 +111,34 @@ def aggregate_verdict(results: Sequence[ContractResult]) -> Verdict:
     if not any(r.verdict is Verdict.PASS for r in gating):
         return Verdict.INCONCLUSIVE
     return Verdict.PASS
+
+
+_SEVERITY_RANK = {Criticality.MINOR: 0, Criticality.MAJOR: 1, Criticality.CRITICAL: 2}
+
+
+def verdict_at_threshold(
+    contracts: Iterable[tuple[str, str, Verdict | str]], threshold: Criticality | str,
+) -> Verdict:
+    """The run verdict when only FAILs at or above ``threshold`` severity count.
+
+    ``contracts`` holds ``(severity, on_fail, verdict)`` per contract. A
+    ``fail_run`` FAIL below the threshold is reported as usual but treated like
+    a PASS here; everything else follows ``aggregate_verdict``.
+    """
+    floor = _SEVERITY_RANK[Criticality(threshold)]
+    verdicts = []
+    for severity, on_fail, verdict in contracts:
+        verdict = Verdict(verdict)
+        if verdict is Verdict.FAIL and _SEVERITY_RANK[Criticality(severity)] < floor:
+            verdict = Verdict.PASS
+        verdicts.append((FailurePolicy(on_fail), verdict))
+    if any(v is Verdict.ERROR for _, v in verdicts):
+        return Verdict.ERROR
+    gating = [v for policy, v in verdicts if policy is FailurePolicy.FAIL_RUN]
+    for outcome in (Verdict.FAIL, Verdict.INCONCLUSIVE):
+        if outcome in gating:
+            return outcome
+    return Verdict.PASS if Verdict.PASS in gating else Verdict.INCONCLUSIVE
 
 
 def warnings(results: Sequence[ContractResult]) -> list[ContractResult]:

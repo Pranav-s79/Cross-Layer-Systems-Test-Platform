@@ -1,7 +1,7 @@
 """Command-line entry point.
 
-    crosslayer run EXPERIMENT [--out DIR] [--seed N]
-    crosslayer suite SUITE [--out DIR] [--fail-fast] [--only ID[,ID...] | --since-ref REF] [--junit PATH] [-j N] experiments in dependency order, with expected verdicts
+    crosslayer run EXPERIMENT [--out DIR] [--seed N] [--fail-on SEVERITY]
+    crosslayer suite SUITE [--out DIR] [--fail-fast] [--fail-on SEVERITY] [--only ID[,ID...] | --since-ref REF] [--junit PATH] [-j N] experiments in dependency order, with expected verdicts
     crosslayer replay BUNDLE [--out DIR] [--json]   re-run a bundle's configuration and compare hashes
     crosslayer show BUNDLE [--contract ID] [--limit N] [--json]   summarize an existing bundle without re-running it
     crosslayer localize BUNDLE|DIR... [--score] [--min-top1 R] [--min-top3 R] [--json]
@@ -52,7 +52,9 @@ from crosslayer.core.artifacts.bundle import MANIFEST, load_json, load_manifest,
 from crosslayer.core.artifacts.contract_detail import contract_detail, render_contract_detail
 from crosslayer.core.artifacts.metrics import render_metrics, write_metrics
 from crosslayer.core.artifacts.first_failure import first_failure, render_first_failure
+from crosslayer.core.contracts.evaluator import verdict_at_threshold
 from crosslayer.core.contracts.loader import load_contracts_file, read_document
+from crosslayer.core.contracts.model import Criticality
 from crosslayer.core.contracts.lint import LintLevel
 from crosslayer.core.contracts.testing import load_contract_tests, run_contract_tests
 from crosslayer.core.contracts.versioning import diff_contracts, render_changelog
@@ -79,7 +81,7 @@ from crosslayer.core.results import (
 )
 from crosslayer.core.schemas import SCHEMAS
 from crosslayer.scaffold import create_adapter_project
-from crosslayer.core.verdict import EXIT_CODES, EXIT_CONFIG_ERROR
+from crosslayer.core.verdict import EXIT_CODES, EXIT_CONFIG_ERROR, Verdict
 
 
 def _cmd_run(args: argparse.Namespace) -> int:
@@ -105,6 +107,10 @@ def _cmd_run(args: argparse.Namespace) -> int:
         return 0
     result = runner.run(experiment)
     m = result.manifest
+    verdict = result.verdict
+    if args.fail_on is not None and verdict is Verdict.FAIL:
+        verdict = verdict_at_threshold(
+            ((r.contract.severity, r.contract.on_fail, r.verdict) for r in result.results), args.fail_on)
 
     print(f"run       {result.run_id}")
     print(f"verdict   {result.verdict.upper()}")
@@ -120,7 +126,9 @@ def _cmd_run(args: argparse.Namespace) -> int:
             print(f"  {r.verdict.upper():<12} {r.contract.id:<{width}}  {r.summary}")
         print()
     print(f"bundle    {result.bundle_dir}")
-    return EXIT_CODES[result.verdict]
+    if verdict is not result.verdict:
+        print(f"fail-on   no failing contract is {args.fail_on} or worse; exiting as {verdict.upper()}")
+    return EXIT_CODES[verdict]
 
 
 def _cmd_replay(args: argparse.Namespace) -> int:
@@ -574,6 +582,14 @@ def _jobs(text: str) -> int:
     return jobs
 
 
+def _severity(text: str) -> Criticality:
+    try:
+        return Criticality(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(
+            f"unknown severity {text!r}; use one of {', '.join(c.value for c in Criticality)}") from None
+
+
 def _id_list(text: str) -> list[str]:
     names = [part.strip() for part in text.split(",")]
     if not all(names):
@@ -601,7 +617,7 @@ def _cmd_suite(args: argparse.Namespace) -> int:
         since = ChangeSelection(args.since_ref, frozenset(select_changed(
             suite, changed_files(args.since_ref, suite.source_path.parent if suite.source_path else Path.cwd()))))
         print(f"since     {args.since_ref}: {len(since.ids)} of {len(suite.entries)} experiments affected")
-    outcome = SuiteRunner(args.out, jobs=args.jobs).run(
+    outcome = SuiteRunner(args.out, jobs=args.jobs, fail_on=args.fail_on).run(
         suite, on_result=show, fail_fast=args.fail_fast,
         only=[n for group in args.only for n in group] if args.only else None, since=since)
     if args.junit is not None:
@@ -837,6 +853,9 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--set", action="append", default=[], metavar="KEY=VALUE",
                      help="override an experiment parameter (repeatable; YAML value, dotted keys for nesting)")
     run.add_argument("--dry-run", action="store_true", help="validate and print the plan without running")
+    run.add_argument("--fail-on", type=_severity, metavar="SEVERITY",
+                     help="exit non-zero for a FAIL only if a failing contract has this severity or worse "
+                          "(minor, major, critical); lower failures still appear in the report")
     run.add_argument("--quiet", action="store_true", help="do not list per-contract results")
     run.set_defaults(func=_cmd_run)
 
@@ -848,6 +867,9 @@ def build_parser() -> argparse.ArgumentParser:
     suite_p.add_argument("--since-ref", metavar="GIT_REF",
                          help="run only the experiments whose files changed since this git ref (and what they "
                               "depend on); the rest are reported as skipped. Not combinable with --only")
+    suite_p.add_argument("--fail-on", type=_severity, metavar="SEVERITY",
+                         help="an experiment expected to PASS counts as met if every failing contract is "
+                              "below this severity (minor, major, critical); fault experiments are unchanged")
     suite_p.add_argument("--only", action="append", type=_id_list, metavar="ID[,ID...]",
                          help="run only these experiments and what they depend on (repeatable); a sweep id "
                               "selects every seed, 'id@3' one seed; the rest are reported as skipped")

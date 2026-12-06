@@ -133,6 +133,10 @@ crosslayer suite experiments/reference/suite.yaml --out runs
   finished. Reports keep the sequential order, so output does not depend on
   `-j`. With `--fail-fast`, nothing new starts after a miss; runs already
   going finish.
+* `--fail-on SEVERITY` (`critical`, `major`, `minor`): an experiment that
+  expects PASS and got FAIL still counts as met if every failing contract is
+  below that severity (see `run --fail-on` below). Experiments that expect a
+  fault are judged as before. The summary shows the adjusted verdict; the bundle keeps the real one.
 * `--fail-fast` stops after the first experiment that misses its expectation.
   The rest are marked `skipped` (not run) in the summary, report and JUnit.
 * `--only ID[,ID...]` (repeatable) runs the named experiments and everything
@@ -262,6 +266,16 @@ hash, so `crosslayer replay` reproduces it. It combines with `--seed` and
 
 ```
 crosslayer run experiments/reference/baseline.yaml --set packets=800 --dry-run
+```
+
+`crosslayer run EXPERIMENT --fail-on SEVERITY` (`critical`, `major`, `minor`)
+sets the exit code from failing contracts at or above that severity only.
+A FAIL whose failing contracts are all lower prints `verdict FAIL` as usual
+plus a `fail-on` line, and exits 0. ERROR and INCONCLUSIVE are unchanged, as
+are the bundle, report and manifest. An unknown severity exits 2 (argument error).
+
+```
+crosslayer run experiments/reference/fault_reorder.yaml --fail-on critical   # exit 0: only a major contract fails
 ```
 
 ## Contract versioning
