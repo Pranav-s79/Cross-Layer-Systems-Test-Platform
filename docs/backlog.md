@@ -201,7 +201,7 @@ with a one-line reason and take the next one.
   large repository stays fast. Uses `git diff --name-only` through
   `subprocess`; a missing git or unknown ref fails with a clear config
   error. Tests with a temporary git repository; document in `docs/tooling.md`.
-- [ ] **`crosslayer metrics BUNDLE`.** Print a bundle's verdicts and
+- [x] **`crosslayer metrics BUNDLE`.** Print a bundle's verdicts and
   numbers in the Prometheus text exposition format (verdict as 0/1 per
   contract, violation count, stage durations, top localization probability,
   all labeled with experiment, seed, and config hash), and `--out FILE` for a

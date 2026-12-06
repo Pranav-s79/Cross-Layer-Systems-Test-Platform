@@ -5,6 +5,7 @@ All notable changes are recorded here, in the
 
 ## [Unreleased]
 
+- Add `crosslayer metrics BUNDLE [--out FILE]`: a bundle's run and contract verdicts, violation counts, event count, stage timings and top localization probability as Prometheus text exposition, labeled with experiment, seed and config hash; `--out` writes atomically for a node-exporter textfile collector.
 - Add `crosslayer suite --since-ref GIT_REF`: runs only the experiments whose own file, contracts, inputs, or adapter source changed since the ref (plus their dependencies) and reports the rest as skipped; a change to the suite file or `crosslayer/core` runs everything.
 - Add `crosslayer index import-suite DIR`: indexes every bundle of a suite output directory, verifying each one; tampered or unreadable bundles are listed and skipped instead of aborting, and already indexed runs are counted as skipped.
 - Add `crosslayer compare --explain`: for each contract whose verdict changed, prints both bundles' first finding with its evidence resolved to raw log lines (text and `--json`).
