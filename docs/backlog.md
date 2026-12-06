@@ -223,6 +223,26 @@ with a one-line reason and take the next one.
   and newlines round-trip. Tests: row counts match the index, a quoted field
   round-trips, empty index writes headers only; document in
   `docs/run-index.md`.
+- [ ] **`crosslayer index query --sql`.** Run a read-only SQL query against
+  the run index and print the rows as a table, `--json`, or `--csv`, so ad-hoc
+  questions need no separate SQLite client. Open the database read-only
+  (`mode=ro` URI) and reject anything but a single `SELECT`/`WITH` statement
+  with a clear error; document the table and column names in
+  `docs/run-index.md`. Tests: a join over runs and contract results, a write
+  statement rejected and the index unchanged, a missing index exits 4.
+- [ ] **`crosslayer suite --retries N`.** Re-run an experiment whose verdict
+  differs from its expectation up to N more times, and report it as `flaky`
+  (not failed) in the summary when a later attempt matches; every attempt
+  keeps its own bundle. Default 0 keeps current behavior. Tests: a simulated
+  nondeterministic adapter that fails once then passes, and one that always
+  fails; document in `docs/tooling.md` next to `--fail-fast`.
+- [ ] **`crosslayer lint --fix-suggestions`.** For each lint finding that has
+  an obvious mechanical remedy (an unused `final` state, an unknown contract
+  id close to a real one, a missing `evidence` pairing), print a one-line
+  suggested change after the message, without editing files. Text and
+  `--json` (`suggestion` field). Tests: each suggestion kind, and no
+  suggestion when there is no confident remedy; document in
+  `docs/contract-language.md`.
 
 Coverage-only items below are lower priority: take them only when no
 capability item above is open, and prefer folding such tests into a feature.
