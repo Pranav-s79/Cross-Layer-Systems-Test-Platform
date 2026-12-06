@@ -8,6 +8,7 @@
                                       ranked fault hypotheses; --score: accuracy against fault labels
     crosslayer diagnose BUNDLE|DIR... [--budget N] [--threshold P] [--all] [--min-top1 R] [--json]
                                       run the follow-up experiments that best separate the suspects
+    crosslayer metrics BUNDLE [--out FILE]   verdicts and numbers as Prometheus text exposition
     crosslayer compare BASELINE_BUNDLE CANDIDATE_BUNDLE [--json] [--explain]
     crosslayer adapters [--json] [--check]
     crosslayer check FILE...          validate contract or experiment files
@@ -49,6 +50,7 @@ from crosslayer.core.adapters.registry import available_adapters, load_adapter
 from crosslayer.core.artifacts.export import export_bundle, verify_archive
 from crosslayer.core.artifacts.bundle import MANIFEST, load_json, load_manifest, verify_bundle
 from crosslayer.core.artifacts.contract_detail import contract_detail, render_contract_detail
+from crosslayer.core.artifacts.metrics import render_metrics, write_metrics
 from crosslayer.core.artifacts.first_failure import first_failure, render_first_failure
 from crosslayer.core.contracts.loader import load_contracts_file, read_document
 from crosslayer.core.contracts.lint import LintLevel
@@ -379,6 +381,16 @@ def _show_json(bundle: Path, manifest: dict, doc: dict, limit: int) -> int:
         "localization": _localization_top(_read_localization(bundle)),
     }
     print(json.dumps(payload, indent=2))
+    return 0
+
+
+def _cmd_metrics(args: argparse.Namespace) -> int:
+    text = render_metrics(args.bundle)
+    if args.out:
+        write_metrics(text, args.out)
+        print(f"wrote {args.out}")
+    else:
+        print(text, end="")
     return 0
 
 
@@ -858,6 +870,11 @@ def build_parser() -> argparse.ArgumentParser:
     show.add_argument("--contract", metavar="ID", help="print one contract's full result with evidence resolved to raw lines")
     show.add_argument("--json", action="store_true", help="print one JSON document")
     show.set_defaults(func=_cmd_show)
+
+    metrics = sub.add_parser("metrics", help="print a bundle's verdicts and numbers as Prometheus text")
+    metrics.add_argument("bundle", type=Path)
+    metrics.add_argument("--out", type=Path, metavar="FILE", help="write the text to FILE (atomically) instead of stdout")
+    metrics.set_defaults(func=_cmd_metrics)
 
     loc_p = sub.add_parser("localize", help="ranked fault hypotheses of a bundle, or accuracy over many (--score)")
     loc_p.add_argument("paths", type=Path, nargs="+", metavar="BUNDLE_OR_DIR")

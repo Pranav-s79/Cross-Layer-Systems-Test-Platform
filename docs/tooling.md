@@ -219,6 +219,30 @@ run below them and reports top-1 accuracy before and after, and how many
 follow-up runs it took against running every action; `--min-top1` exits 1
 below a rate. See [guided-experiments.md](guided-experiments.md).
 
+## Metrics export
+
+```sh
+crosslayer metrics runs/<bundle> [--out FILE]
+```
+
+Prints a bundle as Prometheus text exposition, or writes it to `FILE`
+(atomically, so a collector never reads half a file). Point node-exporter's
+textfile collector at the directory, for example `--out /var/lib/node_exporter/crosslayer.prom`.
+Nothing is re-run; the numbers come from the bundle's files.
+
+| Metric | Extra labels | Value |
+|---|---|---|
+| `crosslayer_run_pass` | | 1 if the run verdict is pass, else 0 |
+| `crosslayer_contract_pass` | `contract`, `severity`, `owner` | 1 if the contract passed, else 0 (fail, inconclusive, error, skipped) |
+| `crosslayer_contract_violations` | `contract`, `severity`, `owner` | violation findings the contract reported |
+| `crosslayer_events` | | normalized events |
+| `crosslayer_stage_seconds` | `stage` | seconds per runner stage (from `timings.json`; absent in older bundles) |
+| `crosslayer_localization_top_probability` | | probability of the top hypothesis (failing runs with `localization.json`) |
+
+Every sample also carries `experiment`, `seed` and `config_hash` (an absent
+seed is the empty string). Label values are escaped; a bundle that is missing
+or unreadable exits 4.
+
 ## Dry runs
 
 `crosslayer run EXPERIMENT --dry-run` validates the experiment (adapter,
