@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import csv
 import json
 import shutil
 import sqlite3
@@ -445,3 +446,74 @@ def test_cli_import_suite(tmp_path, suite_out, capsys):
     assert {Path(p["bundle"]).name for p in doc["problems"]} == {"tampered", "corrupt"}
     assert {b["status"] for b in doc["bundles"]} == {"skipped"}
     assert main(["index", "import-suite", str(tmp_path / "nope"), "--db", str(db)]) == 4
+
+
+# -- CSV export ----------------------------------------------------------
+
+
+def _read_csv(path: Path) -> tuple[list[str], list[list[str]]]:
+    with path.open(encoding="utf-8", newline="") as fh:
+        rows = list(csv.reader(fh))
+    return rows[0], rows[1:]
+
+
+def test_export_csv_row_counts_and_columns_match_the_index(tmp_path, index):
+    counts = index.export_csv(tmp_path / "out")
+    assert counts == dict(zip(("runs", "contract_results", "hypotheses"), _counts(index)))
+    assert counts["runs"] == 2
+    for table, rows in counts.items():
+        header, body = _read_csv(tmp_path / "out" / f"{table}.csv")
+        assert header == [c[1] for c in index._db.execute(f"PRAGMA table_info({table})")]
+        assert len(body) == rows
+    header, body = _read_csv(tmp_path / "out" / "runs.csv")
+    row = dict(zip(header, next(r for r in body if r[header.index("experiment")] == "sensor-pipeline-silent-drop")))
+    stored = index.runs(experiment="sensor-pipeline-silent-drop")[0]
+    assert (row["run_id"], row["verdict"], row["seed"]) == (stored["run_id"], "fail", "1234")
+    assert json.loads(row["faults"]) == stored["faults"] and row["ground_truth"] == ""
+
+
+def test_export_csv_round_trips_commas_quotes_and_newlines(tmp_path, index):
+    nasty = 'dropped 3, "late"\nsecond line, ünïcode\r\nthird'
+    index._db.execute("UPDATE contract_results SET summary = ? WHERE rowid = (SELECT min(rowid) FROM contract_results)",
+                      (nasty,))
+    index.export_csv(tmp_path / "out")
+    header, body = _read_csv(tmp_path / "out" / "contract_results.csv")
+    assert [r[header.index("summary")] for r in body].count(nasty) == 1
+    assert all(len(r) == len(header) for r in body)
+
+
+def test_export_csv_of_an_empty_index_writes_headers_only(tmp_path):
+    with RunIndex(tmp_path / "empty.sqlite", create=True) as empty:
+        assert empty.export_csv(tmp_path / "new" / "dir") == {"runs": 0, "contract_results": 0, "hypotheses": 0}
+    for table in ("runs", "contract_results", "hypotheses"):
+        header, body = _read_csv(tmp_path / "new" / "dir" / f"{table}.csv")
+        assert header and body == []
+
+
+def test_export_csv_is_deterministic_and_replaces_files(tmp_path, index):
+    index.export_csv(tmp_path / "out")
+    first = {p.name: p.read_bytes() for p in (tmp_path / "out").iterdir()}
+    index.export_csv(tmp_path / "out")
+    assert {p.name: p.read_bytes() for p in (tmp_path / "out").iterdir()} == first
+    assert sorted(first) == ["contract_results.csv", "hypotheses.csv", "runs.csv"]
+
+
+def test_export_csv_target_that_is_a_file_is_a_config_error(tmp_path, index):
+    target = tmp_path / "file"
+    target.write_text("x")
+    with pytest.raises(ConfigError, match="not a directory"):
+        index.export_csv(target)
+
+
+def test_cli_index_export(tmp_path, index, capsys):
+    db, out = str(index.path), tmp_path / "csv"
+    assert main(["index", "export", "--csv", str(out), "--db", db, "--json"]) == 0
+    doc = json.loads(capsys.readouterr().out)
+    assert doc["files"]["runs.csv"] == 2 and set(doc["files"]) == {"runs.csv", "contract_results.csv", "hypotheses.csv"}
+    assert main(["index", "export", "--csv", str(out), "--db", db]) == 0
+    assert "runs.csv (2 row(s))" in capsys.readouterr().out
+    assert main(["index", "export", "--csv", str(out), "--db", str(tmp_path / "none.sqlite")]) == 4
+    assert "no run index" in capsys.readouterr().err
+    assert not (tmp_path / "none.sqlite").exists()
+    with pytest.raises(SystemExit):
+        main(["index", "export", "--db", db])  # --csv is required

@@ -21,6 +21,7 @@
     crosslayer export BUNDLE [--out FILE|DIR] [--json]  pack a verified bundle and a README into one .zip
     crosslayer index add PATH... [--db FILE] [--json]   record bundles in a SQLite run index
     crosslayer index import-suite DIR [--db FILE] [--json]   index a suite's bundles; unreadable ones are listed
+    crosslayer index export --csv DIR [--db FILE] [--json]   write the index tables as CSV files
     crosslayer index prune --keep-last N [--db FILE] [--experiment N] [--dry-run] [--json]
                                       forget all but the newest N runs per experiment and seed
     crosslayer index runs [--db FILE] [--experiment N] [--verdict V] [--since D] [--limit N] [--json]
@@ -742,6 +743,16 @@ def _cmd_index(args: argparse.Namespace) -> int:
             print(f"index     {args.db}: {len(report.added)} added, {len(report.skipped)} skipped (already indexed), "
                   f"{len(report.unreadable)} unreadable")
         return 0
+    if args.index_command == "export":
+        with RunIndex(args.db) as index:
+            counts = index.export_csv(args.csv)
+        if args.json:
+            print(json.dumps({"db": str(args.db), "directory": str(args.csv),
+                              "files": {f"{table}.csv": rows for table, rows in counts.items()}}, indent=2))
+        else:
+            for table, rows in counts.items():
+                print(f"wrote {args.csv / (table + '.csv')} ({rows} row(s))")
+        return 0
     if args.index_command == "prune":
         with RunIndex(args.db) as index:
             pruned, kept = index.prune(keep_last=args.keep_last, experiment=args.experiment, dry_run=args.dry_run)
@@ -995,6 +1006,11 @@ def build_parser() -> argparse.ArgumentParser:
     imp.add_argument("--db", type=Path, default=DEFAULT_DB, help=f"index file (default: {DEFAULT_DB})")
     imp.add_argument("--json", action="store_true", help="print one JSON document")
     imp.set_defaults(func=_cmd_index)
+    exp = index_sub.add_parser("export", help="write the index tables as CSV files (runs, contract_results, hypotheses)")
+    exp.add_argument("--csv", type=Path, required=True, metavar="DIR", help="directory for the CSV files (created if missing)")
+    exp.add_argument("--db", type=Path, default=DEFAULT_DB, help=f"index file (default: {DEFAULT_DB})")
+    exp.add_argument("--json", action="store_true", help="print one JSON document")
+    exp.set_defaults(func=_cmd_index)
     prune = index_sub.add_parser("prune", help="forget all but the newest N runs per experiment and seed (bundles stay)")
     prune.add_argument("--db", type=Path, default=DEFAULT_DB, help=f"index file (default: {DEFAULT_DB})")
     prune.add_argument("--keep-last", type=_positive, required=True, metavar="N",
