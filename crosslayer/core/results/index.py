@@ -14,6 +14,7 @@ written by another version is refused rather than migrated silently.
 
 from __future__ import annotations
 
+import csv
 import datetime as dt
 import json
 import sqlite3
@@ -69,6 +70,14 @@ CREATE TABLE hypotheses (
     PRIMARY KEY (run_id, rank)
 );
 """
+
+
+# Tables written by ``export_csv``, with the order that makes the files stable.
+EXPORT_TABLES = {
+    "runs": "started_at, run_id",
+    "contract_results": "run_id, contract_id",
+    "hypotheses": "run_id, rank",
+}
 
 
 @dataclass(frozen=True)
@@ -307,6 +316,30 @@ class RunIndex:
             [(run["run_id"], *row) for row in record["hypotheses"]])
 
     # -- reading -------------------------------------------------------
+
+    def export_csv(self, directory: Path) -> dict[str, int]:
+        """Write each table as ``<table>.csv`` (header row, UTF-8) in ``directory``; return rows written per table.
+
+        Columns are exactly the table's, JSON columns stay JSON text, and NULL becomes an
+        empty field. Existing files of those names are replaced.
+        """
+        directory = Path(directory)
+        if directory.exists() and not directory.is_dir():
+            raise ConfigError("CSV export target is not a directory", location=str(directory))
+        directory.mkdir(parents=True, exist_ok=True)
+        counts: dict[str, int] = {}
+        for table, order in EXPORT_TABLES.items():
+            cursor = self._db.execute(f"SELECT * FROM {table} ORDER BY {order}")
+            header = [col[0] for col in cursor.description]
+            rows = 0
+            with (directory / f"{table}.csv").open("w", encoding="utf-8", newline="") as fh:
+                writer = csv.writer(fh)
+                writer.writerow(header)
+                for row in cursor:
+                    writer.writerow(["" if value is None else value for value in row])
+                    rows += 1
+            counts[table] = rows
+        return counts
 
     def runs(self, *, experiment: str | None = None, verdict: str | None = None, since: str | None = None,
              limit: int | None = None) -> list[dict[str, Any]]:

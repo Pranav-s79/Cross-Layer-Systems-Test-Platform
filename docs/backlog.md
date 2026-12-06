@@ -216,7 +216,7 @@ with a one-line reason and take the next one.
   Same flag on `suite`. Unknown severities fail at parse time naming the
   valid ones. Tests: exit code per threshold on a bundle with mixed-severity
   failures; document in `docs/tooling.md`.
-- [ ] **`crosslayer index export --csv`.** Write the run index tables
+- [x] **`crosslayer index export --csv`.** Write the run index tables
   (runs, contract results, hypotheses) as CSV files in a directory so results
   can be opened in a spreadsheet or notebook without SQLite. Stdlib `csv`;
   one file per table with a header row; fields containing commas, quotes,
