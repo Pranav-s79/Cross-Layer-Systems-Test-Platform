@@ -22,6 +22,7 @@
     crosslayer index add PATH... [--db FILE] [--json]   record bundles in a SQLite run index
     crosslayer index import-suite DIR [--db FILE] [--json]   index a suite's bundles; unreadable ones are listed
     crosslayer index export --csv DIR [--db FILE] [--json]   write the index tables as CSV files
+    crosslayer index query SQL [--db FILE] [--json|--csv]   run one read-only SELECT against the index
     crosslayer index prune --keep-last N [--db FILE] [--experiment N] [--dry-run] [--json]
                                       forget all but the newest N runs per experiment and seed
     crosslayer index runs [--db FILE] [--experiment N] [--verdict V] [--since D] [--limit N] [--json]
@@ -40,6 +41,7 @@ Exit codes: 0 pass, 1 fail/regression, 2 inconclusive, 3 error, 4 config/usage e
 from __future__ import annotations
 
 import argparse
+import csv
 import json
 import os
 import sys
@@ -753,6 +755,24 @@ def _cmd_index(args: argparse.Namespace) -> int:
             for table, rows in counts.items():
                 print(f"wrote {args.csv / (table + '.csv')} ({rows} row(s))")
         return 0
+    if args.index_command == "query":
+        with RunIndex(args.db) as index:
+            q_cols, q_rows = index.query(args.sql)
+        if args.json:
+            print(json.dumps({"db": str(args.db), "columns": q_cols, "rows": [dict(zip(q_cols, qr)) for qr in q_rows]},
+                             indent=2))
+        elif args.csv:
+            writer = csv.writer(sys.stdout, lineterminator="\n")
+            writer.writerow(q_cols)
+            writer.writerows(["" if v is None else v for v in qr] for qr in q_rows)
+        else:
+            cells = [["" if v is None else str(v) for v in qr] for qr in q_rows]
+            widths = [max([len(c)] + [len(cell[i]) for cell in cells]) for i, c in enumerate(q_cols)]
+            print("  ".join(c.ljust(w) for c, w in zip(q_cols, widths)).rstrip())
+            for cell in cells:
+                print("  ".join(v.ljust(w) for v, w in zip(cell, widths)).rstrip())
+            print(f"({len(q_rows)} row(s))")
+        return 0
     if args.index_command == "prune":
         with RunIndex(args.db) as index:
             pruned, kept = index.prune(keep_last=args.keep_last, experiment=args.experiment, dry_run=args.dry_run)
@@ -1011,6 +1031,13 @@ def build_parser() -> argparse.ArgumentParser:
     exp.add_argument("--db", type=Path, default=DEFAULT_DB, help=f"index file (default: {DEFAULT_DB})")
     exp.add_argument("--json", action="store_true", help="print one JSON document")
     exp.set_defaults(func=_cmd_index)
+    query = index_sub.add_parser("query", help="run one read-only SELECT/WITH statement against the index")
+    query.add_argument("sql", metavar="SQL", help="a single SELECT or WITH statement (tables: runs, contract_results, hypotheses)")
+    query.add_argument("--db", type=Path, default=DEFAULT_DB, help=f"index file (default: {DEFAULT_DB})")
+    fmt = query.add_mutually_exclusive_group()
+    fmt.add_argument("--json", action="store_true", help="print one JSON document")
+    fmt.add_argument("--csv", action="store_true", help="print the rows as CSV with a header row")
+    query.set_defaults(func=_cmd_index)
     prune = index_sub.add_parser("prune", help="forget all but the newest N runs per experiment and seed (bundles stay)")
     prune.add_argument("--db", type=Path, default=DEFAULT_DB, help=f"index file (default: {DEFAULT_DB})")
     prune.add_argument("--keep-last", type=_positive, required=True, metavar="N",

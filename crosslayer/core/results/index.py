@@ -18,6 +18,7 @@ import csv
 import datetime as dt
 import json
 import sqlite3
+import urllib.parse
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterable
@@ -127,6 +128,35 @@ def _find_bundles(path: Path) -> list[Path]:
 
     # Follow-up runs belong to their diagnosis, not to the experiment history.
     return sorted(m.parent for m in path.rglob(MANIFEST) if not in_diagnosis(m.parent))
+
+
+def _strip_sql_comments(sql: str) -> str:
+    """Drop leading whitespace and ``--`` / ``/* */`` comments so the first keyword can be read."""
+    text = sql.lstrip()
+    while True:
+        if text.startswith("--"):
+            text = text.partition("\n")[2].lstrip()
+        elif text.startswith("/*"):
+            end = text.find("*/")
+            text = "" if end < 0 else text[end + 2:].lstrip()
+        else:
+            return text
+
+
+def _single_select(sql: str) -> str:
+    text = _strip_sql_comments(sql)
+    keyword = text.split(None, 1)[0].upper() if text else ""
+    if keyword not in ("SELECT", "WITH"):
+        shown = keyword.lower() or "an empty statement"
+        raise ConfigError(f"--sql accepts a single SELECT or WITH statement, not {shown}", location="query")
+    return text.rstrip().rstrip(";")
+
+
+_READ_ACTIONS = {sqlite3.SQLITE_SELECT, sqlite3.SQLITE_READ, sqlite3.SQLITE_FUNCTION, sqlite3.SQLITE_RECURSIVE}
+
+
+def _read_only(action: int, *_: object) -> int:
+    return sqlite3.SQLITE_OK if action in _READ_ACTIONS else sqlite3.SQLITE_DENY
 
 
 def _json(value: Any) -> str | None:
@@ -316,6 +346,28 @@ class RunIndex:
             [(run["run_id"], *row) for row in record["hypotheses"]])
 
     # -- reading -------------------------------------------------------
+
+    def query(self, sql: str) -> tuple[list[str], list[tuple[Any, ...]]]:
+        """Run one read-only ``SELECT`` or ``WITH`` statement; return the column names and the rows.
+
+        The statement runs on a separate connection opened ``mode=ro`` with an authorizer that only
+        allows reading, so nothing in the index can change whatever the text says. Anything that is not
+        a single ``SELECT``/``WITH`` statement is a config error.
+        """
+        text = _single_select(sql)
+        uri = "file:" + urllib.parse.quote(str(self.path.resolve())) + "?mode=ro"
+        db = sqlite3.connect(uri, uri=True)
+        try:
+            db.set_authorizer(_read_only)
+            cursor = db.execute(text)
+            columns = [col[0] for col in cursor.description or []]
+            return columns, [tuple(row) for row in cursor.fetchall()]
+        except sqlite3.Error as exc:
+            raise ConfigError(f"query failed: {exc} (SQLite allows one statement per query)"
+                              if isinstance(exc, sqlite3.ProgrammingError) else f"query failed: {exc}",
+                              location=str(self.path)) from exc
+        finally:
+            db.close()
 
     def export_csv(self, directory: Path) -> dict[str, int]:
         """Write each table as ``<table>.csv`` (header row, UTF-8) in ``directory``; return rows written per table.

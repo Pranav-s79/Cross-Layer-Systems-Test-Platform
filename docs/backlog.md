@@ -223,7 +223,7 @@ with a one-line reason and take the next one.
   and newlines round-trip. Tests: row counts match the index, a quoted field
   round-trips, empty index writes headers only; document in
   `docs/run-index.md`.
-- [ ] **`crosslayer index query --sql`.** Run a read-only SQL query against
+- [x] **`crosslayer index query --sql`.** Run a read-only SQL query against
   the run index and print the rows as a table, `--json`, or `--csv`, so ad-hoc
   questions need no separate SQLite client. Open the database read-only
   (`mode=ro` URI) and reject anything but a single `SELECT`/`WITH` statement
