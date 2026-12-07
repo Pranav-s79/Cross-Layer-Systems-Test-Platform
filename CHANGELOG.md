@@ -5,6 +5,7 @@ All notable changes are recorded here, in the
 
 ## [Unreleased]
 
+- Add `crosslayer index query SQL`: runs one read-only SELECT or WITH statement against the run index and prints a table, `--json`, or `--csv`; writes and multiple statements are rejected.
 - Add `crosslayer index export --csv DIR`: writes the run index tables (`runs`, `contract_results`, `hypotheses`) as CSV files with header rows, for spreadsheets and notebooks; an empty index writes headers only.
 - Add `--fail-on SEVERITY` (`critical`, `major`, `minor`) to `crosslayer run` and `crosslayer suite`: a FAIL exits non-zero only when a failing contract has that severity or worse; lower failures stay in the report and bundle.
 - Add `crosslayer metrics BUNDLE [--out FILE]`: a bundle's run and contract verdicts, violation counts, event count, stage timings and top localization probability as Prometheus text exposition, labeled with experiment, seed and config hash; `--out` writes atomically for a node-exporter textfile collector.

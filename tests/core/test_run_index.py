@@ -517,3 +517,65 @@ def test_cli_index_export(tmp_path, index, capsys):
     assert not (tmp_path / "none.sqlite").exists()
     with pytest.raises(SystemExit):
         main(["index", "export", "--db", db])  # --csv is required
+
+
+# -- read-only SQL queries -----------------------------------------------
+
+
+def test_query_joins_runs_and_contract_results(index):
+    columns, rows = index.query(
+        "SELECT r.experiment, c.contract_id, c.verdict FROM runs r JOIN contract_results c USING (run_id) "
+        "WHERE c.verdict = 'fail' ORDER BY 1, 2;")
+    assert columns == ["experiment", "contract_id", "verdict"]
+    assert rows and {r[0] for r in rows} == {"sensor-pipeline-silent-drop"}
+    expected = index._db.execute("SELECT count(*) FROM contract_results WHERE verdict = 'fail'").fetchone()[0]
+    assert len(rows) == expected
+    _, with_rows = index.query("-- count\nWITH f AS (SELECT run_id FROM contract_results WHERE verdict = 'fail') "
+                               "SELECT count(*) AS n FROM f")
+    assert with_rows == [(expected,)]
+
+
+@pytest.mark.parametrize("sql, message", [
+    ("DELETE FROM runs", "not delete"),
+    ("DROP TABLE runs", "not drop"),
+    ("INSERT INTO hypotheses VALUES ('x', 9, 's', 'i', 0.1)", "not insert"),
+    ("PRAGMA user_version = 7", "not pragma"),
+    ("", "empty statement"),
+    ("  -- only a comment", "empty statement"),
+    ("SELECT 1; DELETE FROM runs", "one statement"),
+    ("WITH x AS (SELECT 1) DELETE FROM runs", "attempt to write|not authorized"),
+    ("SELECT nope FROM runs", "no such column"),
+])
+def test_query_rejects_anything_but_one_select(index, sql, message):
+    before = [tuple(r) for r in index._db.execute("SELECT run_id, verdict FROM runs ORDER BY run_id")]
+    with pytest.raises(ConfigError, match=message):
+        index.query(sql)
+    assert [tuple(r) for r in index._db.execute("SELECT run_id, verdict FROM runs ORDER BY run_id")] == before
+    assert index.query("SELECT 1")[1] == [(1,)]  # still usable after a rejection
+
+
+def test_cli_index_query(tmp_path, index, capsys):
+    db = str(index.path)
+    sql = "SELECT experiment, verdict, seed FROM runs ORDER BY experiment"
+    assert main(["index", "query", sql, "--db", db]) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0].split() == ["experiment", "verdict", "seed"] and lines[-1] == "(2 row(s))"
+    assert any(l.startswith("sensor-pipeline-silent-drop") and "fail" in l for l in lines)
+    assert main(["index", "query", sql, "--db", db, "--json"]) == 0
+    doc = json.loads(capsys.readouterr().out)
+    assert doc["columns"] == ["experiment", "verdict", "seed"] and len(doc["rows"]) == 2
+    assert {r["verdict"] for r in doc["rows"]} == {"pass", "fail"}
+    assert main(["index", "query", "SELECT ground_truth, 'a,b' AS t FROM runs LIMIT 1", "--db", db, "--csv"]) == 0
+    assert list(csv.reader(capsys.readouterr().out.splitlines())) == [["ground_truth", "t"], ["", "a,b"]]
+    with pytest.raises(SystemExit):
+        main(["index", "query", sql, "--db", db, "--json", "--csv"])
+
+
+def test_cli_index_query_errors(tmp_path, index, capsys):
+    db = str(index.path)
+    assert main(["index", "query", "DELETE FROM runs", "--db", db]) == 4
+    assert "single SELECT" in capsys.readouterr().err
+    assert index._db.execute("SELECT count(*) FROM runs").fetchone()[0] == 2
+    assert main(["index", "query", "SELECT 1", "--db", str(tmp_path / "none.sqlite")]) == 4
+    assert "no run index" in capsys.readouterr().err
+    assert not (tmp_path / "none.sqlite").exists()
