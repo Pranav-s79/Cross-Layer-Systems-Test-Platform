@@ -139,6 +139,15 @@ crosslayer suite experiments/reference/suite.yaml --out runs
   fault are judged as before. The summary shows the adjusted verdict; the bundle keeps the real one.
 * `--fail-fast` stops after the first experiment that misses its expectation.
   The rest are marked `skipped` (not run) in the summary, report and JUnit.
+* `--retries N` (0 to 20, default 0) re-runs an experiment that misses its
+  expectation up to N more times, stopping at the first run that meets it.
+  One that meets it only on a retry has status `flaky`: it counts as passed,
+  does not block what depends on it, and does not trigger `--fail-fast`;
+  `unmet` means every attempt missed. Every attempt keeps its own bundle;
+  the entry's bundle is the last one, and `summary.json` lists all of them
+  under `attempts`. `--fail-on` is applied to each attempt. Retries hide
+  nothing: `flaky` is counted in the summary, report and JUnit properties
+  (`attempts`), so a flaky experiment is visible and should be fixed.
 * `--only ID[,ID...]` (repeatable) runs the named experiments and everything
   they depend on, transitively. A sweep's id selects every seed; `id@3` one
   seed. The rest are `skipped` (reason `not selected`) and do not fail the

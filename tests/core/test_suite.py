@@ -105,7 +105,7 @@ def test_failed_baseline_blocks_dependents(tmp_path):
     # a blocked experiment never ran: only two bundles exist
     assert len(list((outcome.suite_dir / "runs").iterdir())) == 2
     summary = json.loads((outcome.suite_dir / "summary.json").read_text(encoding="utf-8"))
-    assert summary["counts"] == {"met": 1, "unmet": 1, "blocked": 1, "skipped": 0}
+    assert summary["counts"] == {"met": 1, "flaky": 0, "unmet": 1, "blocked": 1, "skipped": 0}
     junit = ET.parse(outcome.suite_dir / "junit.xml").getroot()
     assert (junit.get("failures"), junit.get("skipped")) == ("1", "1")
     assert "blocked by baseline" in (outcome.suite_dir / "report.md").read_text(encoding="utf-8")
@@ -124,7 +124,7 @@ def test_fail_fast_skips_the_rest(tmp_path):
         ("a", "met"), ("b", "unmet"), ("c", "skipped"), ("d", "skipped")]
     assert len(list((outcome.suite_dir / "runs").iterdir())) == 2  # skipped ones never ran
     summary = json.loads((outcome.suite_dir / "summary.json").read_text(encoding="utf-8"))
-    assert summary["counts"] == {"met": 1, "unmet": 1, "blocked": 0, "skipped": 2}
+    assert summary["counts"] == {"met": 1, "flaky": 0, "unmet": 1, "blocked": 0, "skipped": 2}
     junit = ET.parse(outcome.suite_dir / "junit.xml").getroot()
     assert (junit.get("failures"), junit.get("skipped")) == ("1", "2")
     assert "skipped (fail-fast)" in (outcome.suite_dir / "report.md").read_text(encoding="utf-8")
@@ -231,14 +231,14 @@ def test_sweep_runs_every_seed_and_sums_coverage(tmp_path):
     assert base["never_hit"] == {"ops": ["never"]}
     assert summary["experiments"][0]["sweep"] == "base" and summary["experiments"][0]["seed"] == 1
     report = (outcome.suite_dir / "report.md").read_text(encoding="utf-8")
-    assert "## Sweeps" in report and "| `base` | 3 | 3 | 0 | 0 | ops: never |" in report
+    assert "## Sweeps" in report and "| `base` | 3 | 3 | 0 | 0 | 0 | ops: never |" in report
 
 
 def test_sweep_without_coverage_says_so(tmp_path):
     outcome = _runner(tmp_path).run(load_suite(_suite(tmp_path, [
         {"id": "base", "path": _experiment(tmp_path, "base"), "seeds": [1, 2]}])))
     report = (outcome.suite_dir / "report.md").read_text(encoding="utf-8")
-    assert "| `base` | 2 | 2 | 0 | 0 | no coverage reported |" in report
+    assert "| `base` | 2 | 2 | 0 | 0 | 0 | no coverage reported |" in report
 
 
 # -- parallel execution ------------------------------------------------------------
@@ -321,7 +321,7 @@ def test_only_runs_the_selection_and_its_dependencies(tmp_path):
     assert len(list((outcome.suite_dir / "runs").iterdir())) == 2
     summary = json.loads((outcome.suite_dir / "summary.json").read_text(encoding="utf-8"))
     assert summary["only"] == ["fault"]
-    assert summary["counts"] == {"met": 2, "unmet": 0, "blocked": 0, "skipped": 3}
+    assert summary["counts"] == {"met": 2, "flaky": 0, "unmet": 0, "blocked": 0, "skipped": 3}
     assert "skipped (not selected)" in (outcome.suite_dir / "report.md").read_text(encoding="utf-8")
     message = ET.parse(outcome.suite_dir / "junit.xml").getroot().find(".//skipped").get("message")
     assert message == "skipped: not selected"
@@ -587,3 +587,109 @@ def test_adapter_source_dir_finds_a_registered_package_and_tolerates_unknown_nam
     assert adapter_source_dir("tests.core.test_runner:FakeAdapter") == Path(__file__).resolve().parent
     assert adapter_source_dir("no_such_adapter") is None
     assert adapter_source_dir("no.such.module:Thing") is None
+
+
+# -- retries ---------------------------------------------------------------------
+
+
+class _Flaky(FakeAdapter):
+    """Loses acknowledgements (so the contracts FAIL) for its first ``bad_runs`` executions."""
+
+    def __init__(self, bad_runs: int):
+        super().__init__()
+        self.bad_runs = bad_runs
+        self.runs = 0
+
+    def execute(self, ctx):
+        self.runs += 1
+        self.lines = ("0 req 1",) if self.runs <= self.bad_runs else ("0 req 1", "5 ack 1")
+        return super().execute(ctx)
+
+
+def _retrying(tmp_path: Path, adapter: FakeAdapter, retries: int, jobs: int = 1) -> SuiteRunner:
+    return SuiteRunner(tmp_path / "out", retries=retries, jobs=jobs,
+                       runner_factory=lambda out: ExperimentRunner(out, adapter_loader=lambda ref: adapter))
+
+
+def _flaky_suite(tmp_path: Path) -> Path:
+    return _suite(tmp_path, [
+        {"id": "shaky", "path": _experiment(tmp_path, "shaky")},
+        {"id": "after", "path": _experiment(tmp_path, "after"), "depends_on": ["shaky"]},
+    ])
+
+
+@pytest.mark.parametrize("jobs", [1, 2])
+def test_a_retry_that_matches_is_flaky_not_failed(tmp_path, jobs):
+    adapter = _Flaky(bad_runs=1)
+    outcome = _retrying(tmp_path, adapter, retries=2, jobs=jobs).run(load_suite(_flaky_suite(tmp_path)))
+    shaky, after = outcome.results
+    assert (shaky.status, after.status) == ("flaky", "met")  # a flaky entry does not block its dependents
+    assert outcome.passed
+    assert shaky.verdict is Verdict.PASS and len(shaky.attempts) == 2
+    assert [a.verdict for a in shaky.attempts] == [Verdict.FAIL, Verdict.PASS]
+    assert shaky.bundle_dir == shaky.attempts[-1].bundle_dir
+    first, second = (a.bundle_dir for a in shaky.attempts)
+    assert first != second and (first / "manifest.json").is_file() and (second / "manifest.json").is_file()
+
+    summary = json.loads((outcome.suite_dir / "summary.json").read_text(encoding="utf-8"))
+    assert summary["counts"] == {"met": 1, "flaky": 1, "unmet": 0, "blocked": 0, "skipped": 0}
+    entry = summary["experiments"][0]
+    assert entry["status"] == "flaky" and [a["verdict"] for a in entry["attempts"]] == ["fail", "pass"]
+    assert [a["bundle"] for a in entry["attempts"]] == [first.name, second.name]
+    assert "met on attempt 2" in (outcome.suite_dir / "report.md").read_text(encoding="utf-8")
+    junit = ET.parse(outcome.suite_dir / "junit.xml").getroot()
+    assert (junit.get("failures"), junit.get("skipped")) == ("0", "0")
+    props = {p.get("name"): p.get("value") for p in ET.fromstring(render_suite_junit(outcome))
+             .find("testsuite").iter("property")}
+    assert props["status"] == "flaky" and props["attempts"] == "2"
+
+
+def test_a_run_that_matches_first_time_is_not_retried(tmp_path):
+    adapter = _Flaky(bad_runs=0)
+    outcome = _retrying(tmp_path, adapter, retries=3).run(load_suite(_flaky_suite(tmp_path)))
+    assert [r.status for r in outcome.results] == ["met", "met"]
+    assert adapter.runs == 2 and all(len(r.attempts) == 1 for r in outcome.results)
+
+
+@pytest.mark.parametrize("jobs", [1, 2])
+def test_an_experiment_that_always_fails_is_unmet_after_every_attempt(tmp_path, jobs):
+    adapter = _Flaky(bad_runs=99)
+    outcome = _retrying(tmp_path, adapter, retries=2, jobs=jobs).run(load_suite(_flaky_suite(tmp_path)))
+    shaky, after = outcome.results
+    assert (shaky.status, after.status, after.blocked_by) == ("unmet", "blocked", ["shaky"])
+    assert not outcome.passed
+    assert len(shaky.attempts) == 3 and adapter.runs == 3  # one run plus two retries, nothing for 'after'
+    assert len(list((outcome.suite_dir / "runs").iterdir())) == 3
+
+
+def test_default_retries_is_zero_and_changes_nothing(tmp_path):
+    adapter = _Flaky(bad_runs=1)
+    outcome = SuiteRunner(tmp_path / "out", runner_factory=lambda out: ExperimentRunner(
+        out, adapter_loader=lambda ref: adapter)).run(load_suite(_flaky_suite(tmp_path)))
+    assert [r.status for r in outcome.results] == ["unmet", "blocked"] and adapter.runs == 1
+
+
+def test_a_retried_fault_experiment_is_judged_against_its_own_expectation(tmp_path):
+    # expects FAIL: the first run (ack lost) already matches, so it is met without a retry
+    suite = load_suite(_suite(tmp_path, [
+        {"id": "fault", "path": _experiment(tmp_path, "fault", ["lose_ack"]), "expect": "fail"}]))
+    adapter = _Flaky(bad_runs=0)
+    outcome = _retrying(tmp_path, adapter, retries=2).run(suite)
+    assert [(r.status, len(r.attempts)) for r in outcome.results] == [("met", 1)]
+
+
+def test_fail_fast_ignores_flaky_but_stops_on_unmet(tmp_path):
+    suite = load_suite(_suite(tmp_path, [
+        {"id": "shaky", "path": _experiment(tmp_path, "shaky")},
+        {"id": "next", "path": _experiment(tmp_path, "next")},
+    ]))
+    outcome = _retrying(tmp_path, _Flaky(bad_runs=1), retries=1).run(suite, fail_fast=True)
+    assert [r.status for r in outcome.results] == ["flaky", "met"]
+    outcome = _retrying(tmp_path, _Flaky(bad_runs=9), retries=1).run(suite, fail_fast=True)
+    assert [r.status for r in outcome.results] == ["unmet", "skipped"]
+
+
+@pytest.mark.parametrize("retries", [-1, 21, True, 1.5])
+def test_retries_must_be_a_small_non_negative_integer(tmp_path, retries):
+    with pytest.raises(ConfigError, match="retries must be an integer from 0 to 20"):
+        SuiteRunner(tmp_path, retries=retries)

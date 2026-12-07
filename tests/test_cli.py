@@ -637,3 +637,18 @@ def test_suite_since_ref_errors_are_config_errors(tmp_path, capsys):
     assert "unknown git ref 'no-such-ref'" in capsys.readouterr().err
     assert main(["suite", suite, "--out", str(tmp_path / "out"), "--since-ref", "HEAD", "--only", "baseline"]) == 4
     assert "--since-ref and --only cannot be combined" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("value", ["-1", "21", "x"])
+def test_suite_retries_rejects_bad_values_naming_the_range(value, capsys):
+    with pytest.raises(SystemExit) as exc:
+        main(["suite", str(EXPERIMENTS / "suite.yaml"), "--retries", value])
+    assert exc.value.code == 2
+    assert "expected an integer from 0 to 20" in capsys.readouterr().err
+
+
+def test_suite_retries_zero_is_accepted_and_reference_suite_has_no_flaky(tmp_path, capsys):
+    assert main(["suite", str(EXPERIMENTS / "suite.yaml"), "--out", str(tmp_path / "runs"),
+                 "--only", "baseline", "--retries", "2"]) == 0
+    out = capsys.readouterr().out
+    assert "MET" in out and "FLAKY" not in out

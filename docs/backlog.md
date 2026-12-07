@@ -230,7 +230,7 @@ with a one-line reason and take the next one.
   with a clear error; document the table and column names in
   `docs/run-index.md`. Tests: a join over runs and contract results, a write
   statement rejected and the index unchanged, a missing index exits 4.
-- [ ] **`crosslayer suite --retries N`.** Re-run an experiment whose verdict
+- [x] **`crosslayer suite --retries N`.** Re-run an experiment whose verdict
   differs from its expectation up to N more times, and report it as `flaky`
   (not failed) in the summary when a later attempt matches; every attempt
   keeps its own bundle. Default 0 keeps current behavior. Tests: a simulated
