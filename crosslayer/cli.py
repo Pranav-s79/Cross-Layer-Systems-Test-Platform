@@ -1,7 +1,9 @@
 """Command-line entry point.
 
     crosslayer run EXPERIMENT [--out DIR] [--seed N] [--fail-on SEVERITY]
-    crosslayer suite SUITE [--out DIR] [--fail-fast] [--retries N] [--fail-on SEVERITY] [--only ID[,ID...] | --since-ref REF] [--junit PATH] [-j N] experiments in dependency order, with expected verdicts
+    crosslayer suite SUITE [--out DIR] [--fail-fast] [--retries N] [--fail-on SEVERITY] [--only ID[,ID...] | --since-ref REF] [--junit PATH] [-j N]
+                                      experiments in dependency order, with expected verdicts
+    crosslayer suite SUITE --list [--only ID[,ID...] | --since-ref REF] [--json]   print the plan, run nothing
     crosslayer replay BUNDLE [--out DIR] [--json]   re-run a bundle's configuration and compare hashes
     crosslayer show BUNDLE [--contract ID] [--limit N] [--json]   summarize an existing bundle without re-running it
     crosslayer localize BUNDLE|DIR... [--score] [--min-top1 R] [--min-top3 R] [--json]
@@ -67,7 +69,17 @@ from crosslayer.core.orchestrator.compare import compare_bundles, explain_compar
 from crosslayer.core.orchestrator.experiment import load_experiment, parse_overrides
 from crosslayer.core.orchestrator.runner import ExperimentRunner
 from crosslayer.core.orchestrator.changes import changed_files, select_changed
-from crosslayer.core.orchestrator.suite import MAX_RETRIES, ChangeSelection, SuiteEntryResult, SuiteRunner, load_suite, render_suite_junit
+from crosslayer.core.orchestrator.suite import (
+    MAX_RETRIES,
+    ChangeSelection,
+    Suite,
+    SuiteEntryResult,
+    SuiteRunner,
+    load_suite,
+    plan_entries,
+    render_suite_junit,
+    select_entries,
+)
 from crosslayer.core.diagnosis.scoring import score_paths, summarize
 from crosslayer.core.results import (
     DEFAULT_DB,
@@ -612,12 +624,47 @@ def _id_list(text: str) -> list[str]:
     return names
 
 
+def _select_changed(suite: Suite, ref: str) -> ChangeSelection:
+    where = suite.source_path.parent if suite.source_path else Path.cwd()
+    return ChangeSelection(ref, frozenset(select_changed(suite, changed_files(ref, where))))
+
+
+def _list_suite(suite: Suite, args: argparse.Namespace) -> int:
+    """``suite --list``: the plan in execution order, marking what --only/--since-ref would run."""
+    selected: set[str] | None = None
+    if args.only:
+        selected = select_entries(suite, [n for group in args.only for n in group])
+    elif args.since_ref is not None:
+        selected = set(_select_changed(suite, args.since_ref).ids)
+    entries = plan_entries(suite, selected)
+    count = sum(1 for e in entries if e["selected"])
+    if args.json:
+        print(json.dumps({"suite": suite.name, "total": len(entries), "selected": count,
+                          "only": [n for group in args.only for n in group] if args.only else None,
+                          "since_ref": args.since_ref, "experiments": entries}, indent=2))
+        return 0
+    print(f"suite     {suite.name} ({len(entries)} experiments, {count} would run)")
+    width = max((len(e["id"]) for e in entries), default=0)
+    adapter_width = max((len(e["adapter"]) for e in entries), default=0)
+    for e in entries:
+        after = f"  after {', '.join(e['depends_on'])}" if e["depends_on"] else ""
+        print(f"  {'run ' if e['selected'] else 'skip'} {e['id']:<{width}}  {e['adapter']:<{adapter_width}}  "
+              f"expect {e['expect'].upper()}{after}")
+    return 0
+
+
 def _cmd_suite(args: argparse.Namespace) -> int:
     suite = load_suite(args.suite)
     if args.since_ref is not None and args.only:
         raise ConfigError("--since-ref and --only cannot be combined")
     if args.junit is not None and args.junit.is_dir():
         raise ConfigError(f"--junit: {args.junit} is a directory; give a file path")
+    if args.json and not args.list:
+        raise ConfigError("--json is only valid with --list")
+    if args.list and args.junit is not None:
+        raise ConfigError("--list runs nothing, so it writes no --junit file")
+    if args.list:
+        return _list_suite(suite, args)
     print(f"suite     {suite.name} ({len(suite.entries)} experiments)")
 
     def show(r: SuiteEntryResult) -> None:
@@ -633,8 +680,7 @@ def _cmd_suite(args: argparse.Namespace) -> int:
 
     since = None
     if args.since_ref is not None:
-        since = ChangeSelection(args.since_ref, frozenset(select_changed(
-            suite, changed_files(args.since_ref, suite.source_path.parent if suite.source_path else Path.cwd()))))
+        since = _select_changed(suite, args.since_ref)
         print(f"since     {args.since_ref}: {len(since.ids)} of {len(suite.entries)} experiments affected")
     outcome = SuiteRunner(args.out, jobs=args.jobs, fail_on=args.fail_on, retries=args.retries).run(
         suite, on_result=show, fail_fast=args.fail_fast,
@@ -923,6 +969,10 @@ def build_parser() -> argparse.ArgumentParser:
     suite_p.add_argument("--only", action="append", type=_id_list, metavar="ID[,ID...]",
                          help="run only these experiments and what they depend on (repeatable); a sweep id "
                               "selects every seed, 'id@3' one seed; the rest are reported as skipped")
+    suite_p.add_argument("--list", action="store_true",
+                         help="print the plan (execution order, adapter, dependencies, expected verdict) "
+                              "without running anything; with --only or --since-ref, mark what would run")
+    suite_p.add_argument("--json", action="store_true", help="with --list: machine-readable output")
     suite_p.add_argument("--junit", type=Path, metavar="PATH",
                          help="also write one JUnit file for the whole suite: a test suite per experiment")
     suite_p.add_argument("-j", "--jobs", type=_jobs, default=1, metavar="N",

@@ -677,3 +677,62 @@ def test_suite_retries_zero_is_accepted_and_reference_suite_has_no_flaky(tmp_pat
                  "--only", "baseline", "--retries", "2"]) == 0
     out = capsys.readouterr().out
     assert "MET" in out and "FLAKY" not in out
+
+
+def test_suite_list_prints_the_plan_and_runs_nothing(tmp_path, capsys):
+    out = tmp_path / "runs"
+    assert main(["suite", str(EXPERIMENTS / "suite.yaml"), "--out", str(out), "--list"]) == 0
+    text = capsys.readouterr().out
+    assert "suite     reference (6 experiments, 6 would run)" in text
+    assert "run  baseline" in text and "expect FAIL  after baseline" in text
+    assert not out.exists()
+
+
+def test_suite_list_json_with_only_marks_the_selection(tmp_path, capsys):
+    out = tmp_path / "runs"
+    assert main(["suite", str(EXPERIMENTS / "suite.yaml"), "--out", str(out), "--list", "--json",
+                 "--only", "reorder"]) == 0
+    doc = json.loads(capsys.readouterr().out)
+    assert (doc["total"], doc["selected"], doc["only"], doc["since_ref"]) == (6, 2, ["reorder"], None)
+    assert [e["id"] for e in doc["experiments"] if e["selected"]] == ["baseline", "reorder"]
+    assert all(e["adapter"] == "sensor_pipeline" for e in doc["experiments"])
+    assert not out.exists()
+
+
+def test_suite_list_with_since_ref_previews_the_change_selection(tmp_path, capsys):
+    repo = _reference_repo(tmp_path)
+    fault = repo / "reference" / "fault_reorder.yaml"
+    fault.write_text(fault.read_text(encoding="utf-8") + "# touched\n", encoding="utf-8")
+    assert main(["suite", str(repo / "reference" / "suite.yaml"), "--list", "--json", "--since-ref", "HEAD"]) == 0
+    doc = json.loads(capsys.readouterr().out)
+    assert doc["since_ref"] == "HEAD" and doc["selected"] == 2
+
+
+def test_suite_list_expands_sweeps_and_lists_their_seeds(tmp_path, capsys):
+    suite = tmp_path / "suite.yaml"
+    (tmp_path / "e.yaml").write_text(
+        (EXPERIMENTS / "baseline.yaml").read_text(encoding="utf-8"), encoding="utf-8")
+    suite.write_text("schema_version: 1\nname: s\nexperiments:\n  - id: sweep\n    path: e.yaml\n"
+                     "    seeds: [3, 7]\n", encoding="utf-8")
+    assert main(["suite", str(suite), "--list"]) == 0
+    text = capsys.readouterr().out
+    assert "sweep@3" in text and "sweep@7" in text
+
+
+@pytest.mark.parametrize("extra, message", [
+    (["--only", "nope"], "unknown experiment 'nope'"),
+    (["--junit", "x.xml"], "--list runs nothing"),
+    (["--only", "baseline", "--since-ref", "HEAD"], "--since-ref and --only cannot be combined"),
+])
+def test_suite_list_errors_are_config_errors(extra, message, capsys):
+    assert main(["suite", str(EXPERIMENTS / "suite.yaml"), "--list", *extra]) == 4
+    assert message in capsys.readouterr().err
+
+
+def test_suite_json_requires_list(capsys):
+    assert main(["suite", str(EXPERIMENTS / "suite.yaml"), "--json"]) == 4
+    assert "--json is only valid with --list" in capsys.readouterr().err
+
+
+def test_suite_list_of_a_missing_file_exits_4(tmp_path, capsys):
+    assert main(["suite", str(tmp_path / "none.yaml"), "--list"]) == 4
