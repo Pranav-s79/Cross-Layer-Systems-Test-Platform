@@ -236,7 +236,7 @@ with a one-line reason and take the next one.
   keeps its own bundle. Default 0 keeps current behavior. Tests: a simulated
   nondeterministic adapter that fails once then passes, and one that always
   fails; document in `docs/tooling.md` next to `--fail-fast`.
-- [ ] **`crosslayer lint --fix-suggestions`.** For each lint finding that has
+- [x] **`crosslayer lint --fix-suggestions`.** For each lint finding that has
   an obvious mechanical remedy (an unused `final` state, an unknown contract
   id close to a real one, a missing `evidence` pairing), print a one-line
   suggested change after the message, without editing files. Text and

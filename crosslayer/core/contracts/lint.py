@@ -26,6 +26,7 @@ from __future__ import annotations
 
 from collections import deque
 from dataclasses import dataclass
+from difflib import SequenceMatcher, get_close_matches
 from enum import StrEnum
 from fnmatch import fnmatchcase
 from typing import TYPE_CHECKING, Iterable, Sequence
@@ -54,9 +55,33 @@ class LintFinding:
     level: LintLevel
     contract_id: str
     message: str
+    suggestion: str | None = None  # a mechanical remedy, only where one is clear
 
     def __str__(self) -> str:
         return f"{self.level.upper():<7} {self.code} {self.contract_id}: {self.message}"
+
+    def with_suggestion_text(self) -> str:
+        """The finding plus its suggestion (if any) on a following line."""
+        if self.suggestion is None:
+            return str(self)
+        return f"{self}\n          fix: {self.suggestion}"
+
+
+def _closest(word: str, options: Iterable[str]) -> str | None:
+    """The one option that is clearly a misspelling target of ``word``, else None.
+
+    Returns None when nothing is close or when two options are equally close,
+    since a suggestion that might be wrong is worse than none.
+    """
+    pool = sorted({o for o in options if o != word and not any(ch in o for ch in "*?[")})
+    close = get_close_matches(word, pool, n=2, cutoff=0.8)
+    if not close:
+        return None
+    if len(close) == 2:
+        first, second = (SequenceMatcher(None, word, c).ratio() for c in close)
+        if first - second < 0.05:
+            return None
+    return close[0]
 
 
 def _candidates(selector: Selector, catalog: Sequence[EventSpec]) -> list[EventSpec]:
@@ -77,6 +102,29 @@ def _has(spec: EventSpec, field: str, key: str) -> bool:
     if field == "attributes":
         return any(fnmatchcase(key, pattern) for pattern in spec.attributes)
     return key in spec.correlation_ids
+
+
+def _event_type_fix(selector: Selector, catalog: Sequence[EventSpec]) -> str | None:
+    """Suggest the catalog event type a misspelled selector pattern probably meant."""
+    known = [spec.event_type for spec in catalog]
+    for pattern in selector.event_types:
+        if any(fnmatchcase(t, pattern) for t in known):
+            continue  # this pattern is fine; another one (or a subsystem filter) is the problem
+        guess = _closest(pattern, known)
+        if guess is not None:
+            return f"change event_type '{pattern}' to '{guess}'"
+    return None
+
+
+def _key_fix(field: str, key: str, candidates: Sequence[EventSpec]) -> str | None:
+    pool = [k for s in candidates for k in (s.attributes if field == "attributes" else s.correlation_ids)]
+    guess = _closest(key, pool)
+    return None if guess is None else f"change {_label(field)} '{key}' to '{guess}'"
+
+
+def _subsystem_fix(name: str, declared: Iterable[str]) -> str | None:
+    guess = _closest(name, declared)
+    return None if guess is None else f"change '{name}' to '{guess}'"
 
 
 def _label(field: str) -> str:
@@ -110,7 +158,9 @@ def _lint_rule(c: BoundaryContract, timeout_s: float | None) -> list[LintFinding
                 stranded = sorted(rule.final - _reachable(rule.initial, rule.allowed))
                 if stranded:
                     out.append(LintFinding("CL008", LintLevel.ERROR, c.id,
-                                           f"final states {stranded} cannot be reached from {sorted(rule.initial)}"))
+                                           f"final states {stranded} cannot be reached from {sorted(rule.initial)}",
+                                           f"remove {stranded} from 'final', or add an 'allowed' transition into "
+                                           f"{'it' if len(stranded) == 1 else 'them'}"))
     elif isinstance(rule, ThresholdRule) and rule.aggregate.startswith("p"):
         pct = int(rule.aggregate[1:])
         needed = 100 // (100 - pct)  # below this many samples, nearest-rank pN is the maximum
@@ -122,7 +172,9 @@ def _lint_rule(c: BoundaryContract, timeout_s: float | None) -> list[LintFinding
         if rule.within_ns is None and not c.evidence:
             out.append(LintFinding("CL006", LintLevel.WARNING, c.id,
                                    "no deadline and no required end-of-run evidence: a truncated log will "
-                                   "report missing responses as violations"))
+                                   "report missing responses as violations",
+                                   "add 'within_ms' to the rule, or an 'evidence' selector for an event that "
+                                   "only appears at the end of a complete run"))
         if rule.within_ns is not None and timeout_s is not None and rule.within_ns >= timeout_s * NS_PER_S:
             out.append(LintFinding("CL007", LintLevel.WARNING, c.id,
                                    f"deadline ({rule.within_ns / 1e6:g} ms) is not shorter than the run timeout "
@@ -146,7 +198,8 @@ def _lint_catalog(c: BoundaryContract, catalog: Sequence[EventSpec]) -> list[Lin
         candidates = _candidates(sel, catalog)
         if not candidates:
             out.append(LintFinding("CL010", LintLevel.ERROR, c.id,
-                                   f"{name} ({sel.describe()}) matches no event type the adapter emits"))
+                                   f"{name} ({sel.describe()}) matches no event type the adapter emits",
+                                   _event_type_fix(sel, catalog)))
             continue
 
         # The selector's own filters: events without the key simply do not
@@ -158,7 +211,8 @@ def _lint_catalog(c: BoundaryContract, catalog: Sequence[EventSpec]) -> list[Lin
             if not any(_has(s, field, key) for s in candidates):
                 out.append(LintFinding("CL011", LintLevel.ERROR, c.id,
                                        f"{name} filters on {_label(field)} '{key}', which none of "
-                                       f"{sorted(s.event_type for s in candidates)} carry"))
+                                       f"{sorted(s.event_type for s in candidates)} carry",
+                                       _key_fix(field, key, candidates)))
         # Events lacking an attribute the selector filters on cannot match it.
         candidates = [s for s in candidates if all(_has(s, "attributes", k) for k, _ in sel.attributes)]
 
@@ -167,7 +221,8 @@ def _lint_catalog(c: BoundaryContract, catalog: Sequence[EventSpec]) -> list[Lin
             if not present:
                 out.append(LintFinding("CL011", LintLevel.ERROR, c.id,
                                        f"rule needs {_label(field)} '{key}' on {name}, but none of "
-                                       f"{sorted(s.event_type for s in candidates)} carry it"))
+                                       f"{sorted(s.event_type for s in candidates)} carry it",
+                                       _key_fix(field, key, candidates)))
             elif len(present) < len(candidates):
                 missing = sorted(s.event_type for s in candidates if s not in present)
                 out.append(LintFinding("CL012", LintLevel.WARNING, c.id,
@@ -190,10 +245,12 @@ def lint_contracts(
             for end in (c.source, c.destination):
                 if end not in declared:
                     findings.append(LintFinding("CL001", LintLevel.ERROR, c.id,
-                                                f"'{end}' is not a subsystem the adapter declares"))
+                                                f"'{end}' is not a subsystem the adapter declares",
+                                                _subsystem_fix(end, declared)))
         if c.severity is Criticality.CRITICAL and c.on_fail is FailurePolicy.WARN:
             findings.append(LintFinding("CL002", LintLevel.WARNING, c.id,
-                                        "severity is critical but on_fail is warn, so a failure cannot fail the run"))
+                                        "severity is critical but on_fail is warn, so a failure cannot fail the run",
+                                        "set 'on_fail: fail', or lower 'severity' if it should only warn"))
         findings += _lint_rule(c, timeout_s)
         if catalog is not None:
             findings += _lint_catalog(c, catalog)

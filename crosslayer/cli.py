@@ -558,7 +558,8 @@ def _cmd_lint(args: argparse.Namespace) -> int:
         if not args.json:
             print(f"{label}: {len(findings)} finding(s)")
             for finding in findings:
-                print(f"  {finding}")
+                print("  " + (finding.with_suggestion_text().replace("\n", "\n  ") if args.fix_suggestions
+                               else str(finding)))
         if any(f.level is LintLevel.ERROR for f in findings):
             worst = 1
         elif args.strict and any(f.level is LintLevel.WARNING for f in findings):
@@ -567,7 +568,8 @@ def _cmd_lint(args: argparse.Namespace) -> int:
         doc = {"passed": worst == 0, "targets": [{
             "target": label,
             "findings": [{"code": f.code, "level": f.level.value, "contract_id": f.contract_id,
-                          "message": f.message} for f in findings],
+                          "message": f.message, **({"suggestion": f.suggestion} if args.fix_suggestions else {})}
+                         for f in findings],
         } for label, findings in targets]}
         print(json.dumps(doc, indent=2))
     return worst
@@ -1000,6 +1002,8 @@ def build_parser() -> argparse.ArgumentParser:
     lint.add_argument("--adapter", help="check contract files against this adapter's catalog and subsystems")
     lint.add_argument("--strict", action="store_true", help="treat warnings as failures")
     lint.add_argument("--json", action="store_true", help="print one JSON document instead of text")
+    lint.add_argument("--fix-suggestions", action="store_true",
+                      help="print a suggested change under findings that have an obvious remedy (files are not edited)")
     lint.set_defaults(func=_cmd_lint)
 
     diff = sub.add_parser("diff-contracts", help="changelog between two contract files, per owner")

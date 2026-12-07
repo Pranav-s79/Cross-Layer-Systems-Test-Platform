@@ -53,6 +53,21 @@ crosslayer lint contracts.yaml --adapter sensor_pipeline   # contract file + ada
 `--json` prints `passed` and per-target `findings` (`code`, `level`,
 `contract_id`, `message`) instead of text.
 
+`--fix-suggestions` adds a `fix:` line under findings with an obvious remedy
+and a `suggestion` field in `--json` (files are never edited):
+
+| Code | Suggestion |
+|---|---|
+| CL001 | the declared subsystem the name is closest to |
+| CL002 | set `on_fail: fail`, or lower `severity` |
+| CL006 | add `within_ms`, or an `evidence` selector for an end-of-run event |
+| CL008 | remove the state from `final`, or add a transition into it |
+| CL010 | the catalog event type a misspelled pattern is closest to |
+| CL011 | the attribute or correlation id the key is closest to |
+
+Name suggestions need a close, unambiguous match (similarity of at least 0.8
+and clearly better than the runner-up); otherwise there is none.
+
 | Code | Level | Finding |
 |---|---|---|
 | CL001 | error | endpoint is not a declared subsystem |

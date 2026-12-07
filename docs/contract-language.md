@@ -88,7 +88,8 @@ entity's last state in the trace must be one of the listed states; otherwise
 a violation is reported at that entity's last event. Pair it with `evidence`
 (an end-of-run marker) so a truncated log is INCONCLUSIVE rather than a
 spurious violation. Lint reports an error (CL008) when a `final` state cannot
-be reached from `initial`.
+be reached from `initial`; `crosslayer lint --fix-suggestions` suggests
+removing it from `final` or adding a transition into it.
 
 ### `threshold`
 An aggregate of a numeric attribute against a limit.
