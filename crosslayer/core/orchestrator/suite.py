@@ -62,6 +62,10 @@ _ENTRY_KEYS = {"id", "path", "expect", "depends_on", "seeds"}
 MAX_SEEDS = 1000
 FAIL_FAST = "fail-fast"
 NOT_SELECTED = "not selected"
+SATISFIED = ("met", "flaky")
+"""Statuses that satisfy the expectation, and so do not block what depends on them."""
+STATUSES = ("met", "flaky", "unmet", "blocked", "skipped")
+MAX_RETRIES = 20
 
 
 @dataclass(frozen=True)
@@ -82,11 +86,20 @@ class Suite:
     source_path: Path | None = None
 
 
+@dataclass(frozen=True)
+class Attempt:
+    """One run of an entry. ``verdict`` is the one judged against ``expect`` (after ``--fail-on``)."""
+    verdict: Verdict
+    run_id: str
+    bundle_dir: Path
+
+
 @dataclass
 class SuiteEntryResult:
     entry: SuiteEntry
     status: str
-    """``met``, ``unmet``, ``blocked``, or ``skipped`` (``skip_reason`` says why)."""
+    """``met``, ``flaky`` (met only on a retry), ``unmet``, ``blocked``, or ``skipped``
+    (``skip_reason`` says why)."""
     verdict: Verdict | None = None
     run_id: str | None = None
     bundle_dir: Path | None = None
@@ -95,6 +108,8 @@ class SuiteEntryResult:
     """Coverage bins from the run's normalization stats, if it reported any."""
     skip_reason: str | None = None
     """``fail-fast`` (after a stop) or ``not selected`` (outside ``only``)."""
+    attempts: list[Attempt] = field(default_factory=list)
+    """Every run of the entry, in order; the last one is the result's own bundle."""
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -110,6 +125,8 @@ class SuiteEntryResult:
             "depends_on": list(self.entry.depends_on),
             "blocked_by": self.blocked_by,
             "skip_reason": self.skip_reason,
+            "attempts": [{"run_id": a.run_id, "bundle": a.bundle_dir.name, "verdict": str(a.verdict)}
+                         for a in self.attempts],
         }
 
 
@@ -132,8 +149,8 @@ class SuiteResult:
 
     @property
     def passed(self) -> bool:
-        """Every selected experiment met its expectation (unselected ones do not count)."""
-        return all(r.status == "met" or r.skip_reason == NOT_SELECTED for r in self.results)
+        """Every selected experiment met its expectation, possibly on a retry (unselected ones do not count)."""
+        return all(r.status in SATISFIED or r.skip_reason == NOT_SELECTED for r in self.results)
 
 
 # -- loading -----------------------------------------------------------------------
@@ -357,7 +374,7 @@ def sweep_summaries(results: list[SuiteEntryResult]) -> list[dict[str, Any]]:
         summaries.append({
             "sweep": sweep_id,
             "seeds": [r.entry.experiment.seed for r in runs],
-            "counts": {s: sum(r.status == s for r in runs) for s in ("met", "unmet", "blocked", "skipped")},
+            "counts": {s: sum(r.status == s for r in runs) for s in STATUSES},
             "coverage": coverage,
             "never_hit": {g: sorted(b for b, n in bins.items() if n == 0) for g, bins in coverage.items()
                           if any(n == 0 for n in bins.values())},
@@ -389,13 +406,30 @@ def _slug(text: str) -> str:
 _WORKER_RUNNERS: dict[Path, ExperimentRunner] = {}
 
 
-def _run_in_worker(runs_dir: Path, experiment: ExperimentConfig) -> tuple[Verdict, str, Path]:
-    """Run one experiment in a pool process, reusing that process's runner."""
+def _run_attempts(
+    runner: ExperimentRunner, entry: SuiteEntry, fail_on: Criticality | None, retries: int,
+) -> list[Attempt]:
+    """Run ``entry`` until its judged verdict matches ``expect``, at most ``1 + retries`` times."""
+    attempts: list[Attempt] = []
+    for _ in range(1 + retries):
+        run = runner.run(entry.experiment)
+        verdict = run.verdict
+        if fail_on is not None and entry.expect is Verdict.PASS and verdict is Verdict.FAIL:
+            verdict = _verdict_at_threshold(run.bundle_dir, fail_on)
+        attempts.append(Attempt(verdict, run.run_id, run.bundle_dir))
+        if verdict is entry.expect:
+            break
+    return attempts
+
+
+def _run_in_worker(
+    runs_dir: Path, entry: SuiteEntry, fail_on: Criticality | None, retries: int,
+) -> list[Attempt]:
+    """Run one entry in a pool process, reusing that process's runner."""
     runner = _WORKER_RUNNERS.get(runs_dir)
     if runner is None:
         runner = _WORKER_RUNNERS[runs_dir] = ExperimentRunner(runs_dir)
-    run = runner.run(experiment)
-    return run.verdict, run.run_id, run.bundle_dir
+    return _run_attempts(runner, entry, fail_on, retries)
 
 
 class SuiteRunner:
@@ -407,10 +441,15 @@ class SuiteRunner:
         clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
         jobs: int = 1,
         fail_on: Criticality | None = None,
+        retries: int = 0,
     ) -> None:
         """``jobs`` > 1 runs experiments whose dependencies are done in parallel:
         in worker processes with the default runner, in threads with a custom
-        ``runner_factory`` (which need not be picklable)."""
+        ``runner_factory`` (which need not be picklable). ``retries`` re-runs an
+        experiment that misses its expectation up to that many more times; one
+        that matches on a retry is ``flaky``, and every attempt keeps its bundle."""
+        if isinstance(retries, bool) or not isinstance(retries, int) or not 0 <= retries <= MAX_RETRIES:
+            raise ConfigError(f"retries must be an integer from 0 to {MAX_RETRIES}, got {retries!r}")
         if isinstance(jobs, bool) or not isinstance(jobs, int) or jobs < 1:
             raise ConfigError(f"jobs must be a positive integer, got {jobs!r}")
         self.output_root = output_root
@@ -418,6 +457,7 @@ class SuiteRunner:
         self._clock = clock
         self.jobs = jobs
         self.fail_on = fail_on
+        self.retries = retries
 
     def _suite_dir(self, suite: Suite) -> Path:
         base = f"suite-{_slug(suite.name)}-{self._clock():%Y%m%dT%H%M%SZ}"
@@ -476,14 +516,15 @@ class SuiteRunner:
             return SuiteEntryResult(entry, "skipped", skip_reason=NOT_SELECTED)
         if stopped:
             return SuiteEntryResult(entry, "skipped", skip_reason=FAIL_FAST)
-        blockers = [d for d in entry.depends_on if status.get(d) != "met"]
+        blockers = [d for d in entry.depends_on if status.get(d) not in SATISFIED]
         return SuiteEntryResult(entry, "blocked", blocked_by=blockers) if blockers else None
 
-    def _finished(self, entry: SuiteEntry, verdict: Verdict, run_id: str, bundle_dir: Path) -> SuiteEntryResult:
-        if self.fail_on is not None and entry.expect is Verdict.PASS and verdict is Verdict.FAIL:
-            verdict = _verdict_at_threshold(bundle_dir, self.fail_on)
-        status = "met" if verdict is entry.expect else "unmet"
-        return SuiteEntryResult(entry, status, verdict, run_id, bundle_dir, coverage=_coverage_of(bundle_dir))
+    @staticmethod
+    def _finished(entry: SuiteEntry, attempts: list[Attempt]) -> SuiteEntryResult:
+        last = attempts[-1]
+        status = "unmet" if last.verdict is not entry.expect else "met" if len(attempts) == 1 else "flaky"
+        return SuiteEntryResult(entry, status, last.verdict, last.run_id, last.bundle_dir,
+                                coverage=_coverage_of(last.bundle_dir), attempts=attempts)
 
     def _run_sequential(
         self, order: list[SuiteEntry], runs_dir: Path,
@@ -497,8 +538,7 @@ class SuiteRunner:
         for entry in order:
             result = self._resolve(entry, status, stopped, selected)
             if result is None:
-                run = runner.run(entry.experiment)
-                result = self._finished(entry, run.verdict, run.run_id, run.bundle_dir)
+                result = self._finished(entry, _run_attempts(runner, entry, self.fail_on, self.retries))
             status[entry.id] = result.status
             stopped = stopped or (fail_fast and result.status == "unmet")
             results.append(result)
@@ -515,7 +555,7 @@ class SuiteRunner:
         status: dict[str, str] = {}
         done: dict[str, SuiteEntryResult] = {}
         pending = list(order)
-        running: dict[Future[tuple[Verdict, str, Path]], SuiteEntry] = {}
+        running: dict[Future[list[Attempt]], SuiteEntry] = {}
         stopped = False
 
         def record(result: SuiteEntryResult) -> None:
@@ -529,16 +569,14 @@ class SuiteRunner:
         executor: Executor
         if self._runner_factory is ExperimentRunner:
             executor = ProcessPoolExecutor(max_workers=self.jobs)
-            submit = lambda e: executor.submit(_run_in_worker, runs_dir, e.experiment)  # noqa: E731
+            submit = lambda e: executor.submit(  # noqa: E731
+                _run_in_worker, runs_dir, e, self.fail_on, self.retries)
         else:
             local = self._runner_factory(runs_dir)
 
-            def run_local(experiment: ExperimentConfig) -> tuple[Verdict, str, Path]:
-                run = local.run(experiment)
-                return run.verdict, run.run_id, run.bundle_dir
-
             executor = ThreadPoolExecutor(max_workers=self.jobs)
-            submit = lambda e: executor.submit(run_local, e.experiment)  # noqa: E731
+            submit = lambda e: executor.submit(  # noqa: E731
+                _run_attempts, local, e, self.fail_on, self.retries)
         with executor:
             while pending or running:
                 for entry in list(pending):
@@ -557,7 +595,7 @@ class SuiteRunner:
                 finished, _ = wait(running, return_when=FIRST_COMPLETED)
                 for future in finished:
                     entry = running.pop(future)
-                    record(self._finished(entry, *future.result()))
+                    record(self._finished(entry, future.result()))
         return [done[entry.id] for entry in order]
 
 
@@ -582,7 +620,7 @@ def _entry_testsuite(r: SuiteEntryResult) -> ET.Element:
     props = ET.SubElement(node, "properties")
     for key, value in (("experiment", r.entry.experiment.name), ("expect", r.entry.expect.upper()),
                        ("verdict", r.verdict.upper() if r.verdict else "none"), ("status", r.status),
-                       ("run_id", r.run_id or "")):
+                       ("run_id", r.run_id or ""), ("attempts", str(len(r.attempts)))):
         ET.SubElement(props, "property", name=key, value=value)
 
     expectation = ET.Element("testcase", classname="crosslayer.suite", name="expectation")
@@ -597,7 +635,7 @@ def _entry_testsuite(r: SuiteEntryResult) -> ET.Element:
     bundle_junit = r.bundle_dir / "junit.xml" if r.bundle_dir else None
     if bundle_junit is not None and bundle_junit.is_file():
         for case in ET.parse(bundle_junit).getroot().findall("testcase"):
-            if r.status == "met" and r.entry.expect is not Verdict.PASS:
+            if r.status in SATISFIED and r.entry.expect is not Verdict.PASS:
                 for tag in ("failure", "error"):
                     for bad in case.findall(tag):
                         case.remove(bad)
@@ -633,7 +671,7 @@ def _write_outputs(outcome: SuiteResult) -> None:
         "passed": outcome.passed,
         "only": list(outcome.only) if outcome.only is not None else None,
         "since_ref": outcome.since_ref,
-        "counts": {s: sum(r.status == s for r in outcome.results) for s in ("met", "unmet", "blocked", "skipped")},
+        "counts": {s: sum(r.status == s for r in outcome.results) for s in STATUSES},
         "experiments": [r.to_dict() for r in outcome.results],
         "sweeps": sweeps,
     }
@@ -648,15 +686,17 @@ def _write_outputs(outcome: SuiteResult) -> None:
                   else f"skipped ({r.skip_reason})" if r.status == "skipped"
                   else f"blocked by {', '.join(r.blocked_by)}")
         verdict = r.verdict.upper() if r.verdict else "—"
+        if r.status == "flaky":
+            bundle += f" (met on attempt {len(r.attempts)}; earlier attempts missed)"
         lines.append(f"| `{r.entry.id}` | {r.entry.expect.upper()} | {verdict} | {r.status} | {bundle} |")
     if sweeps:
-        lines += ["", "## Sweeps", "", "| Sweep | Seeds | Met | Unmet | Blocked | Coverage bins never hit |",
-                  "|---|---|---|---|---|---|"]
+        lines += ["", "## Sweeps", "", "| Sweep | Seeds | Met | Flaky | Unmet | Blocked | Coverage bins never hit |",
+                  "|---|---|---|---|---|---|---|"]
         for s in sweeps:
             never = "; ".join(f"{g}: {', '.join(b)}" for g, b in s["never_hit"].items()) or (
                 "none" if s["coverage"] else "no coverage reported")
             c = s["counts"]
-            lines.append(f"| `{s['sweep']}` | {len(s['seeds'])} | {c['met']} | {c['unmet']} | {c['blocked']} | {never} |")
+            lines.append(f"| `{s['sweep']}` | {len(s['seeds'])} | {c['met']} | {c['flaky']} | {c['unmet']} | {c['blocked']} | {never} |")
     (d / "report.md").write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
 
     suite = ET.Element("testsuite", name=outcome.suite.name, tests=str(len(outcome.results)))

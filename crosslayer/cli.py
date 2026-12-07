@@ -1,7 +1,7 @@
 """Command-line entry point.
 
     crosslayer run EXPERIMENT [--out DIR] [--seed N] [--fail-on SEVERITY]
-    crosslayer suite SUITE [--out DIR] [--fail-fast] [--fail-on SEVERITY] [--only ID[,ID...] | --since-ref REF] [--junit PATH] [-j N] experiments in dependency order, with expected verdicts
+    crosslayer suite SUITE [--out DIR] [--fail-fast] [--retries N] [--fail-on SEVERITY] [--only ID[,ID...] | --since-ref REF] [--junit PATH] [-j N] experiments in dependency order, with expected verdicts
     crosslayer replay BUNDLE [--out DIR] [--json]   re-run a bundle's configuration and compare hashes
     crosslayer show BUNDLE [--contract ID] [--limit N] [--json]   summarize an existing bundle without re-running it
     crosslayer localize BUNDLE|DIR... [--score] [--min-top1 R] [--min-top3 R] [--json]
@@ -67,7 +67,7 @@ from crosslayer.core.orchestrator.compare import compare_bundles, explain_compar
 from crosslayer.core.orchestrator.experiment import load_experiment, parse_overrides
 from crosslayer.core.orchestrator.runner import ExperimentRunner
 from crosslayer.core.orchestrator.changes import changed_files, select_changed
-from crosslayer.core.orchestrator.suite import ChangeSelection, SuiteEntryResult, SuiteRunner, load_suite, render_suite_junit
+from crosslayer.core.orchestrator.suite import MAX_RETRIES, ChangeSelection, SuiteEntryResult, SuiteRunner, load_suite, render_suite_junit
 from crosslayer.core.diagnosis.scoring import score_paths, summarize
 from crosslayer.core.results import (
     DEFAULT_DB,
@@ -593,6 +593,16 @@ def _severity(text: str) -> Criticality:
             f"unknown severity {text!r}; use one of {', '.join(c.value for c in Criticality)}") from None
 
 
+def _retries(text: str) -> int:
+    try:
+        retries = int(text)
+    except ValueError:
+        retries = -1
+    if not 0 <= retries <= MAX_RETRIES:
+        raise argparse.ArgumentTypeError(f"expected an integer from 0 to {MAX_RETRIES}, got {text!r}")
+    return retries
+
+
 def _id_list(text: str) -> list[str]:
     names = [part.strip() for part in text.split(",")]
     if not all(names):
@@ -611,6 +621,10 @@ def _cmd_suite(args: argparse.Namespace) -> int:
     def show(r: SuiteEntryResult) -> None:
         verdict = r.verdict.upper() if r.verdict else "-"
         detail = f"blocked by {', '.join(r.blocked_by)}" if r.blocked_by else (r.run_id or "")
+        if r.status == "flaky":
+            detail += f" (met on attempt {len(r.attempts)})"
+        elif r.status == "unmet" and len(r.attempts) > 1:
+            detail += f" (after {len(r.attempts)} attempts)"
         if r.status == "skipped":
             detail = r.skip_reason or ""
         print(f"  {r.status.upper():<8} {r.entry.id:<24} expect {r.entry.expect.upper():<12} got {verdict:<12} {detail}")
@@ -620,7 +634,7 @@ def _cmd_suite(args: argparse.Namespace) -> int:
         since = ChangeSelection(args.since_ref, frozenset(select_changed(
             suite, changed_files(args.since_ref, suite.source_path.parent if suite.source_path else Path.cwd()))))
         print(f"since     {args.since_ref}: {len(since.ids)} of {len(suite.entries)} experiments affected")
-    outcome = SuiteRunner(args.out, jobs=args.jobs, fail_on=args.fail_on).run(
+    outcome = SuiteRunner(args.out, jobs=args.jobs, fail_on=args.fail_on, retries=args.retries).run(
         suite, on_result=show, fail_fast=args.fail_fast,
         only=[n for group in args.only for n in group] if args.only else None, since=since)
     if args.junit is not None:
@@ -895,6 +909,9 @@ def build_parser() -> argparse.ArgumentParser:
     suite_p.add_argument("--out", type=Path, default=Path("runs"), help="output directory (default: runs/)")
     suite_p.add_argument("--fail-fast", action="store_true",
                          help="stop after the first experiment that misses its expectation; skip the rest")
+    suite_p.add_argument("--retries", type=_retries, default=0, metavar="N",
+                         help="re-run an experiment that misses its expectation up to N more times; one that "
+                              "matches on a retry is reported as flaky, not failed (default 0)")
     suite_p.add_argument("--since-ref", metavar="GIT_REF",
                          help="run only the experiments whose files changed since this git ref (and what they "
                               "depend on); the rest are reported as skipped. Not combinable with --only")
