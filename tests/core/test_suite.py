@@ -693,3 +693,29 @@ def test_fail_fast_ignores_flaky_but_stops_on_unmet(tmp_path):
 def test_retries_must_be_a_small_non_negative_integer(tmp_path, retries):
     with pytest.raises(ConfigError, match="retries must be an integer from 0 to 20"):
         SuiteRunner(tmp_path, retries=retries)
+
+
+# -- plan_entries (suite --list) -----------------------------------------------------
+
+
+def test_plan_entries_are_in_execution_order_with_sweeps_expanded(tmp_path):
+    from crosslayer.core.orchestrator.suite import plan_entries
+    suite = load_suite(_suite(tmp_path, [
+        {"id": "fault", "path": _experiment(tmp_path, "fault", ["lose_ack"]), "expect": "fail",
+         "depends_on": ["base"]},
+        {"id": "base", "path": _experiment(tmp_path, "base")},
+        {"id": "sweep", "path": _experiment(tmp_path, "sweep"), "seeds": [4, 5], "depends_on": ["base"]},
+    ]))
+    plan = plan_entries(suite)
+    assert [e["id"] for e in plan] == ["base", "fault", "sweep@4", "sweep@5"]
+    assert plan[1] == {"id": "fault", "sweep": None, "seed": 1, "experiment": "fault", "adapter": "fake",
+                       "expect": "fail", "depends_on": ["base"], "selected": True}
+    assert (plan[2]["sweep"], plan[2]["seed"], plan[2]["depends_on"]) == ("sweep", 4, ["base"])
+
+
+def test_plan_entries_mark_the_selection(tmp_path):
+    from crosslayer.core.orchestrator.suite import plan_entries, select_entries
+    suite = load_suite(_only_suite(tmp_path))
+    plan = plan_entries(suite, select_entries(suite, ["sweep@2"]))
+    assert {e["id"]: e["selected"] for e in plan} == {
+        "base": True, "fault": False, "other": False, "sweep@1": False, "sweep@2": True}

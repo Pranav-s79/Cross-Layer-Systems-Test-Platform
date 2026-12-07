@@ -180,6 +180,16 @@ crosslayer suite experiments/reference/suite.yaml --out runs
   whose source cannot be located is always run. Not combinable with `--only`.
   A missing `git`, a directory outside a repository, or an unknown ref is a
   configuration error (exit 4). `summary.json` records `since_ref`.
+* `--list` prints the plan and runs nothing (no output directory is created):
+  each experiment in execution order, sweeps expanded to `id@seed`, with its
+  adapter, expected verdict, and dependencies. With `--only` or `--since-ref`
+  it marks each entry `run` or `skip` and counts what would run, so the
+  selection can be previewed. `--json` (only with `--list`) prints the same
+  data: `suite`, `total`, `selected`, `only`, `since_ref`, and `experiments`
+  (`id`, `sweep`, `seed`, `experiment`, `adapter`, `expect`, `depends_on`,
+  `selected`). Experiments are not planned, so adapter or contract errors are
+  found by `lint` or a real run. `--list` with `--junit` is a configuration
+  error (exit 4).
 * `--junit PATH` also writes one JUnit file for the whole suite: a
   `<testsuite>` per experiment holding its contract cases (from the bundle's
   `junit.xml`) and an `expectation` case that fails when the verdict missed

@@ -243,7 +243,7 @@ with a one-line reason and take the next one.
   `--json` (`suggestion` field). Tests: each suggestion kind, and no
   suggestion when there is no confident remedy; document in
   `docs/contract-language.md`.
-- [ ] **`crosslayer suite --list`.** Print a suite's plan without running
+- [x] **`crosslayer suite --list`.** Print a suite's plan without running
   anything: each experiment id (sweeps expanded to `id@seed`), its adapter,
   dependencies, and expected verdict, in execution order, as text and
   `--json`. Combine with `--only` and `--since-ref` so a user can preview what

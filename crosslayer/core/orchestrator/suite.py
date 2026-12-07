@@ -44,7 +44,7 @@ from concurrent.futures import FIRST_COMPLETED, Executor, Future, ProcessPoolExe
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable, Iterable, Mapping
+from typing import Any, Callable, Collection, Iterable, Mapping
 
 from crosslayer.core.artifacts.report import coverage_bins
 from crosslayer.core.contracts.evaluator import verdict_at_threshold
@@ -355,6 +355,20 @@ def dependency_closure(suite: Suite, ids: Iterable[str]) -> set[str]:
                 chosen.add(dep)
                 stack.append(dep)
     return chosen
+
+
+def plan_entries(suite: Suite, selected: Collection[str] | None = None) -> list[dict[str, Any]]:
+    """The suite's entries in execution order, as plain data, without running anything.
+
+    ``selected`` is the set of ids a run would execute (from ``select_entries``
+    or a change selection); None means all. Each entry's ``selected`` flag says
+    whether it is in that set.
+    """
+    return [{
+        "id": e.id, "sweep": e.sweep, "seed": e.experiment.seed, "experiment": e.experiment.name,
+        "adapter": e.experiment.adapter, "expect": str(e.expect), "depends_on": list(e.depends_on),
+        "selected": selected is None or e.id in selected,
+    } for e in execution_order(suite.entries)]
 
 
 def sweep_summaries(results: list[SuiteEntryResult]) -> list[dict[str, Any]]:
