@@ -272,6 +272,31 @@ def test_lint_json_output(capsys):
     assert doc["targets"] and all(isinstance(t["findings"], list) for t in doc["targets"])
 
 
+def test_lint_fix_suggestions(tmp_path, capsys):
+    bad = tmp_path / "bad.yaml"
+    bad.write_text(
+        "schema_version: 1\ncontracts:\n  - {id: a.b, title: t, owner: o, source: proc, destination: proc,\n"
+        "     rule: {kind: count, select: {event_type: packet.recieved}, min: 1}}\n",
+        encoding="utf-8",
+    )
+    args = ["lint", str(bad), "--adapter", "sensor_pipeline"]
+    assert main(args) == 1
+    plain = capsys.readouterr().out
+    assert "fix:" not in plain  # suggestions are opt-in
+
+    before = bad.read_text(encoding="utf-8")
+    assert main([*args, "--fix-suggestions"]) == 1
+    assert "fix: change event_type 'packet.recieved' to 'packet.received'" in capsys.readouterr().out
+    assert bad.read_text(encoding="utf-8") == before  # never edits files
+
+    assert main([*args, "--json"]) == 1
+    assert "suggestion" not in json.loads(capsys.readouterr().out)["targets"][0]["findings"][0]
+    assert main([*args, "--json", "--fix-suggestions"]) == 1
+    [finding] = json.loads(capsys.readouterr().out)["targets"][0]["findings"]
+    assert finding["code"] == "CL010"
+    assert finding["suggestion"] == "change event_type 'packet.recieved' to 'packet.received'"
+
+
 def test_test_contracts_json_output(capsys):
     import json
 
