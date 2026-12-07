@@ -243,6 +243,30 @@ with a one-line reason and take the next one.
   `--json` (`suggestion` field). Tests: each suggestion kind, and no
   suggestion when there is no confident remedy; document in
   `docs/contract-language.md`.
+- [ ] **`crosslayer suite --list`.** Print a suite's plan without running
+  anything: each experiment id (sweeps expanded to `id@seed`), its adapter,
+  dependencies, and expected verdict, in execution order, as text and
+  `--json`. Combine with `--only` and `--since-ref` so a user can preview what
+  those filters would select. Unknown suite files exit 4. Tests: a suite with
+  a dependency and a seed sweep, `--only` narrowing the list, and that no
+  bundle directory is created; document in `docs/tooling.md`.
+- [ ] **`crosslayer index verify`.** The index records bundle paths, but
+  bundles can be moved or edited after indexing. Add `crosslayer index verify`
+  that checks each indexed run's bundle still exists and passes the manifest
+  hash check, lists missing and tampered runs, exits 1 if any, and with
+  `--forget` removes those runs from the index (never touching bundles on
+  disk). Text and `--json`. Tests: an intact index, a deleted bundle, a
+  modified file, and `--forget` followed by a clean verify; document in
+  `docs/run-index.md`.
+- [ ] **`crosslayer metrics --index`.** Phase 14 asks for verdicts and KPIs
+  exported as metrics. Extend `metrics` so `--index [PATH]` prints
+  Prometheus text for the latest run of every experiment in the run index
+  (verdict per contract, violation count, top localization probability,
+  flaky-contract count), with the same labels and validation as the
+  single-bundle form and `--out FILE` for a textfile collector. Tests: two
+  experiments with one rerun (only the latest appears), label escaping, an
+  empty index prints no samples and exits 0, a missing index exits 4;
+  document in `docs/tooling.md`.
 
 Coverage-only items below are lower priority: take them only when no
 capability item above is open, and prefer folding such tests into a feature.
