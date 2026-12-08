@@ -91,6 +91,17 @@ class PruneOutcome:
 
 
 @dataclass(frozen=True)
+class VerifyOutcome:
+    """One indexed run's bundle check: ``status`` is ``ok``, ``missing``, ``tampered`` or ``unreadable``."""
+
+    run_id: str
+    bundle_path: str
+    experiment: str
+    status: str
+    problems: list[str]
+
+
+@dataclass(frozen=True)
 class AddOutcome:
     bundle: Path
     run_id: str
@@ -299,6 +310,36 @@ class RunIndex:
                 for table in ("hypotheses", "contract_results", "runs"):
                     self._db.executemany(f"DELETE FROM {table} WHERE run_id = ?", [(d.run_id,) for d in doomed])
         return doomed, len(runs) - len(doomed)
+
+    def verify(self, *, forget: bool = False) -> list[VerifyOutcome]:
+        """Check that each indexed run's bundle still exists and matches its manifest hashes.
+
+        Statuses: ``missing`` (no manifest at ``bundle_path``), ``tampered`` (:func:`verify_bundle` reports
+        problems), ``unreadable`` (the manifest cannot be read), ``ok``. With ``forget`` the runs that are not
+        ``ok`` are deleted from the index (rows of the run, its contract results and hypotheses, in one
+        transaction); bundles on disk are never touched. An empty index returns an empty list.
+        """
+        outcomes: list[VerifyOutcome] = []
+        for run in self.runs():
+            bundle = Path(run["bundle_path"])
+            status, problems = "ok", []
+            if not (bundle / MANIFEST).is_file():
+                status, problems = "missing", [f"no {MANIFEST} at {bundle}"]
+            else:
+                try:
+                    problems = verify_bundle(bundle)
+                except (ConfigError, OSError, ValueError, KeyError) as exc:
+                    status, problems = "unreadable", [str(exc)]
+                else:
+                    if problems:
+                        status = "tampered"
+            outcomes.append(VerifyOutcome(run["run_id"], run["bundle_path"], run["experiment"], status, problems))
+        if forget:
+            doomed = [(o.run_id,) for o in outcomes if o.status != "ok"]
+            with self._db:
+                for table in ("hypotheses", "contract_results", "runs"):
+                    self._db.executemany(f"DELETE FROM {table} WHERE run_id = ?", doomed)
+        return outcomes
 
     def _read(self, bundle: Path) -> dict[str, Any]:
         manifest = load_manifest(bundle)

@@ -27,6 +27,8 @@
     crosslayer index query SQL [--db FILE] [--json|--csv]   run one read-only SELECT against the index
     crosslayer index prune --keep-last N [--db FILE] [--experiment N] [--dry-run] [--json]
                                       forget all but the newest N runs per experiment and seed
+    crosslayer index verify [--db FILE] [--forget] [--json]
+                                      check indexed bundles still exist and match their manifests
     crosslayer index runs [--db FILE] [--experiment N] [--verdict V] [--since D] [--limit N] [--json]
     crosslayer history CONTRACT_ID [--experiment N] [--db FILE] [--limit N] [--json]
                                       one contract's verdicts over time, from the index
@@ -848,6 +850,24 @@ def _cmd_index(args: argparse.Namespace) -> int:
                 print(f"{verb:<12} {d.started_at or '-':<25} {d.experiment:<44} seed {d.seed!s:<6} {d.run_id}")
             print(f"index     {args.db}: {verb} {len(pruned)} run(s), kept {kept}; bundles on disk are untouched")
         return 0
+    if args.index_command == "verify":
+        with RunIndex(args.db) as index:
+            checked = index.verify(forget=args.forget)
+        bad = [v for v in checked if v.status != "ok"]
+        if args.json:
+            print(json.dumps({"db": str(args.db), "checked": len(checked), "ok": len(checked) - len(bad),
+                              "forgotten": len(bad) if args.forget else 0, "problems": [
+                {"run_id": v.run_id, "experiment": v.experiment, "bundle_path": v.bundle_path,
+                 "status": v.status, "details": v.problems} for v in bad]}, indent=2))
+        else:
+            for v in bad:
+                print(f"{v.status:<10} {v.run_id}  {v.bundle_path}")
+                for detail in v.problems:
+                    print(f"           {detail}")
+            tail = f", forgot {len(bad)} run(s)" if args.forget else ""
+            print(f"index     {args.db}: {len(checked)} run(s) checked, {len(checked) - len(bad)} ok, "
+                  f"{len(bad)} missing or changed{tail}")
+        return 1 if bad and not args.forget else 0
     since = parse_since(args.since) if args.since else None
     with RunIndex(args.db) as index:
         runs = index.runs(experiment=args.experiment, verdict=args.verdict, since=since, limit=args.limit)
@@ -1117,6 +1137,11 @@ def build_parser() -> argparse.ArgumentParser:
     prune.add_argument("--dry-run", action="store_true", help="list what would be removed and change nothing")
     prune.add_argument("--json", action="store_true", help="print one JSON document")
     prune.set_defaults(func=_cmd_index)
+    vfy = index_sub.add_parser("verify", help="check each indexed bundle still exists and matches its manifest hashes")
+    vfy.add_argument("--db", type=Path, default=DEFAULT_DB, help=f"index file (default: {DEFAULT_DB})")
+    vfy.add_argument("--forget", action="store_true", help="remove missing or changed runs from the index (bundles stay)")
+    vfy.add_argument("--json", action="store_true", help="print one JSON document")
+    vfy.set_defaults(func=_cmd_index)
     runs = index_sub.add_parser("runs", help="list indexed runs, newest first")
     runs.add_argument("--db", type=Path, default=DEFAULT_DB, help=f"index file (default: {DEFAULT_DB})")
     runs.add_argument("--experiment", help="only this experiment name")
