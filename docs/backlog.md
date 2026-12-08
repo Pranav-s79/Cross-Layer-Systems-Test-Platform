@@ -267,6 +267,26 @@ with a one-line reason and take the next one.
   experiments with one rerun (only the latest appears), label escaping, an
   empty index prints no samples and exits 0, a missing index exits 4;
   document in `docs/tooling.md`.
+- [ ] **`crosslayer regressions --json` and `--fail-on`.** The dashboard and
+  `regressions` text output are for people; CI needs a machine-readable mode.
+  Add `--json` (same fields as the text report: experiment, kind, first run
+  where it appeared, old and new values) and `--kind KIND[,KIND...]` to limit
+  the exit code to selected regression kinds (verdict flip, new failing
+  contract, timing). Unknown kinds fail at parse time naming the valid ones.
+  Tests: a flip and a timing change reported as JSON, `--kind` narrowing the
+  exit code, an empty index; document in `docs/run-index.md`.
+- [ ] **`crosslayer show --diagnosis`.** `diagnose` writes its trail to
+  `<bundle>.diagnosis/`, but `show` ignores it. When the directory exists,
+  print the actions run, the probability before and after each, and the final
+  suspect, in text and `--json`; without it, say nothing new. Tests: a bundle
+  with a diagnosis trail and one without; document in `docs/run-bundle.md`.
+- [ ] **`crosslayer index query --named NAME`.** Ship a few vetted read-only
+  queries (`slowest-stages`, `flaky-by-owner`, `unlocalized-failures`) as
+  named presets over the run index so users need not write SQL, listed by
+  `index query --list`. Each runs through the existing read-only path. Tests:
+  every preset executes on an indexed suite output and returns the documented
+  columns; an unknown name fails with the list of names; document the
+  presets in `docs/run-index.md`.
 
 Coverage-only items below are lower priority: take them only when no
 capability item above is open, and prefer folding such tests into a feature.
