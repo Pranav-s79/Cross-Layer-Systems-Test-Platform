@@ -4,13 +4,16 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
+import sqlite3
 from pathlib import Path
 
 import pytest
 
 from crosslayer.cli import main
-from crosslayer.core.artifacts.metrics import escape_label_value, format_sample, render_metrics
+from crosslayer.core.artifacts.metrics import escape_label_value, format_sample, render_index_metrics, render_metrics
 from crosslayer.core.errors import ConfigError
+from crosslayer.core.results.index import RunIndex
 
 ROOT = Path(__file__).resolve().parents[1] / "experiments" / "reference"
 SAMPLE = re.compile(r'^([a-zA-Z_:][a-zA-Z0-9_:]*)\{((?:[a-z_]+="(?:[^"\\]|\\.)*",?)+)\} (\S+)$')
@@ -149,3 +152,119 @@ def test_unwritable_out_exits_4(passing, tmp_path, capsys):
     blocker.write_text("x")
     assert main(["metrics", str(passing), "--out", str(blocker / "m.prom")]) == 4
     assert "cannot write metrics" in capsys.readouterr().err
+
+
+# -- --index: the latest run of every experiment and seed ---------------------
+
+def _indexed(tmp_path: Path, *names: str) -> Path:
+    """Run each reference experiment into its own directory and index every bundle."""
+    db = tmp_path / "index.sqlite"
+    for i, name in enumerate(names):
+        out = tmp_path / f"{i}-{name}"
+        main(["run", str(ROOT / f"{name}.yaml"), "--out", str(out), "--quiet"])
+        [bundle] = [p for p in out.iterdir() if p.is_dir()]
+        assert main(["index", "add", str(bundle), "--db", str(db)]) == 0
+    return db
+
+
+def _repeat_latest(db: Path, run_id: str = "rerun", verdict: str | None = None) -> None:
+    """Index a later repeat of every run (same configuration), optionally with one contract failing."""
+    with sqlite3.connect(db) as conn:
+        conn.execute("INSERT INTO runs SELECT ?, bundle_path, experiment, adapter, mode, config_hash, seed, verdict, "
+                     "'2999-01-01T00:00:00Z', finished_at, event_count, fingerprint, localization_status, faults, "
+                     "ground_truth, timings FROM runs WHERE experiment = 'sensor-pipeline-baseline'", (run_id,))
+        conn.execute("INSERT INTO contract_results SELECT ?, contract_id, version, owner, severity, verdict, "
+                     "first_violation_ns, summary FROM contract_results WHERE run_id IN "
+                     "(SELECT run_id FROM runs WHERE experiment = 'sensor-pipeline-baseline' AND run_id != ?)",
+                     (run_id, run_id))
+        if verdict:
+            conn.execute("UPDATE contract_results SET verdict = ? WHERE run_id = ? AND contract_id = 'host.clean_exit'",
+                         (verdict, run_id))
+            conn.execute("UPDATE runs SET verdict = ? WHERE run_id = ?", (verdict, run_id))
+
+
+def test_index_latest_run_per_experiment(tmp_path, capsys):
+    db = _indexed(tmp_path, "baseline", "fault_silent_drop")
+    _repeat_latest(db, verdict="fail")  # the newest baseline run failed; the older pass must not appear
+    capsys.readouterr()
+    assert main(["metrics", "--index", str(db)]) == 0
+    rows = _parse(capsys.readouterr().out)
+    runs = {lab["experiment"]: v for n, lab, v in rows if n == "crosslayer_run_pass"}
+    assert runs == {"sensor-pipeline-baseline": 0.0, "sensor-pipeline-silent-drop": 0.0}  # latest only, one each
+    faulted = {lab["contract"]: v for n, lab, v in rows if n == "crosslayer_contract_pass"
+               and lab["experiment"] == "sensor-pipeline-silent-drop"}
+    assert faulted["pipeline.rx_accounted"] == 0
+    violations = {lab["contract"]: v for n, lab, v in rows if n == "crosslayer_contract_violations"
+                  and lab["experiment"] == "sensor-pipeline-silent-drop"}
+    assert violations["pipeline.rx_accounted"] > 0
+    assert [lab["experiment"] for n, lab, _ in rows if n == "crosslayer_localization_top_probability"] == [
+        "sensor-pipeline-silent-drop"]
+    flaky = {lab["experiment"]: v for n, lab, v in rows if n == "crosslayer_flaky_contracts"}
+    assert flaky == {"sensor-pipeline-baseline": 1.0, "sensor-pipeline-silent-drop": 0.0}
+
+
+def test_index_matches_single_bundle_samples(tmp_path):
+    db = _indexed(tmp_path, "fault_silent_drop")
+    [bundle] = [p for p in (tmp_path / "0-fault_silent_drop").iterdir() if p.is_dir()]
+    from_bundle = {(n, tuple(sorted(lab.items()))): v for n, lab, v in _parse(render_metrics(bundle))}
+    from_index = {(n, tuple(sorted(lab.items()))): v for n, lab, v in _parse(render_index_metrics(db))
+                  if n != "crosslayer_flaky_contracts"}
+    assert from_index == from_bundle
+
+
+def test_index_without_bundles_omits_violations(tmp_path):
+    db = _indexed(tmp_path, "fault_silent_drop")
+    shutil.rmtree(tmp_path / "0-fault_silent_drop")
+    names = {n for n, _, _ in _parse(render_index_metrics(db))}
+    assert "crosslayer_contract_violations" not in names and "crosslayer_contract_pass" in names
+
+
+def test_index_label_escaping(tmp_path):
+    db = _indexed(tmp_path, "baseline")
+    with sqlite3.connect(db) as conn:
+        conn.execute("UPDATE runs SET experiment = ?", ('we"ird\\name\n',))
+    text = render_index_metrics(db)
+    assert 'experiment="we\\"ird\\\\name\\n"' in text
+    assert all(SAMPLE.match(ln) for ln in text.splitlines() if not ln.startswith("#"))
+
+
+def test_empty_index_prints_nothing(tmp_path, capsys):
+    db = tmp_path / "empty.sqlite"
+    RunIndex(db, create=True).close()
+    capsys.readouterr()
+    assert main(["metrics", "--index", str(db)]) == 0
+    assert capsys.readouterr().out == ""
+    out = tmp_path / "textfile" / "crosslayer.prom"
+    assert main(["metrics", "--index", str(db), "--out", str(out)]) == 0
+    assert out.read_text(encoding="utf-8") == ""
+
+
+def test_index_out_file(tmp_path, capsys):
+    db = _indexed(tmp_path, "baseline")
+    capsys.readouterr()
+    assert main(["metrics", "--index", str(db)]) == 0
+    printed = capsys.readouterr().out
+    out = tmp_path / "textfile" / "crosslayer.prom"
+    assert main(["metrics", "--index", str(db), "--out", str(out)]) == 0
+    assert out.read_text(encoding="utf-8") == printed
+
+
+def test_index_missing_exits_4(tmp_path, capsys):
+    assert main(["metrics", "--index", str(tmp_path / "none.sqlite")]) == 4
+    assert "no run index" in capsys.readouterr().err
+
+
+def test_default_index_path(tmp_path, monkeypatch, capsys):
+    db = _indexed(tmp_path, "baseline")
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "runs").mkdir()
+    shutil.copy(db, tmp_path / "runs" / "index.sqlite")
+    capsys.readouterr()
+    assert main(["metrics", "--index"]) == 0
+    assert "crosslayer_run_pass" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("argv", [["metrics"], ["metrics", "somewhere", "--index", "x.sqlite"]])
+def test_bundle_xor_index(argv, capsys):
+    assert main(argv) == 4
+    assert "either a bundle or --index" in capsys.readouterr().err

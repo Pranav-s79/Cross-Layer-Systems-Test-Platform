@@ -29,6 +29,8 @@ _METRICS: dict[str, tuple[str, str]] = {
     "crosslayer_stage_seconds": ("gauge", "Wall-clock seconds of a runner stage."),
     "crosslayer_localization_top_probability": (
         "gauge", "Probability of the most likely fault location (failing runs only)."),
+    "crosslayer_flaky_contracts": (
+        "gauge", "Contracts whose verdict differs between repeats of the run's configuration (index form only)."),
 }
 
 
@@ -64,7 +66,7 @@ def render_metrics(bundle_dir: Path) -> str:
         "seed": "" if seed is None else str(seed),
         "config_hash": str(manifest.get("config_hash") or ""),
     }
-    samples: dict[str, list[str]] = {name: [] for name in _METRICS}
+    samples = _new_samples()
 
     def add(name: str, labels: dict[str, str], value: float | int) -> None:
         samples[name].append(format_sample(name, {**base, **labels}, value))
@@ -86,11 +88,77 @@ def render_metrics(bundle_dir: Path) -> str:
     if hypotheses and isinstance(hypotheses[0].get("probability"), (int, float)):
         add("crosslayer_localization_top_probability", {}, hypotheses[0]["probability"])
 
+    return _exposition(samples)
+
+
+def _new_samples() -> dict[str, list[str]]:
+    return {name: [] for name in _METRICS}
+
+
+def _exposition(samples: dict[str, list[str]]) -> str:
+    """HELP/TYPE headers and sample lines for every family that has samples; empty text when none."""
     lines: list[str] = []
     for name, (kind, text) in _METRICS.items():
         if samples[name]:
             lines += [f"# HELP {name} {text}", f"# TYPE {name} {kind}", *samples[name]]
-    return "\n".join(lines) + "\n"
+    return "\n".join(lines) + "\n" if lines else ""
+
+
+def render_index_metrics(db: Path) -> str:
+    """Metrics for the latest run of every (experiment, seed) in the run index.
+
+    Same families and labels as :func:`render_metrics`, read from the index
+    (violation counts come from the run's bundle when it is still readable and
+    are left out otherwise), plus ``crosslayer_flaky_contracts``: how many
+    contracts disagree between repeats of the latest run's configuration.
+    """
+    from crosslayer.core.results.flaky import RUN_SUBJECT, find_flaky
+    from crosslayer.core.results.index import RunIndex
+
+    with RunIndex(db) as index:
+        runs = index.runs()  # newest first
+    latest: dict[tuple[str, int | None], dict[str, Any]] = {}
+    for run in runs:
+        latest.setdefault((run["experiment"], run["seed"]), run)
+    flaky = find_flaky(runs) if runs else []
+    samples = _new_samples()
+    for (experiment, seed), run in sorted(latest.items(), key=lambda kv: (kv[0][0], kv[0][1] is None, kv[0][1] or 0)):
+        base = {"experiment": experiment, "seed": "" if seed is None else str(seed),
+                "config_hash": str(run["config_hash"] or "")}
+
+        def add(name: str, labels: dict[str, str], value: float | int, base: dict[str, str] = base) -> None:
+            samples[name].append(format_sample(name, {**base, **labels}, value))
+
+        violations = _bundle_violations(Path(run["bundle_path"]))
+        add("crosslayer_run_pass", {}, 1 if run["verdict"] == "pass" else 0)
+        for r in run["contracts"]:
+            labels = {"contract": str(r["contract_id"]), "severity": str(r["severity"] or ""),
+                      "owner": str(r["owner"] or "")}
+            add("crosslayer_contract_pass", labels, 1 if r["verdict"] == "pass" else 0)
+            if r["contract_id"] in violations:
+                add("crosslayer_contract_violations", labels, violations[r["contract_id"]])
+        if isinstance(run["event_count"], int):
+            add("crosslayer_events", {}, run["event_count"])
+        stages = run["timings"] if isinstance(run["timings"], dict) else {}
+        for stage, seconds in sorted(stages.items()):
+            if isinstance(seconds, (int, float)):
+                add("crosslayer_stage_seconds", {"stage": str(stage)}, seconds)
+        if run["hypotheses"] and isinstance(run["hypotheses"][0]["probability"], (int, float)):
+            add("crosslayer_localization_top_probability", {}, run["hypotheses"][0]["probability"])
+        add("crosslayer_flaky_contracts", {}, sum(
+            1 for f in flaky if f.subject != RUN_SUBJECT and (f.experiment, f.seed, f.config_hash)
+            == (experiment, seed, run["config_hash"])))
+    return _exposition(samples)
+
+
+def _bundle_violations(bundle_dir: Path) -> dict[str, int]:
+    """Violation count per contract id from ``contracts.json``; empty when the bundle is gone or unreadable."""
+    try:
+        items = load_json(bundle_dir, "contracts.json")["contracts"]
+        return {item["result"]["contract_id"]: sum(1 for f in item["result"].get("findings", [])
+                                                   if f.get("kind") == "violation") for item in items}
+    except (ConfigError, OSError, ValueError, KeyError, TypeError):
+        return {}
 
 
 def write_metrics(text: str, out: Path) -> None:
