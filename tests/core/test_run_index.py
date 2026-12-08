@@ -579,3 +579,91 @@ def test_cli_index_query_errors(tmp_path, index, capsys):
     assert main(["index", "query", "SELECT 1", "--db", str(tmp_path / "none.sqlite")]) == 4
     assert "no run index" in capsys.readouterr().err
     assert not (tmp_path / "none.sqlite").exists()
+
+
+# -- index verify -------------------------------------------------------
+
+
+@pytest.fixture
+def copied(tmp_path, runs_dir):
+    """Two bundles copied to a scratch dir (so tests may damage them) and indexed."""
+    root = tmp_path / "bundles"
+    for name in ("sensor-pipeline-baseline", "sensor-pipeline-silent-drop"):
+        shutil.copytree(_bundle(runs_dir, name), root / name)
+    db = tmp_path / "v.sqlite"
+    with RunIndex(db, create=True) as idx:
+        idx.add([root])
+    return root, db
+
+
+def test_verify_intact_index_is_clean(copied, capsys):
+    root, db = copied
+    with RunIndex(db) as idx:
+        assert {o.status for o in idx.verify()} == {"ok"}
+    assert main(["index", "verify", "--db", str(db)]) == 0
+    assert "2 run(s) checked, 2 ok, 0 missing or changed" in capsys.readouterr().out
+
+
+def test_verify_reports_missing_and_tampered_bundles(copied, capsys):
+    root, db = copied
+    shutil.rmtree(root / "sensor-pipeline-baseline")
+    (root / "sensor-pipeline-silent-drop" / "contracts.json").write_text("{}")
+    assert main(["index", "verify", "--db", str(db), "--json"]) == 1
+    doc = json.loads(capsys.readouterr().out)
+    assert (doc["checked"], doc["ok"], doc["forgotten"]) == (2, 0, 0)
+    by_exp = {p["experiment"]: p for p in doc["problems"]}
+    assert by_exp["sensor-pipeline-baseline"]["status"] == "missing"
+    assert by_exp["sensor-pipeline-silent-drop"]["status"] == "tampered"
+    assert "modified: contracts.json" in by_exp["sensor-pipeline-silent-drop"]["details"]
+    assert main(["index", "verify", "--db", str(db)]) == 1
+    text = capsys.readouterr().out
+    assert "missing" in text and "modified: contracts.json" in text
+
+
+def test_verify_flags_added_file_and_unreadable_manifest(copied):
+    root, db = copied
+    (root / "sensor-pipeline-baseline" / "notes.txt").write_text("late")
+    (root / "sensor-pipeline-silent-drop" / "manifest.json").write_text("not json")
+    with RunIndex(db) as idx:
+        by_exp = {o.experiment: o for o in idx.verify()}
+    assert by_exp["sensor-pipeline-baseline"].status == "tampered"
+    assert by_exp["sensor-pipeline-baseline"].problems == ["unexpected: notes.txt"]
+    assert by_exp["sensor-pipeline-silent-drop"].status == "unreadable"
+
+
+def test_verify_forget_removes_only_bad_runs_then_is_clean(copied, capsys):
+    root, db = copied
+    shutil.rmtree(root / "sensor-pipeline-baseline")
+    with RunIndex(db) as idx:
+        before = _counts(idx)
+    assert main(["index", "verify", "--db", str(db), "--forget", "--json"]) == 0
+    doc = json.loads(capsys.readouterr().out)
+    assert doc["forgotten"] == 1 and doc["problems"][0]["experiment"] == "sensor-pipeline-baseline"
+    with RunIndex(db) as idx:
+        assert [r["experiment"] for r in idx.runs()] == ["sensor-pipeline-silent-drop"]
+        assert _counts(idx)[0] == 1 and _counts(idx)[1] < before[1]
+        for table in ("contract_results", "hypotheses"):
+            assert idx._db.execute(
+                f"SELECT count(*) FROM {table} WHERE run_id NOT IN (SELECT run_id FROM runs)").fetchone()[0] == 0
+    assert (root / "sensor-pipeline-silent-drop" / "manifest.json").is_file()  # bundles on disk untouched
+    assert main(["index", "verify", "--db", str(db)]) == 0
+
+
+def test_verify_without_forget_does_not_change_the_index(copied):
+    root, db = copied
+    shutil.rmtree(root / "sensor-pipeline-baseline")
+    with RunIndex(db) as idx:
+        before = _counts(idx)
+        idx.verify()
+        assert _counts(idx) == before
+
+
+def test_verify_missing_index_exits_4(tmp_path, capsys):
+    assert main(["index", "verify", "--db", str(tmp_path / "none.sqlite")]) == 4
+    assert not (tmp_path / "none.sqlite").exists()
+
+
+def test_verify_empty_index_is_clean(tmp_path):
+    db = tmp_path / "e.sqlite"
+    RunIndex(db, create=True).close()
+    assert main(["index", "verify", "--db", str(db)]) == 0

@@ -250,7 +250,7 @@ with a one-line reason and take the next one.
   those filters would select. Unknown suite files exit 4. Tests: a suite with
   a dependency and a seed sweep, `--only` narrowing the list, and that no
   bundle directory is created; document in `docs/tooling.md`.
-- [ ] **`crosslayer index verify`.** The index records bundle paths, but
+- [x] **`crosslayer index verify`.** The index records bundle paths, but
   bundles can be moved or edited after indexing. Add `crosslayer index verify`
   that checks each indexed run's bundle still exists and passes the manifest
   hash check, lists missing and tampered runs, exits 1 if any, and with
