@@ -258,7 +258,7 @@ with a one-line reason and take the next one.
   disk). Text and `--json`. Tests: an intact index, a deleted bundle, a
   modified file, and `--forget` followed by a clean verify; document in
   `docs/run-index.md`.
-- [ ] **`crosslayer metrics --index`.** Phase 14 asks for verdicts and KPIs
+- [x] **`crosslayer metrics --index`.** Phase 14 asks for verdicts and KPIs
   exported as metrics. Extend `metrics` so `--index [PATH]` prints
   Prometheus text for the latest run of every experiment in the run index
   (verdict per contract, violation count, top localization probability,

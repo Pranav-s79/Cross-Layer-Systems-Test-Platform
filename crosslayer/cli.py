@@ -10,7 +10,7 @@
                                       ranked fault hypotheses; --score: accuracy against fault labels
     crosslayer diagnose BUNDLE|DIR... [--budget N] [--threshold P] [--all] [--min-top1 R] [--json]
                                       run the follow-up experiments that best separate the suspects
-    crosslayer metrics BUNDLE [--out FILE]   verdicts and numbers as Prometheus text exposition
+    crosslayer metrics BUNDLE | --index [DB] [--out FILE]   verdicts and numbers as Prometheus text exposition
     crosslayer compare BASELINE_BUNDLE CANDIDATE_BUNDLE [--json] [--explain]
     crosslayer adapters [--json] [--check]
     crosslayer check FILE...          validate contract or experiment files
@@ -57,7 +57,7 @@ from crosslayer.core.adapters.registry import available_adapters, load_adapter
 from crosslayer.core.artifacts.export import export_bundle, verify_archive
 from crosslayer.core.artifacts.bundle import MANIFEST, load_json, load_manifest, verify_bundle
 from crosslayer.core.artifacts.contract_detail import contract_detail, render_contract_detail
-from crosslayer.core.artifacts.metrics import render_metrics, write_metrics
+from crosslayer.core.artifacts.metrics import render_index_metrics, render_metrics, write_metrics
 from crosslayer.core.artifacts.first_failure import first_failure, render_first_failure
 from crosslayer.core.contracts.evaluator import verdict_at_threshold
 from crosslayer.core.contracts.loader import load_contracts_file, read_document
@@ -410,7 +410,9 @@ def _show_json(bundle: Path, manifest: dict, doc: dict, limit: int) -> int:
 
 
 def _cmd_metrics(args: argparse.Namespace) -> int:
-    text = render_metrics(args.bundle)
+    if (args.bundle is None) == (args.index is None):
+        raise ConfigError("give either a bundle or --index [DB], not both and not neither")
+    text = render_metrics(args.bundle) if args.bundle is not None else render_index_metrics(args.index)
     if args.out:
         write_metrics(text, args.out)
         print(f"wrote {args.out}")
@@ -1014,7 +1016,9 @@ def build_parser() -> argparse.ArgumentParser:
     show.set_defaults(func=_cmd_show)
 
     metrics = sub.add_parser("metrics", help="print a bundle's verdicts and numbers as Prometheus text")
-    metrics.add_argument("bundle", type=Path)
+    metrics.add_argument("bundle", type=Path, nargs="?", help="a run bundle (or use --index)")
+    metrics.add_argument("--index", type=Path, nargs="?", const=DEFAULT_DB, default=None, metavar="DB",
+                         help=f"export the latest run of every experiment and seed in the run index (default: {DEFAULT_DB})")
     metrics.add_argument("--out", type=Path, metavar="FILE", help="write the text to FILE (atomically) instead of stdout")
     metrics.set_defaults(func=_cmd_metrics)
 

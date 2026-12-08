@@ -5,6 +5,7 @@ All notable changes are recorded here, in the
 
 ## [Unreleased]
 
+- Add `crosslayer metrics --index [DB]`: Prometheus text for the newest run of every experiment and seed in the run index, plus a flaky-contract count per configuration; `--out` writes atomically.
 - Add `crosslayer suite --list [--json]`: prints a suite's plan (execution order, adapter, dependencies, expected verdict) without running anything; with `--only` or `--since-ref` it marks what would run.
 - Add `crosslayer lint --fix-suggestions`: prints a suggested change under findings with an obvious remedy (a misspelled event type, attribute, correlation id or subsystem, critical-with-warn, an unreachable `final` state, a response with no deadline or evidence); `--json` gains a `suggestion` field. Files are not edited.
 - Add `crosslayer suite --retries N`: re-runs an experiment that misses its expectation up to N more times; one that meets it on a retry is reported as `flaky` (counted as passed), and every attempt keeps its bundle.

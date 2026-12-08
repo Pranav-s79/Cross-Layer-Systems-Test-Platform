@@ -261,6 +261,7 @@ below a rate. See [guided-experiments.md](guided-experiments.md).
 
 ```sh
 crosslayer metrics runs/<bundle> [--out FILE]
+crosslayer metrics --index [DB] [--out FILE]
 ```
 
 Prints a bundle as Prometheus text exposition, or writes it to `FILE`
@@ -276,10 +277,19 @@ Nothing is re-run; the numbers come from the bundle's files.
 | `crosslayer_events` | | normalized events |
 | `crosslayer_stage_seconds` | `stage` | seconds per runner stage (from `timings.json`; absent in older bundles) |
 | `crosslayer_localization_top_probability` | | probability of the top hypothesis (failing runs with `localization.json`) |
+| `crosslayer_flaky_contracts` | | `--index` only: contracts whose verdict differs between repeats of the run's configuration |
 
 Every sample also carries `experiment`, `seed` and `config_hash` (an absent
 seed is the empty string). Label values are escaped; a bundle that is missing
 or unreadable exits 4.
+
+`--index [DB]` (default `runs/index.sqlite`) exports the newest run of every
+experiment and seed in the [run index](run-index.md) instead of one bundle,
+with the same families and labels, so one scrape covers a whole suite. Give
+either a bundle or `--index`. An empty index prints (or writes) nothing and
+exits 0; a missing index exits 4. Violation counts are read from each run's
+bundle and left out when the bundle has moved or is unreadable (see
+`crosslayer index verify`); everything else comes from the index.
 
 ## Dry runs
 
