@@ -33,7 +33,8 @@
     crosslayer history CONTRACT_ID [--experiment N] [--db FILE] [--limit N] [--json]
                                       one contract's verdicts over time, from the index
     crosslayer regressions [--db FILE] [--experiment N] [--timing-tolerance R] [--min-seconds S]
-                           [--violation-tolerance R] [--json]   latest run vs earlier runs, per experiment and seed
+                           [--violation-tolerance R] [--kind K[,K]] [--json]
+                                      latest run vs earlier runs, per experiment and seed
     crosslayer flaky [--db FILE] [--experiment N] [--min-runs N] [--fail-on-flaky] [--json]
                                       contracts whose verdict differs between runs of one configuration
     crosslayer dashboard [--db FILE] [--out FILE] [--experiment N] [--title T]
@@ -87,9 +88,12 @@ from crosslayer.core.results import (
     DEFAULT_DB,
     RunIndex,
     Tolerances,
+    KINDS as REGRESSION_KINDS,
     analyze,
+    failing_findings,
     find_flaky,
     has_regression,
+    parse_kinds as parse_regression_kinds,
     parse_since,
     render,
     render_dashboard,
@@ -192,6 +196,13 @@ def _positive(text: str) -> int:
     if value < 1:
         raise argparse.ArgumentTypeError(f"expected a positive integer, got {text!r}")
     return value
+
+
+def _regression_kinds(text: str) -> tuple[str, ...]:
+    try:
+        return parse_regression_kinds(text)
+    except ConfigError as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from exc
 
 
 def _non_negative(text: str) -> float:
@@ -907,9 +918,11 @@ def _cmd_regressions(args: argparse.Namespace) -> int:
         raise ConfigError("no runs in the index" + (f" for experiment {args.experiment!r}" if args.experiment else ""),
                           location=str(args.db))
     reports = analyze(runs, Tolerances(args.timing_tolerance, args.min_seconds, args.violation_tolerance))
-    regressed = has_regression(reports)
+    regressed = has_regression(reports, args.kind)
     if args.json:
-        print(json.dumps({"regression": regressed, "series": [r.to_dict() for r in reports]}, indent=2))
+        print(json.dumps({"regression": regressed, "kinds": list(args.kind) if args.kind else None,
+                          "failing": len(failing_findings(reports, args.kind)),
+                          "series": [r.to_dict() for r in reports]}, indent=2))
     else:
         print(render(reports))
     return 1 if regressed else 0
@@ -1173,6 +1186,9 @@ def build_parser() -> argparse.ArgumentParser:
                              help="and by at least this many seconds (default 0.05)")
     regressions.add_argument("--violation-tolerance", type=_non_negative, default=0.1, metavar="R",
                              help="report a first-violation time that moved by more than this fraction (default 0.1)")
+    regressions.add_argument("--kind", type=_regression_kinds, default=None, metavar="KIND[,KIND...]",
+                             help=f"fail only on findings of these kinds ({', '.join(REGRESSION_KINDS)}); "
+                                  "timing and first_violation opt those changes in")
     regressions.add_argument("--json", action="store_true", help="print one JSON document")
     regressions.set_defaults(func=_cmd_regressions)
 

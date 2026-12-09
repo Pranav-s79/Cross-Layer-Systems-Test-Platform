@@ -31,7 +31,7 @@ crosslayer index query "SELECT experiment, count(*) AS runs, sum(verdict = 'fail
 ## Regressions
 
 ```bash
-crosslayer regressions --db runs/index.sqlite [--experiment N] [--json]
+crosslayer regressions --db runs/index.sqlite [--experiment N] [--kind K[,K]] [--json]
 ```
 
 Runs of one experiment and seed form a series ordered by start time (a seed
@@ -51,8 +51,17 @@ that has lasted five runs is still reported until a run passes.
 Exit code 1 only when a regression exists; changes (recoveries, moves between
 `fail` and `error`, timing, first-violation shifts) are listed but exit 0.
 Timings are wall-clock seconds and vary between machines, so they never fail a
-run. A series whose config hash differs from the previous run's is marked
+run unless you opt in with `--kind timing`. A series whose config hash differs from the previous run's is marked
 `[config changed]`: a difference may come from the configuration, not the code.
+`--kind KIND[,KIND...]` (`verdict`, `contract`, `timing`, `first_violation`)
+limits what fails the command. `verdict` and `contract` still need the
+regression class (a recovery never fails); naming `timing` or `first_violation`
+makes those findings fail it. Findings of other kinds are still listed. An
+unknown kind is rejected at parse time and names the valid ones. `--json` prints
+`regression` (the exit decision), `kinds` (null when unset), `failing` (count of
+failing findings), and per-series `findings` with `kind`, `severity`, `before`,
+`after`, `first_seen_run` and `first_seen_at`.
+
 The index records no threshold attributes of contract expressions, so
 first-violation time is the attribute compared.
 

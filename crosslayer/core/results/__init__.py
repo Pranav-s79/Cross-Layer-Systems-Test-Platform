@@ -14,9 +14,17 @@ from crosslayer.core.results.index import (
 from crosslayer.core.results.dashboard import render_dashboard
 from crosslayer.core.results.flaky import FlakyFinding, find_flaky, repeated_series
 from crosslayer.core.results.flaky import render as render_flaky
-from crosslayer.core.results.regressions import Tolerances, analyze, has_regression, render
+from crosslayer.core.results.regressions import (
+    KINDS,
+    Tolerances,
+    analyze,
+    failing_findings,
+    has_regression,
+    parse_kinds,
+    render,
+)
 
 __all__ = [
     "DEFAULT_DB", "SCHEMA_VERSION", "AddOutcome", "FlakyFinding", "ImportReport", "PruneOutcome", "RunIndex", "Tolerances", "VerifyOutcome", "analyze", "find_flaky",
-    "has_regression", "parse_since", "render", "render_dashboard", "render_flaky", "repeated_series",
+    "KINDS", "failing_findings", "has_regression", "parse_kinds", "parse_since", "render", "render_dashboard", "render_flaky", "repeated_series",
 ]
