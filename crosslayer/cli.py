@@ -5,7 +5,7 @@
                                       experiments in dependency order, with expected verdicts
     crosslayer suite SUITE --list [--only ID[,ID...] | --since-ref REF] [--json]   print the plan, run nothing
     crosslayer replay BUNDLE [--out DIR] [--json]   re-run a bundle's configuration and compare hashes
-    crosslayer show BUNDLE [--contract ID] [--limit N] [--json]   summarize an existing bundle without re-running it
+    crosslayer show BUNDLE [--contract ID] [--diagnosis] [--limit N] [--json]   summarize an existing bundle without re-running it
     crosslayer localize BUNDLE|DIR... [--score] [--min-top1 R] [--min-top3 R] [--json]
                                       ranked fault hypotheses; --score: accuracy against fault labels
     crosslayer diagnose BUNDLE|DIR... [--budget N] [--threshold P] [--all] [--min-top1 R] [--json]
@@ -58,6 +58,7 @@ from crosslayer.core.adapters.registry import available_adapters, load_adapter
 from crosslayer.core.artifacts.export import export_bundle, verify_archive
 from crosslayer.core.artifacts.bundle import MANIFEST, load_json, load_manifest, verify_bundle
 from crosslayer.core.artifacts.contract_detail import contract_detail, render_contract_detail
+from crosslayer.core.artifacts.diagnosis_trail import diagnosis_trail, render_diagnosis_trail
 from crosslayer.core.artifacts.metrics import render_index_metrics, render_metrics, write_metrics
 from crosslayer.core.artifacts.first_failure import first_failure, render_first_failure
 from crosslayer.core.contracts.evaluator import verdict_at_threshold
@@ -337,9 +338,10 @@ def _cmd_show(args: argparse.Namespace) -> int:
         detail = contract_detail(args.bundle, args.contract, args.limit)
         print(json.dumps(detail, indent=2) if args.json else render_contract_detail(detail))
         return 0
+    trail = diagnosis_trail(args.bundle) if args.diagnosis else None
     doc = load_json(args.bundle, "contracts.json")
     if args.json:
-        return _show_json(args.bundle, manifest, doc, args.limit)
+        return _show_json(args.bundle, manifest, doc, args.limit, trail, args.diagnosis)
     print(f"run       {manifest['run_id']}")
     print(f"verdict   {manifest['verdict'].upper()}")
     print(f"events    {manifest['events']['count']} (fingerprint {manifest['events']['fingerprint'][:16]})")
@@ -370,6 +372,9 @@ def _cmd_show(args: argparse.Namespace) -> int:
     if failure:
         print()
         print(render_first_failure(failure))
+    if args.diagnosis:
+        print()
+        print(render_diagnosis_trail(trail))
     return 0
 
 
@@ -392,7 +397,7 @@ def _localization_top(loc: dict | None) -> dict | None:
             "top": [{k: h[k] for k in ("subsystem", "interface", "probability")} for h in loc["hypotheses"][:3]]}
 
 
-def _show_json(bundle: Path, manifest: dict, doc: dict, limit: int) -> int:
+def _show_json(bundle: Path, manifest: dict, doc: dict, limit: int, trail: dict | None = None, with_trail: bool = False) -> int:
     results = [item["result"] for item in doc["contracts"]]
     violations = [
         {"contract_id": r["contract_id"], "timestamp_ns": f.get("timestamp_ns"), "message": f["message"]}
@@ -416,6 +421,8 @@ def _show_json(bundle: Path, manifest: dict, doc: dict, limit: int) -> int:
         "first_failure": first_failure(bundle),
         "localization": _localization_top(_read_localization(bundle)),
     }
+    if with_trail:  # only with --diagnosis; null when diagnose never ran on the bundle
+        payload["diagnosis"] = trail
     print(json.dumps(payload, indent=2))
     return 0
 
@@ -1025,6 +1032,8 @@ def build_parser() -> argparse.ArgumentParser:
     show.add_argument("bundle", type=Path)
     show.add_argument("--limit", type=int, default=5, help="violations (or, with --contract, findings) to list (default: 5)")
     show.add_argument("--contract", metavar="ID", help="print one contract's full result with evidence resolved to raw lines")
+    show.add_argument("--diagnosis", action="store_true",
+                      help="add the trail written by `crosslayer diagnose` (actions run, probabilities, final suspect)")
     show.add_argument("--json", action="store_true", help="print one JSON document")
     show.set_defaults(func=_cmd_show)
 

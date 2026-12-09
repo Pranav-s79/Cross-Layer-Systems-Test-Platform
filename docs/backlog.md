@@ -275,7 +275,7 @@ with a one-line reason and take the next one.
   contract, timing). Unknown kinds fail at parse time naming the valid ones.
   Tests: a flip and a timing change reported as JSON, `--kind` narrowing the
   exit code, an empty index; document in `docs/run-index.md`.
-- [ ] **`crosslayer show --diagnosis`.** `diagnose` writes its trail to
+- [x] **`crosslayer show --diagnosis`.** `diagnose` writes its trail to
   `<bundle>.diagnosis/`, but `show` ignores it. When the directory exists,
   print the actions run, the probability before and after each, and the final
   suspect, in text and `--json`; without it, say nothing new. Tests: a bundle
