@@ -267,7 +267,7 @@ with a one-line reason and take the next one.
   experiments with one rerun (only the latest appears), label escaping, an
   empty index prints no samples and exits 0, a missing index exits 4;
   document in `docs/tooling.md`.
-- [ ] **`crosslayer regressions --json` and `--fail-on`.** The dashboard and
+- [x] **`crosslayer regressions --json` and `--fail-on`.** The dashboard and
   `regressions` text output are for people; CI needs a machine-readable mode.
   Add `--json` (same fields as the text report: experiment, kind, first run
   where it appeared, old and new values) and `--kind KIND[,KIND...]` to limit

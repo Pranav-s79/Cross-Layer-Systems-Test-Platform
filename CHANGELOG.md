@@ -5,6 +5,7 @@ All notable changes are recorded here, in the
 
 ## [Unreleased]
 
+- Add `crosslayer regressions --kind KIND[,KIND...]`: limits which findings (`verdict`, `contract`, `timing`, `first_violation`) fail the command, so CI can gate on timing or first-violation shifts or ignore them; `--json` gains `kinds` and `failing`.
 - Add `crosslayer metrics --index [DB]`: Prometheus text for the newest run of every experiment and seed in the run index, plus a flaky-contract count per configuration; `--out` writes atomically.
 - Add `crosslayer suite --list [--json]`: prints a suite's plan (execution order, adapter, dependencies, expected verdict) without running anything; with `--only` or `--since-ref` it marks what would run.
 - Add `crosslayer lint --fix-suggestions`: prints a suggested change under findings with an obvious remedy (a misspelled event type, attribute, correlation id or subsystem, critical-with-warn, an unreachable `final` state, a response with no deadline or evidence); `--json` gains a `suggestion` field. Files are not edited.
