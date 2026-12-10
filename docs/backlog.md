@@ -280,7 +280,7 @@ with a one-line reason and take the next one.
   print the actions run, the probability before and after each, and the final
   suspect, in text and `--json`; without it, say nothing new. Tests: a bundle
   with a diagnosis trail and one without; document in `docs/run-bundle.md`.
-- [ ] **`crosslayer index query --named NAME`.** Ship a few vetted read-only
+- [x] **`crosslayer index query --named NAME`.** Ship a few vetted read-only
   queries (`slowest-stages`, `flaky-by-owner`, `unlocalized-failures`) as
   named presets over the run index so users need not write SQL, listed by
   `index query --list`. Each runs through the existing read-only path. Tests:

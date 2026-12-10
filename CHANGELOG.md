@@ -5,6 +5,7 @@ All notable changes are recorded here, in the
 
 ## [Unreleased]
 
+- Add `crosslayer index query --named NAME` and `--list`: vetted read-only presets (`slowest-stages`, `flaky-by-owner`, `unlocalized-failures`) over the run index, so common questions need no SQL.
 - Add `crosslayer regressions --kind KIND[,KIND...]`: limits which findings (`verdict`, `contract`, `timing`, `first_violation`) fail the command, so CI can gate on timing or first-violation shifts or ignore them; `--json` gains `kinds` and `failing`.
 - Add `crosslayer show --diagnosis [--json]`: prints the trail `crosslayer diagnose` wrote next to a bundle (actions run, suspect probability before and after each, final suspect); `none`/`null` when never diagnosed.
 - Add `crosslayer metrics --index [DB]`: Prometheus text for the newest run of every experiment and seed in the run index, plus a flaky-contract count per configuration; `--out` writes atomically.
