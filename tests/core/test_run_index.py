@@ -667,3 +667,102 @@ def test_verify_empty_index_is_clean(tmp_path):
     db = tmp_path / "e.sqlite"
     RunIndex(db, create=True).close()
     assert main(["index", "verify", "--db", str(db)]) == 0
+
+
+# -- named queries ------------------------------------------------------
+
+from crosslayer.core.results.presets import PRESETS, get_preset  # noqa: E402
+
+
+@pytest.fixture
+def preset_index(tmp_path, runs_dir):
+    """Both suite runs plus a rerun of the silent-drop run whose contract verdicts differ (a flaky contract)."""
+    drop = _bundle(runs_dir, "sensor-pipeline-silent-drop")
+    root = tmp_path / "bundles"
+    rerun = _clone(drop, root / "rerun", run_id="drop-rerun", started_at="2030-01-02T00:00:00.000Z")
+    contracts = json.loads((rerun / "contracts.json").read_text())
+    flipped = False
+    for entry in contracts["contracts"]:
+        result = entry["result"]
+        if result.get("verdict") == "fail" and not flipped:
+            result["verdict"], flipped = "pass", True
+    (rerun / "contracts.json").write_text(json.dumps(contracts))
+    assert flipped
+    with RunIndex(tmp_path / "p.sqlite", create=True) as idx:
+        idx.add([runs_dir, root])
+        yield idx
+
+
+@pytest.mark.parametrize("name", list(PRESETS))
+def test_every_preset_runs_and_returns_its_documented_columns(preset_index, name):
+    columns, rows = preset_index.query(get_preset(name).sql)
+    assert tuple(columns) == PRESETS[name].columns
+    assert rows or name == "unlocalized-failures"
+
+
+def test_slowest_stages_orders_by_longest_and_covers_each_experiment(preset_index):
+    _, rows = preset_index.query(PRESETS["slowest-stages"].sql)
+    assert [r[4] for r in rows] == sorted((r[4] for r in rows), reverse=True)
+    assert {r[0] for r in rows} == {"sensor-pipeline-baseline", "sensor-pipeline-silent-drop"}
+    assert all(r[2] >= 1 and r[3] <= r[4] for r in rows)
+
+
+def test_flaky_by_owner_counts_only_contracts_that_flipped(preset_index):
+    _, rows = preset_index.query(PRESETS["flaky-by-owner"].sql)
+    assert rows and sum(r[1] for r in rows) == 1
+    owner, flaky, distinct, involved = rows[0]
+    assert (flaky, distinct, involved) == (1, 1, 2)
+    flipped = preset_index._db.execute(
+        "SELECT owner FROM contract_results WHERE run_id = 'drop-rerun' AND verdict = 'pass' "
+        "AND contract_id IN (SELECT contract_id FROM contract_results WHERE verdict = 'fail')").fetchall()
+    assert owner in {r[0] for r in flipped}
+
+
+def test_flaky_by_owner_is_empty_without_repeats(index):
+    assert index.query(PRESETS["flaky-by-owner"].sql)[1] == []
+
+
+def test_unlocalized_failures_lists_only_failing_runs_without_a_confident_localization(preset_index):
+    with preset_index._db:
+        preset_index._db.execute("UPDATE runs SET localization_status = NULL WHERE run_id = 'drop-rerun'")
+        preset_index._db.execute("UPDATE runs SET localization_status = 'confident' WHERE experiment = "
+                                 "'sensor-pipeline-silent-drop' AND run_id <> 'drop-rerun'")
+    _, rows = preset_index.query(PRESETS["unlocalized-failures"].sql)
+    assert [(r[1], r[4], r[6]) for r in rows] == [("sensor-pipeline-silent-drop", "missing", "drop-rerun")]
+    assert rows[0][5] >= 1
+
+
+def test_get_preset_unknown_name_lists_the_valid_ones():
+    with pytest.raises(ConfigError, match="unknown preset 'nope'.*slowest-stages.*flaky-by-owner.*unlocalized-failures"):
+        get_preset("nope")
+
+
+def test_cli_named_and_list(preset_index, capsys):
+    db = str(preset_index.path)
+    assert main(["index", "query", "--list"]) == 0  # needs no index
+    out = capsys.readouterr().out
+    assert all(name in out for name in PRESETS) and "columns: owner, flaky_contracts" in out
+    assert main(["index", "query", "--list", "--json"]) == 0
+    listed = json.loads(capsys.readouterr().out)["presets"]
+    assert [p["name"] for p in listed] == list(PRESETS)
+    assert main(["index", "query", "--named", "slowest-stages", "--db", db, "--json"]) == 0
+    doc = json.loads(capsys.readouterr().out)
+    assert tuple(doc["columns"]) == PRESETS["slowest-stages"].columns and doc["rows"]
+    assert main(["index", "query", "--named", "flaky-by-owner", "--db", db]) == 0
+    assert capsys.readouterr().out.splitlines()[-1] == "(1 row(s))"
+
+
+@pytest.mark.parametrize("argv, message", [
+    (["--named", "nope"], "unknown preset 'nope'"),
+    (["--named", "slowest-stages", "SELECT 1"], "exactly one of"),
+    ([], "exactly one of"),
+    (["--list", "--named", "slowest-stages"], "--list cannot be combined"),
+])
+def test_cli_named_errors_exit_4(preset_index, capsys, argv, message):
+    assert main(["index", "query", *argv, "--db", str(preset_index.path)]) == 4
+    assert message in capsys.readouterr().err
+
+
+def test_cli_named_on_a_missing_index_exits_4(tmp_path, capsys):
+    assert main(["index", "query", "--named", "slowest-stages", "--db", str(tmp_path / "none.sqlite")]) == 4
+    assert "no run index" in capsys.readouterr().err

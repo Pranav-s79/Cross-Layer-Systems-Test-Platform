@@ -17,6 +17,7 @@ crosslayer history pipeline.rx_accounted --experiment sensor-pipeline-silent-dro
 | `index import-suite DIR [--db FILE] [--json]` | Indexes every bundle under a suite output directory, one bundle at a time. Each bundle is verified (as `crosslayer verify`) and read first; a tampered, incomplete, or unreadable bundle is listed with its reason and the others are still indexed (unlike `index add`, which indexes nothing if one bundle is unreadable). Bundles whose run id is already indexed are skipped, so a re-run changes nothing. Prints the added, skipped and unreadable counts and exits 0 even with unreadable bundles; a missing directory, a file, or a directory with no bundle is a config error (exit 4). Follow-up runs inside `<bundle>.diagnosis/` are skipped. |
 | `index export --csv DIR [--db FILE] [--json]` | Writes `runs.csv`, `contract_results.csv` and `hypotheses.csv` into DIR (created if missing; files of those names are replaced). Each has a header row with the table's columns (see [What is recorded](#what-is-recorded)), UTF-8, rows ordered by start time and run id (then contract id or rank). `faults`, `ground_truth` and `timings` stay JSON text; NULL becomes an empty field. Commas, quotes and newlines in a field are quoted per RFC 4180 and read back by any CSV reader. An empty index writes headers only. A missing index or a DIR that is a file exits 4. |
 | `index query SQL [--json\|--csv] [--db FILE]` | Runs one `SELECT` or `WITH` statement and prints the rows as an aligned table (default), one JSON document, or CSV with a header row. The query runs on a separate connection opened read-only (`mode=ro`) whose authorizer allows reading only, so the index cannot change. Any other statement (`INSERT`, `DELETE`, `PRAGMA`, an empty string) or a second statement is a config error (exit 4), as are an SQL error and a missing index. Tables and columns: [What is recorded](#what-is-recorded). |
+| `index query --named NAME [--json\|--csv] [--db FILE]`, `index query --list [--json]` | Runs a vetted preset instead of SQL, through the same read-only path and output formats. `--list` prints each preset with its columns and needs no index. Exactly one of SQL, `--named`, `--list` is allowed; an unknown name (message lists the valid ones) or a combination is a config error (exit 4). Presets: [below](#named-queries). |
 | `index prune --keep-last N [--experiment N] [--dry-run] [--db FILE] [--json]` | Keeps the newest N runs of each experiment and seed (by start time) and deletes the rest from the index, with their contract results and hypotheses, in one transaction. `--dry-run` lists them and changes nothing. Bundles on disk are never touched, and a pruned bundle can be indexed again with `index add`. No runs (or none for `--experiment`) is a config error (exit 4). |
 | `index verify [--forget] [--db FILE] [--json]` | Checks every indexed run's `bundle_path`: `missing` (no `manifest.json` there), `tampered` (files modified, missing, or added since, as `crosslayer verify`), or `unreadable` (the manifest cannot be read). Lists each with its details and exits 1 if any; an index with only intact bundles, or no runs, exits 0. `--forget` deletes those runs from the index (with contract results and hypotheses, one transaction), never touching bundles on disk, and exits 0 because the index is consistent again; a re-run of `index add` re-indexes a restored bundle. |
 | `index runs [--experiment N] [--verdict V] [--since D] [--limit N] [--json]` | Runs, newest first. `--since` takes `YYYY-MM-DD` or an ISO date-time (UTC unless it names a zone). |
@@ -24,6 +25,19 @@ crosslayer history pipeline.rx_accounted --experiment sensor-pipeline-silent-dro
 
 ```bash
 crosslayer index query "SELECT experiment, count(*) AS runs, sum(verdict = 'fail') AS failed FROM runs GROUP BY experiment"
+```
+
+## Named queries
+
+| Preset | Columns | Answers |
+|---|---|---|
+| `slowest-stages` | experiment, stage, runs, mean_seconds, max_seconds | Which runner stage took longest per experiment (top 20 by maximum; runs without `timings.json` are left out) |
+| `flaky-by-owner` | owner, flaky_contracts, distinct_contracts, runs_involved | Contracts whose verdict differs between runs of one experiment, seed, and config hash, per owner; the grouping of `crosslayer flaky`, minus its run-verdict subject |
+| `unlocalized-failures` | started_at, experiment, seed, verdict, localization, failing_contracts, run_id | `fail` or `error` runs whose localization is not `confident` (`ambiguous`, `no_failures`, or `missing` when the bundle had no `localization.json`), newest first |
+
+```bash
+crosslayer index query --named slowest-stages
+crosslayer index query --named unlocalized-failures --json
 ```
 
 `index runs`, `index query`, `history`, `regressions`, and `flaky` never create the database; without one they exit 4.

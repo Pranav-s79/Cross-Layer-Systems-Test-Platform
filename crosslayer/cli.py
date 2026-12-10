@@ -24,7 +24,7 @@
     crosslayer index add PATH... [--db FILE] [--json]   record bundles in a SQLite run index
     crosslayer index import-suite DIR [--db FILE] [--json]   index a suite's bundles; unreadable ones are listed
     crosslayer index export --csv DIR [--db FILE] [--json]   write the index tables as CSV files
-    crosslayer index query SQL [--db FILE] [--json|--csv]   run one read-only SELECT against the index
+    crosslayer index query SQL|--named NAME|--list [--db FILE] [--json|--csv]   run one read-only SELECT (or a preset)
     crosslayer index prune --keep-last N [--db FILE] [--experiment N] [--dry-run] [--json]
                                       forget all but the newest N runs per experiment and seed
     crosslayer index verify [--db FILE] [--forget] [--json]
@@ -85,6 +85,7 @@ from crosslayer.core.orchestrator.suite import (
     select_entries,
 )
 from crosslayer.core.diagnosis.scoring import score_paths, summarize
+from crosslayer.core.results.presets import PRESETS, get_preset
 from crosslayer.core.results import (
     DEFAULT_DB,
     RunIndex,
@@ -840,8 +841,21 @@ def _cmd_index(args: argparse.Namespace) -> int:
                 print(f"wrote {args.csv / (table + '.csv')} ({rows} row(s))")
         return 0
     if args.index_command == "query":
+        if args.list and (args.sql is not None or args.named is not None):
+            raise ConfigError("--list cannot be combined with SQL or --named", location="index query")
+        if args.list:
+            if args.json:
+                print(json.dumps({"presets": [{"name": p.name, "description": p.description, "columns": list(p.columns)}
+                                              for p in PRESETS.values()]}, indent=2))
+            else:
+                for p in PRESETS.values():
+                    print(f"{p.name:<22} {p.description}\n{'':<22} columns: {', '.join(p.columns)}")
+            return 0
+        if (args.sql is None) == (args.named is None):
+            raise ConfigError("give exactly one of SQL, --named NAME, or --list", location="index query")
+        sql = args.sql if args.named is None else get_preset(args.named).sql
         with RunIndex(args.db) as index:
-            q_cols, q_rows = index.query(args.sql)
+            q_cols, q_rows = index.query(sql)
         if args.json:
             print(json.dumps({"db": str(args.db), "columns": q_cols, "rows": [dict(zip(q_cols, qr)) for qr in q_rows]},
                              indent=2))
@@ -1149,7 +1163,9 @@ def build_parser() -> argparse.ArgumentParser:
     exp.add_argument("--json", action="store_true", help="print one JSON document")
     exp.set_defaults(func=_cmd_index)
     query = index_sub.add_parser("query", help="run one read-only SELECT/WITH statement against the index")
-    query.add_argument("sql", metavar="SQL", help="a single SELECT or WITH statement (tables: runs, contract_results, hypotheses)")
+    query.add_argument("sql", metavar="SQL", nargs="?", help="a single SELECT or WITH statement (tables: runs, contract_results, hypotheses)")
+    query.add_argument("--named", metavar="NAME", help="run a vetted preset instead of SQL (see --list)")
+    query.add_argument("--list", action="store_true", help="list the presets and their columns; needs no index")
     query.add_argument("--db", type=Path, default=DEFAULT_DB, help=f"index file (default: {DEFAULT_DB})")
     fmt = query.add_mutually_exclusive_group()
     fmt.add_argument("--json", action="store_true", help="print one JSON document")
