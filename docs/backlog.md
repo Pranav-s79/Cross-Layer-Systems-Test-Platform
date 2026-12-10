@@ -293,7 +293,7 @@ with a one-line reason and take the next one.
   `ok`, and the error message naming the offending field; exit codes are
   unchanged. Tests: a valid file, an invalid contract, and an invalid
   experiment; document in `docs/contract-language.md`.
-- [ ] **`crosslayer history --since DATE` and `--verdict V`.** `index runs`
+- [x] **`crosslayer history --since DATE` and `--verdict V`.** `index runs`
   filters by date and verdict, but `history` can only be limited by count. Add
   both filters (ISO date; `PASS|FAIL|INCONCLUSIVE`) with errors that name the
   bad value. Tests: each filter alone and combined, a malformed date, and an

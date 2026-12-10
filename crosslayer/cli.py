@@ -30,7 +30,7 @@
     crosslayer index verify [--db FILE] [--forget] [--json]
                                       check indexed bundles still exist and match their manifests
     crosslayer index runs [--db FILE] [--experiment N] [--verdict V] [--since D] [--limit N] [--json]
-    crosslayer history CONTRACT_ID [--experiment N] [--db FILE] [--limit N] [--json]
+    crosslayer history CONTRACT_ID [--experiment N] [--verdict V] [--since D] [--db FILE] [--limit N] [--json]
                                       one contract's verdicts over time, from the index
     crosslayer regressions [--db FILE] [--experiment N] [--timing-tolerance R] [--min-seconds S]
                            [--violation-tolerance R] [--kind K[,K]] [--json]
@@ -187,6 +187,14 @@ def _rate(text: str) -> float:
         raise argparse.ArgumentTypeError(f"expected a number between 0 and 1, got {text!r}") from None
     if not 0 <= value <= 1:
         raise argparse.ArgumentTypeError(f"expected a number between 0 and 1, got {text!r}")
+    return value
+
+
+def _verdict_name(text: str) -> str:
+    value = text.strip().lower()
+    if value not in {v.value for v in Verdict}:
+        raise argparse.ArgumentTypeError(
+            f"unknown verdict {text!r}; expected one of: {', '.join(v.value for v in Verdict)}")
     return value
 
 
@@ -925,8 +933,10 @@ def _cmd_index(args: argparse.Namespace) -> int:
 
 
 def _cmd_history(args: argparse.Namespace) -> int:
+    since = parse_since(args.since) if args.since else None
     with RunIndex(args.db) as index:
-        rows = index.history(args.contract_id, experiment=args.experiment, limit=args.limit)
+        rows = index.history(args.contract_id, experiment=args.experiment, verdict=args.verdict, since=since,
+                             limit=args.limit)
         if not rows and args.contract_id not in index.known_contracts():
             raise ConfigError(f"no contract {args.contract_id!r} in the index", location=str(args.db))
     if args.json:
@@ -1206,6 +1216,10 @@ def build_parser() -> argparse.ArgumentParser:
     history.add_argument("contract_id")
     history.add_argument("--db", type=Path, default=DEFAULT_DB, help=f"index file (default: {DEFAULT_DB})")
     history.add_argument("--experiment", help="only this experiment name")
+    history.add_argument("--verdict", type=_verdict_name, metavar="V",
+                         help="only results where the contract's verdict is V (" + "|".join(v.value for v in Verdict) + ")")
+    history.add_argument("--since", metavar="DATE",
+                         help="only runs started at or after YYYY-MM-DD or an ISO date-time (UTC)")
     history.add_argument("--limit", type=_positive, default=None, metavar="N", help="at most N results")
     history.add_argument("--json", action="store_true", help="print one JSON document")
     history.set_defaults(func=_cmd_history)

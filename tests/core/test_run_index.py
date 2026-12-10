@@ -242,6 +242,37 @@ def test_cli_add_runs_history(tmp_path, runs_dir, capsys):
     assert json.loads(capsys.readouterr().out)["results"] == []
 
 
+def test_history_filters_by_contract_verdict_and_start(history):
+    cid = "pipeline.rx_accounted"
+    assert len(history.history(cid)) == 7
+    fails = history.history(cid, verdict="fail")
+    assert {r["experiment"] for r in fails} == {"sensor-pipeline-silent-drop"} and len(fails) == 2
+    assert {r["verdict"] for r in history.history(cid, verdict="pass")} == {"pass"}
+    assert history.history(cid, verdict="inconclusive") == []
+    since = history.history(cid, since=parse_since("2030-01-02"))
+    assert {r["started_at"][:10] for r in since} == {"2030-01-02", "2030-01-03"}
+    both = history.history(cid, verdict="fail", since=parse_since("2030-01-01"), experiment="sensor-pipeline-silent-drop")
+    assert [r["run_id"] for r in both] == ["drop-1"]  # the real run started before 2030
+    assert history.history(cid, verdict="fail", since=parse_since("2999-01-01")) == []
+    assert len(history.history(cid, verdict="pass", limit=2)) == 2
+
+
+def test_cli_history_filters(tmp_path, runs_dir, capsys):
+    db = str(tmp_path / "i.sqlite")
+    main(["index", "add", str(runs_dir), "--db", db])
+    capsys.readouterr()
+    assert main(["history", "pipeline.rx_accounted", "--db", db, "--verdict", "FAIL", "--json"]) == 0
+    [row] = json.loads(capsys.readouterr().out)["results"]
+    assert row["verdict"] == "fail"
+    assert main(["history", "pipeline.rx_accounted", "--db", db, "--since", "2999-01-01"]) == 0  # empty, not an error
+    assert "0 result(s)" in capsys.readouterr().out
+    assert main(["history", "pipeline.rx_accounted", "--db", db, "--since", "soon"]) == 4
+    assert "--since 'soon'" in capsys.readouterr().err
+    with pytest.raises(SystemExit):
+        main(["history", "pipeline.rx_accounted", "--db", db, "--verdict", "green"])
+    assert "unknown verdict 'green'" in capsys.readouterr().err
+
+
 def test_cli_errors_exit_4(tmp_path, runs_dir, capsys):
     db = str(tmp_path / "i.sqlite")
     assert main(["history", "x", "--db", db]) == 4

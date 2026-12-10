@@ -444,11 +444,19 @@ class RunIndex:
             params.append(limit)
         return [self._run_dict(row) for row in self._db.execute(sql, params)]
 
-    def history(self, contract_id: str, *, experiment: str | None = None, limit: int | None = None) -> list[dict[str, Any]]:
-        """One contract's results over time, newest first."""
-        where, params = self._filters(experiment=experiment, prefix="r.")
+    def history(self, contract_id: str, *, experiment: str | None = None, verdict: str | None = None,
+                since: str | None = None, limit: int | None = None) -> list[dict[str, Any]]:
+        """One contract's results over time, newest first.
+
+        ``verdict`` is the contract's own verdict in the run (not the run's); ``since`` is a normalized
+        timestamp (see :func:`parse_since`) compared with the run's start.
+        """
+        where, params = self._filters(experiment=experiment, since=since, prefix="r.")
         where = (where + " AND " if where else "WHERE ") + "c.contract_id = ?"
         params.append(contract_id)
+        if verdict is not None:
+            where += " AND c.verdict = ?"
+            params.append(verdict)
         sql = ("SELECT r.run_id, r.experiment, r.seed, r.started_at, r.verdict AS run_verdict, r.config_hash, "
                "c.verdict, c.version, c.owner, c.severity, c.first_violation_ns, c.summary "
                f"FROM contract_results c JOIN runs r ON r.run_id = c.run_id {where} "
