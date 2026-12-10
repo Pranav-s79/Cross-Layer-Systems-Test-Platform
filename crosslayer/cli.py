@@ -13,7 +13,7 @@
     crosslayer metrics BUNDLE | --index [DB] [--out FILE]   verdicts and numbers as Prometheus text exposition
     crosslayer compare BASELINE_BUNDLE CANDIDATE_BUNDLE [--json] [--explain]
     crosslayer adapters [--json] [--check]
-    crosslayer check FILE...          validate contract or experiment files
+    crosslayer check FILE... [--json] validate contract or experiment files
     crosslayer test-contracts FILE... run contract tests (known-good / known-bad traces); --json
     crosslayer lint FILE...           static checks; --adapter for catalog checks, --strict, --json
     crosslayer schema [NAME]          JSON Schemas for editors (--write DIR)
@@ -508,7 +508,9 @@ def _file_kind(doc: object) -> str:
 
 def _cmd_check(args: argparse.Namespace) -> int:
     status = 0
+    files_out: list[dict] = []
     for path in args.files:
+        kind = None
         try:
             kind = _file_kind(read_document(path))
             if kind == "suite":
@@ -520,10 +522,16 @@ def _cmd_check(args: argparse.Namespace) -> int:
                 detail = "experiment"
             else:
                 detail = f"{len(load_contracts_file(path))} contracts"
-            print(f"ok  {path} ({detail})")
+            files_out.append({"file": str(path), "kind": kind, "ok": True, "detail": detail, "error": None})
+            if not args.json:
+                print(f"ok  {path} ({detail})")
         except (ConfigError, OSError, ValueError) as exc:
-            print(f"bad {exc}")
+            files_out.append({"file": str(path), "kind": kind, "ok": False, "detail": None, "error": str(exc)})
+            if not args.json:
+                print(f"bad {exc}")
             status = EXIT_CONFIG_ERROR
+    if args.json:
+        print(json.dumps({"ok": status == 0, "files": files_out}, indent=2))
     return status
 
 
@@ -1098,6 +1106,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     check = sub.add_parser("check", help="validate contract or experiment files")
     check.add_argument("files", type=Path, nargs="+")
+    check.add_argument("--json", action="store_true", help="print one JSON document instead of text lines")
     check.set_defaults(func=_cmd_check)
 
     tests = sub.add_parser("test-contracts", help="run contract tests (known-good / known-bad traces)")

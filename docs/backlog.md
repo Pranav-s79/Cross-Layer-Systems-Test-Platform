@@ -287,7 +287,7 @@ with a one-line reason and take the next one.
   every preset executes on an indexed suite output and returns the documented
   columns; an unknown name fails with the list of names; document the
   presets in `docs/run-index.md`.
-- [ ] **`crosslayer check --json`.** `check` is the only validation command
+- [x] **`crosslayer check --json`.** `check` is the only validation command
   without machine-readable output (`lint`, `test-contracts` and `compare` have
   it). Print one document with each file, its kind (contract or experiment),
   `ok`, and the error message naming the offending field; exit codes are

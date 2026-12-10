@@ -88,6 +88,34 @@ def test_check_validates_files(tmp_path, capsys):
     assert main(["check", str(broken)]) == 4
 
 
+def test_check_json_reports_each_file(tmp_path, capsys):
+    import json as _json
+    contracts = Path(__file__).resolve().parents[1] / "crosslayer" / "integrations" / "sensor_pipeline" / "contracts.yaml"
+    assert main(["check", "--json", str(contracts), str(EXPERIMENTS / "baseline.yaml")]) == 0
+    doc = _json.loads(capsys.readouterr().out)
+    assert doc["ok"] is True
+    assert [(f["kind"], f["ok"], f["error"]) for f in doc["files"]] == [("contracts", True, None), ("experiment", True, None)]
+    assert doc["files"][0]["file"] == str(contracts)
+    assert doc["files"][0]["detail"].endswith("contracts")
+
+
+def test_check_json_names_offending_field_and_keeps_exit_code(tmp_path, capsys):
+    import json as _json
+    bad_contract = tmp_path / "broken.yaml"
+    bad_contract.write_text("schema_version: 1\ncontracts:\n  - id: X\n", encoding="utf-8")
+    bad_experiment = tmp_path / "exp.yaml"
+    bad_experiment.write_text("schema_version: 1\nname: x\nadapter: sensor_pipeline\nseed: 1\nsede: 2\n", encoding="utf-8")
+    missing = tmp_path / "missing.yaml"
+    assert main(["check", "--json", str(bad_contract), str(bad_experiment), str(missing)]) == 4
+    doc = _json.loads(capsys.readouterr().out)
+    assert doc["ok"] is False
+    assert [f["ok"] for f in doc["files"]] == [False, False, False]
+    assert all(f["error"] and f["detail"] is None for f in doc["files"])
+    assert doc["files"][0]["kind"] == "contracts" and "missing required keys" in doc["files"][0]["error"]
+    assert doc["files"][1]["kind"] == "experiment" and "sede" in doc["files"][1]["error"]
+    assert doc["files"][2]["kind"] is None
+
+
 def test_adapters_lists_reference_adapter(capsys):
     assert main(["adapters"]) == 0
     assert "sensor_pipeline" in capsys.readouterr().out
