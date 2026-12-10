@@ -287,6 +287,24 @@ with a one-line reason and take the next one.
   every preset executes on an indexed suite output and returns the documented
   columns; an unknown name fails with the list of names; document the
   presets in `docs/run-index.md`.
+- [ ] **`crosslayer check --json`.** `check` is the only validation command
+  without machine-readable output (`lint`, `test-contracts` and `compare` have
+  it). Print one document with each file, its kind (contract or experiment),
+  `ok`, and the error message naming the offending field; exit codes are
+  unchanged. Tests: a valid file, an invalid contract, and an invalid
+  experiment; document in `docs/contract-language.md`.
+- [ ] **`crosslayer history --since DATE` and `--verdict V`.** `index runs`
+  filters by date and verdict, but `history` can only be limited by count. Add
+  both filters (ISO date; `PASS|FAIL|INCONCLUSIVE`) with errors that name the
+  bad value. Tests: each filter alone and combined, a malformed date, and an
+  empty result; document in `docs/run-index.md`.
+- [ ] **`crosslayer dashboard --json`.** Besides the HTML page, write the
+  dashboard's underlying data (suite health over time, per-owner failures,
+  flaky list, localization accuracy) as JSON to stdout so CI can post it to
+  other tools. The HTML and JSON must come from the same data structure. Tests:
+  parse the JSON on an indexed suite output and compare key counts with the
+  HTML; an empty index gives empty lists, not an error; document in
+  `docs/run-index.md`.
 
 Coverage-only items below are lower priority: take them only when no
 capability item above is open, and prefer folding such tests into a feature.
