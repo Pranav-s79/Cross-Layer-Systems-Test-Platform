@@ -2,7 +2,11 @@
 
 Contracts are YAML (or JSON) files with `schema_version: 1`. Unknown keys are
 errors, so a typo like `withn_ms` can't silently disable a check. Validate
-without running: `crosslayer check path/to/contracts.yaml`.
+without running: `crosslayer check path/to/contracts.yaml`. With `--json` it
+prints one document, `{"ok", "files": [{"file", "kind", "ok", "detail", "error"}]}`, where
+`kind` is `contracts`, `experiment`, `suite` or `contract-tests` (`null` if the
+file could not be read) and `error` is the message naming the offending field.
+Exit codes are the same as without it.
 
 ## Fields
 
