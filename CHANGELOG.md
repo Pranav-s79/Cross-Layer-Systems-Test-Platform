@@ -5,6 +5,7 @@ All notable changes are recorded here, in the
 
 ## [Unreleased]
 
+- Add `crosslayer history --verdict V` and `--since DATE`: limit a contract's history to results with that contract verdict or to runs started at or after a date, as `index runs` does.
 - Add `crosslayer check --json`: one document with each file's kind, `ok`, detail and the error message naming the offending field; exit codes are unchanged.
 - Add `crosslayer index query --named NAME` and `--list`: vetted read-only presets (`slowest-stages`, `flaky-by-owner`, `unlocalized-failures`) over the run index, so common questions need no SQL.
 - Add `crosslayer regressions --kind KIND[,KIND...]`: limits which findings (`verdict`, `contract`, `timing`, `first_violation`) fail the command, so CI can gate on timing or first-violation shifts or ignore them; `--json` gains `kinds` and `failing`.
