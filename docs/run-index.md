@@ -107,7 +107,7 @@ unseeded source).
 ## Dashboard
 
 ```bash
-crosslayer dashboard --db runs/index.sqlite --out runs/dashboard.html [--experiment N] [--title T]
+crosslayer dashboard --db runs/index.sqlite --out runs/dashboard.html [--experiment N] [--title T] [--json]
 ```
 
 Writes one HTML page from the index alone (bundles are not read). It has no
@@ -128,6 +128,16 @@ Localization is scored from the three hypotheses the index keeps, by the rule
 available. Runs without a label or without a `localization.json` are not scored.
 An empty index, or an `--experiment` that matches nothing, exits 4 and writes
 nothing.
+
+`--json` still writes the page and prints the data it was built from as one JSON
+document on stdout (nothing else), for CI to post elsewhere. The page is
+rendered from that document, so they cannot disagree. Keys: `title`, `summary`
+(`runs`, `series`, `failing_series`, `regressions`, `flaky`, `data_through`),
+`health` (per day: `day` and a count per verdict), `failing_by_owner`,
+`regressions`, `flaky` (`checked`, `findings` as `crosslayer flaky --json`),
+and `localization` (`scored`, `top1`, `top3`, `days`). With `--json` an empty
+index or unmatched `--experiment` is not an error: the lists are empty, the
+counts zero, and exit is 0.
 
 ## What is recorded
 

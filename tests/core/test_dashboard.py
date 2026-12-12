@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 
 import pytest
 
 from crosslayer.cli import main
-from crosslayer.core.results import render_dashboard
+from crosslayer.core.results import dashboard_data, render_dashboard, render_dashboard_data
 from crosslayer.core.results.dashboard import (
     failing_by_owner,
     health_by_day,
@@ -128,3 +129,51 @@ def test_cli_without_an_index_or_with_an_unwritable_target_is_a_config_error(rea
     blocker.write_text("x")
     assert main(["dashboard", "--db", str(real_db), "--out", str(blocker / "d.html")]) == 4
     assert "cannot write the dashboard" in capsys.readouterr().err
+
+
+def test_data_is_json_and_the_page_is_rendered_from_it():
+    a = with_extras(run(1, contracts={"a": ("pass", None)}), owners={"a": "alice"}, day="2026-11-01")
+    b = with_extras(run(2, "fail", {"a": ("fail", 5)}), owners={"a": "alice"}, day="2026-11-02",
+                    truth={"target_subsystem": "tx"}, hyps=["tx"])
+    data = dashboard_data([b, a])
+    assert json.loads(json.dumps(data)) == data
+    assert render_dashboard_data(data) == render_dashboard([a, b])
+    assert data["summary"] == {"runs": 2, "series": 1, "failing_series": 1, "regressions": 2, "flaky": 2,
+                               "data_through": b["started_at"]}
+    assert [h["day"] for h in data["health"]] == ["2026-11-01", "2026-11-02"]
+    assert data["failing_by_owner"][0]["owner"] == "alice"
+    assert data["failing_by_owner"][0]["contracts"][0]["contract_id"] == "a"
+    assert {r["subject"] for r in data["regressions"]} == {"run", "a"}
+    assert {f["subject"] for f in data["flaky"]["findings"]} == {"run", "a"}
+    assert data["localization"] == {"scored": 1, "top1": 1, "top3": 1,
+                                    "days": [{"day": "2026-11-02", "scored": 1, "top1": 1, "top3": 1}]}
+
+
+def test_empty_data_has_empty_lists_and_still_renders():
+    data = dashboard_data([])
+    assert data["summary"]["runs"] == 0 and data["summary"]["data_through"] is None
+    assert data["health"] == [] and data["failing_by_owner"] == [] and data["regressions"] == []
+    assert data["flaky"] == {"checked": 0, "findings": []}
+    assert data["localization"] == {"scored": 0, "top1": 0, "top3": 0, "days": []}
+    assert "No runs." in render_dashboard_data(data)
+
+
+def test_cli_json_matches_the_written_page(real_db, tmp_path, capsys):
+    out = tmp_path / "d.html"
+    assert main(["dashboard", "--db", str(real_db), "--out", str(out), "--json"]) == 0
+    data = json.loads(capsys.readouterr().out)  # stdout is only the document
+    page = out.read_text()
+    assert page == render_dashboard_data(data)
+    assert data["summary"]["runs"] == 2
+    assert f"<strong>{data['summary']['runs']}</strong>" in page
+    day = data["health"][0]["day"]  # health and localization each list the day once
+    assert len(data["health"]) == 1 and page.count(f"<tr><td>{day}</td>") == 2
+    assert data["localization"]["scored"] == 1 and "Overall: 1/1 top-1" in page
+
+
+def test_cli_json_with_nothing_indexed_is_empty_lists_not_an_error(real_db, tmp_path, capsys):
+    out = tmp_path / "d.html"
+    assert main(["dashboard", "--db", str(real_db), "--out", str(out), "--experiment", "nope", "--json"]) == 0
+    data = json.loads(capsys.readouterr().out)
+    assert data["summary"]["runs"] == 0 and data["health"] == [] and data["failing_by_owner"] == []
+    assert out.exists() and "No runs." in out.read_text()
