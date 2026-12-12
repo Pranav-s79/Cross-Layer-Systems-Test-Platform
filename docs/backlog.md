@@ -298,7 +298,7 @@ with a one-line reason and take the next one.
   both filters (ISO date; `PASS|FAIL|INCONCLUSIVE`) with errors that name the
   bad value. Tests: each filter alone and combined, a malformed date, and an
   empty result; document in `docs/run-index.md`.
-- [ ] **`crosslayer dashboard --json`.** Besides the HTML page, write the
+- [x] **`crosslayer dashboard --json`.** Besides the HTML page, write the
   dashboard's underlying data (suite health over time, per-owner failures,
   flaky list, localization accuracy) as JSON to stdout so CI can post it to
   other tools. The HTML and JSON must come from the same data structure. Tests:

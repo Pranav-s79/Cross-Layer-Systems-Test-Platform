@@ -37,7 +37,7 @@
                                       latest run vs earlier runs, per experiment and seed
     crosslayer flaky [--db FILE] [--experiment N] [--min-runs N] [--fail-on-flaky] [--json]
                                       contracts whose verdict differs between runs of one configuration
-    crosslayer dashboard [--db FILE] [--out FILE] [--experiment N] [--title T]
+    crosslayer dashboard [--db FILE] [--out FILE] [--experiment N] [--title T] [--json]
                                       one self-contained HTML page from the index
 
 Exit codes: 0 pass, 1 fail/regression, 2 inconclusive, 3 error, 4 config/usage error.
@@ -92,13 +92,14 @@ from crosslayer.core.results import (
     Tolerances,
     KINDS as REGRESSION_KINDS,
     analyze,
+    dashboard_data,
     failing_findings,
     find_flaky,
     has_regression,
     parse_kinds as parse_regression_kinds,
     parse_since,
     render,
-    render_dashboard,
+    render_dashboard_data,
     render_flaky,
     repeated_series,
 )
@@ -970,16 +971,20 @@ def _cmd_regressions(args: argparse.Namespace) -> int:
 def _cmd_dashboard(args: argparse.Namespace) -> int:
     with RunIndex(args.db) as index:
         runs = index.runs(experiment=args.experiment)
-    if not runs:
+    if not runs and not args.json:  # --json reports an empty index as empty sections
         raise ConfigError("no runs in the index" + (f" for experiment {args.experiment!r}" if args.experiment else ""),
                           location=str(args.db))
-    page = render_dashboard(runs, title=args.title)
+    data = dashboard_data(runs, title=args.title)
+    page = render_dashboard_data(data)
     try:
         args.out.parent.mkdir(parents=True, exist_ok=True)
         args.out.write_text(page, encoding="utf-8")
     except OSError as exc:
         raise ConfigError(f"cannot write the dashboard: {exc}", location=str(args.out)) from exc
-    print(f"dashboard {args.out} ({len(runs)} run(s))")
+    if args.json:  # stdout carries only the document; the page is still written
+        print(json.dumps(data, indent=2))
+    else:
+        print(f"dashboard {args.out} ({len(runs)} run(s))")
     return 0
 
 
@@ -1256,6 +1261,8 @@ def build_parser() -> argparse.ArgumentParser:
                            help="output file (default: runs/dashboard.html)")
     dashboard.add_argument("--experiment", help="only this experiment name")
     dashboard.add_argument("--title", default="CrossLayer dashboard", help="page title")
+    dashboard.add_argument("--json", action="store_true",
+                           help="also print the dashboard's data as JSON to stdout (the page is still written)")
     dashboard.set_defaults(func=_cmd_dashboard)
     return parser
 
