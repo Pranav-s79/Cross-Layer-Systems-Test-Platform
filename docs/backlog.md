@@ -305,6 +305,31 @@ with a one-line reason and take the next one.
   parse the JSON on an indexed suite output and compare key counts with the
   HTML; an empty index gives empty lists, not an error; document in
   `docs/run-index.md`.
+- [ ] **`crosslayer flaky --json`.** `flaky` lists contracts whose verdict
+  differs between runs of the same configuration, as text only; every other
+  index report has a machine-readable mode. Add `--json` with one object per
+  finding (contract, experiment, config hash, verdict counts, first and last
+  run where each verdict appeared), sharing the data structure with the text
+  output and the dashboard's flaky list. An empty result prints an empty list
+  and exits as today. Tests: a flaky contract across two runs of one config
+  hash, a seed sweep compared per seed, an empty index; document in
+  `docs/run-index.md`.
+- [ ] **`crosslayer suite --summary-json PATH`.** The suite summary is printed
+  as text; CI jobs that post results elsewhere must scrape it. Write one JSON
+  file with, per experiment id (sweeps as `id@seed`), the verdict, the
+  expected verdict, status (`ok`, `failed`, `flaky`, `skipped`), the bundle
+  path, and the wall-clock seconds, plus totals. It reflects `--only`,
+  `--since-ref`, `--fail-fast` and `--retries` exactly as the text summary
+  does. Tests: a suite with a skipped entry and a failing expectation, parse
+  the file and compare with the text summary; an unwritable path exits 4
+  before anything runs; document in `docs/tooling.md`.
+- [ ] **`crosslayer export --check`.** Add a way to confirm an exported zip is
+  intact without extracting it by hand: `crosslayer verify` already accepts a
+  zip, so make `export` end by re-verifying the file it just wrote and exit 1
+  (removing the partial zip) if verification fails, and add `--no-verify` to
+  skip that step for very large bundles. Tests: a normal export verifies, a
+  simulated write corruption (monkeypatched writer) removes the zip and exits
+  1, `--no-verify` skips the check; document in `docs/run-bundle.md`.
 
 Coverage-only items below are lower priority: take them only when no
 capability item above is open, and prefer folding such tests into a feature.
