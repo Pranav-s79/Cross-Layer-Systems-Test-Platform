@@ -30,8 +30,20 @@ def test_contract_disagreeing_between_repeats_is_flaky_with_counts():
     a = by_subject["a"]
     assert (a.counts, a.flips, a.run_count, a.latest_run, a.latest_verdict) == ({"fail": 2, "pass": 2}, 3, 4, "r4", "fail")
     assert (a.first_flip_run, [s["run_id"] for s in a.runs]) == ("r2", ["r1", "r2", "r3", "r4"])
+    assert a.verdict_runs == {"fail": {"first_run": "r2", "last_run": "r4"}, "pass": {"first_run": "r1", "last_run": "r3"}}
+    assert list(a.verdict_runs) == list(a.counts)
+    assert a.to_dict()["verdict_runs"] == a.verdict_runs
     text = render_flaky(find_flaky(runs), series=1)
     assert "a: 2 fail, 2 pass over 4 runs, 3 flip(s)" in text and "2 flaky" in text
+
+
+def test_verdict_runs_are_per_seed_in_a_sweep():
+    runs = [run(1, seed=1, contracts={"a": ("pass", None)}), run(2, seed=1, contracts={"a": ("fail", 3)}),
+            run(3, seed=2, contracts={"a": ("fail", 3)}), run(4, seed=2, contracts={"a": ("fail", 3)}),
+            run(5, seed=1, contracts={"a": ("fail", 3)})]
+    (finding,) = [f for f in find_flaky(runs) if f.subject == "a"]
+    assert finding.seed == 1 and finding.run_count == 3
+    assert finding.verdict_runs == {"fail": {"first_run": "r2", "last_run": "r5"}, "pass": {"first_run": "r1", "last_run": "r1"}}
 
 
 def test_run_order_does_not_matter():
@@ -111,6 +123,18 @@ def test_cli_lists_flaky_contract(seeded_db, tmp_path, capsys):
     doc = json.loads(capsys.readouterr().out)
     assert doc["flaky"] is True and doc["series_checked"] == 1
     assert [f["subject"] for f in doc["findings"]] == [contract]  # the run verdict was copied, so it agrees
+    (finding,) = doc["findings"]
+    assert finding["verdict_runs"]["fail"] == {"first_run": "repeat-run", "last_run": "repeat-run"}
+    assert finding["verdict_runs"]["pass"]["first_run"] == finding["runs"][0]["run_id"] != "repeat-run"
+    assert list(finding["verdict_runs"]) == list(finding["counts"])
+    assert main(["dashboard", "--db", str(db), "--out", str(tmp_path / "d.html"), "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["flaky"]["findings"] == doc["findings"]  # one structure for both
+
+
+def test_cli_json_with_no_findings_is_an_empty_list(seeded_db, tmp_path, capsys):
+    db = _repeat(seeded_db, tmp_path, fail_contract=None)
+    assert main(["flaky", "--db", str(db), "--json", "--fail-on-flaky"]) == 0
+    assert json.loads(capsys.readouterr().out) == {"flaky": False, "series_checked": 1, "findings": []}
 
 
 def test_cli_stable_repeats_and_errors(seeded_db, tmp_path, capsys):

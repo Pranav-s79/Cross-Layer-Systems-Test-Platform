@@ -28,6 +28,7 @@ class FlakyFinding:
     run_count: int           # repeats in which the subject was recorded
     counts: dict[str, int]   # verdict -> number of runs, most frequent first
     flips: int               # changes of verdict between consecutive runs
+    verdict_runs: dict[str, dict[str, str]]  # verdict -> {first_run, last_run}, same order as counts
     latest_run: str
     latest_verdict: str
     first_flip_run: str      # the first run whose verdict differs from the one before it
@@ -46,9 +47,12 @@ def _scan(experiment: str, seed: int | None, config_hash: str, subject: str,
     first_flip = next(b for a, b in zip(samples, samples[1:]) if a["verdict"] != b["verdict"])
     flips = sum(a["verdict"] != b["verdict"] for a, b in zip(samples, samples[1:]))
     counts = Counter(s["verdict"] for s in samples)
+    ordered = dict(sorted(counts.items(), key=lambda kv: (-kv[1], kv[0])))
+    verdict_runs = {v: {"first_run": next(s["run_id"] for s in samples if s["verdict"] == v),
+                        "last_run": next(s["run_id"] for s in reversed(samples) if s["verdict"] == v)}
+                    for v in ordered}
     return FlakyFinding(
-        experiment, seed, config_hash, subject, len(samples),
-        dict(sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))), flips,
+        experiment, seed, config_hash, subject, len(samples), ordered, flips, verdict_runs,
         samples[-1]["run_id"], samples[-1]["verdict"], first_flip["run_id"], first_flip["started_at"], samples)
 
 
