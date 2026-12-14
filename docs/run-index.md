@@ -98,6 +98,13 @@ because the configuration moved is a regression question, not a flaky one.
 | `--min-runs N` | Repeats a group needs before it is checked (default 2, minimum 2) |
 | `--fail-on-flaky` | Exit 1 when anything is flaky; the default exit is 0 |
 
+`--json` prints `{"flaky", "series_checked", "findings"}`. Each finding has
+`experiment`, `seed`, `config_hash`, `subject`, `run_count`, `counts`, `flips`,
+`latest_run`, `latest_verdict`, `first_flip_run`, `first_flip_at`, `runs`
+(oldest first), and `verdict_runs`, which gives for each verdict the first and
+last run where it appeared. `crosslayer dashboard --json` carries the same
+findings under `flaky`. No findings prints an empty list.
+
 The report ends with how many repeated configurations were checked, so zero
 flaky is distinguishable from nothing to compare. Repeated runs of a
 deterministic experiment normally agree; a finding means a contract depends on

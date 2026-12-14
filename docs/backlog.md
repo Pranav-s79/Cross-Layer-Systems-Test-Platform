@@ -305,7 +305,7 @@ with a one-line reason and take the next one.
   parse the JSON on an indexed suite output and compare key counts with the
   HTML; an empty index gives empty lists, not an error; document in
   `docs/run-index.md`.
-- [ ] **`crosslayer flaky --json`.** `flaky` lists contracts whose verdict
+- [x] **`crosslayer flaky --json`.** `flaky` lists contracts whose verdict
   differs between runs of the same configuration, as text only; every other
   index report has a machine-readable mode. Add `--json` with one object per
   finding (contract, experiment, config hash, verdict counts, first and last

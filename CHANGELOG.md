@@ -5,6 +5,7 @@ All notable changes are recorded here, in the
 
 ## [Unreleased]
 
+- Add `verdict_runs` to `crosslayer flaky --json` findings (and the dashboard's flaky list): the first and last run where each verdict appeared; the JSON shape is now documented in `docs/run-index.md`.
 - Add three capability items to the backlog (`flaky --json`, `suite --summary-json`, `export` self-verification).
 - Add `crosslayer dashboard --json`: prints the dashboard's data (suite health, failing contracts by owner, regressions, flaky findings, localization accuracy) as JSON on stdout; the HTML page is now rendered from the same structure, and an empty index gives empty lists.
 - Add `crosslayer history --verdict V` and `--since DATE`: limit a contract's history to results with that contract verdict or to runs started at or after a date, as `index runs` does.
