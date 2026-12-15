@@ -323,7 +323,7 @@ with a one-line reason and take the next one.
   does. Tests: a suite with a skipped entry and a failing expectation, parse
   the file and compare with the text summary; an unwritable path exits 4
   before anything runs; document in `docs/tooling.md`.
-- [ ] **`crosslayer export --check`.** Add a way to confirm an exported zip is
+- [x] **`crosslayer export --check`.** Add a way to confirm an exported zip is
   intact without extracting it by hand: `crosslayer verify` already accepts a
   zip, so make `export` end by re-verifying the file it just wrote and exit 1
   (removing the partial zip) if verification fails, and add `--no-verify` to

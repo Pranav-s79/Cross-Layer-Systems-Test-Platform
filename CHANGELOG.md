@@ -5,6 +5,7 @@ All notable changes are recorded here, in the
 
 ## [Unreleased]
 
+- `crosslayer export` re-verifies the archive it wrote and, on a problem, deletes it, lists the problems and exits 1; `--no-verify` skips the check.
 - Fix suite attempt timing on Windows: attempts are timed with `time.perf_counter`, so a fast experiment no longer reports 0 seconds (this made a suite test fail on Windows CI).
 - Add `crosslayer suite --summary-json PATH`: one JSON file with each experiment's verdict, expected verdict, status (`ok`, `failed`, `flaky`, `skipped`), bundle path and seconds, plus totals; an unwritable path exits 4 before anything runs.
 - Add `verdict_runs` to `crosslayer flaky --json` findings (and the dashboard's flaky list): the first and last run where each verdict appeared; the JSON shape is now documented in `docs/run-index.md`.

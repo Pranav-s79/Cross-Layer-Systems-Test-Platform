@@ -18,14 +18,28 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from crosslayer.core.artifacts.bundle import MANIFEST, load_manifest, verify_bundle
-from crosslayer.core.errors import ConfigError
+from crosslayer.core.errors import ConfigError, CrossLayerError
 
 README = "README.md"
 _FIXED_TIME = (1980, 1, 1, 0, 0, 0)
 
 
-def export_bundle(bundle_dir: Path, out: Path | None = None) -> Path:
-    """Write ``<run_id>.zip`` (or ``out``) for an intact bundle; return its path."""
+class ArchiveVerificationError(CrossLayerError):
+    """A freshly written archive failed verification and was removed."""
+
+    def __init__(self, archive: Path, problems: list[str]) -> None:
+        self.archive = archive
+        self.problems = problems
+        super().__init__(f"exported archive failed verification and was removed: {archive}")
+
+
+def export_bundle(bundle_dir: Path, out: Path | None = None, *, verify: bool = True) -> Path:
+    """Write ``<run_id>.zip`` (or ``out``) for an intact bundle; return its path.
+
+    With ``verify`` (the default) the archive is re-read through
+    :func:`verify_archive` before returning; on any problem it is deleted and
+    :class:`ArchiveVerificationError` lists them.
+    """
     manifest = load_manifest(bundle_dir)
     problems = verify_bundle(bundle_dir)
     if problems:
@@ -46,6 +60,14 @@ def export_bundle(bundle_dir: Path, out: Path | None = None) -> Path:
                 _add(zf, f"{run_id}/{rel}", (bundle_dir / rel).read_bytes())
     except OSError as exc:
         raise ConfigError(f"cannot write the archive: {exc}", location=str(target)) from exc
+    if verify:
+        try:
+            problems = verify_archive(target)
+        except ConfigError as exc:
+            problems = [str(exc)]
+        if problems:
+            target.unlink(missing_ok=True)
+            raise ArchiveVerificationError(target, problems)
     return target
 
 
