@@ -314,7 +314,7 @@ with a one-line reason and take the next one.
   and exits as today. Tests: a flaky contract across two runs of one config
   hash, a seed sweep compared per seed, an empty index; document in
   `docs/run-index.md`.
-- [ ] **`crosslayer suite --summary-json PATH`.** The suite summary is printed
+- [x] **`crosslayer suite --summary-json PATH`.** The suite summary is printed
   as text; CI jobs that post results elsewhere must scrape it. Write one JSON
   file with, per experiment id (sweeps as `id@seed`), the verdict, the
   expected verdict, status (`ok`, `failed`, `flaky`, `skipped`), the bundle

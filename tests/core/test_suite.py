@@ -11,7 +11,13 @@ import yaml
 
 from crosslayer.core.errors import ConfigError
 from crosslayer.core.orchestrator import ExperimentRunner
-from crosslayer.core.orchestrator.suite import SuiteRunner, execution_order, load_suite, render_suite_junit
+from crosslayer.core.orchestrator.suite import (
+    SuiteRunner,
+    execution_order,
+    load_suite,
+    render_suite_junit,
+    render_suite_summary,
+)
 from crosslayer.core.verdict import Verdict
 from tests.core.test_runner import CONTRACTS, FakeAdapter
 
@@ -642,6 +648,19 @@ def test_a_retry_that_matches_is_flaky_not_failed(tmp_path, jobs):
     props = {p.get("name"): p.get("value") for p in ET.fromstring(render_suite_junit(outcome))
              .find("testsuite").iter("property")}
     assert props["status"] == "flaky" and props["attempts"] == "2"
+
+
+@pytest.mark.parametrize("jobs", [1, 2])
+def test_suite_summary_marks_a_retried_entry_flaky_and_sums_attempt_time(tmp_path, jobs):
+    outcome = _retrying(tmp_path, _Flaky(bad_runs=1), retries=2, jobs=jobs).run(load_suite(_flaky_suite(tmp_path)))
+    shaky = outcome.results[0]
+    assert len(shaky.attempts) == 2 and all(a.seconds > 0 for a in shaky.attempts)
+    assert shaky.seconds == sum(a.seconds for a in shaky.attempts)
+    doc = json.loads(render_suite_summary(outcome, 1.23456))
+    assert [r["status"] for r in doc["experiments"]] == ["flaky", "ok"]
+    assert doc["experiments"][0]["bundle"] == str(shaky.bundle_dir)
+    assert doc["totals"] == {"experiments": 2, "ok": 1, "failed": 0, "flaky": 1, "skipped": 0, "seconds": 1.235}
+    assert doc["passed"] is True and doc["output"] == str(outcome.suite_dir)
 
 
 def test_a_run_that_matches_first_time_is_not_retried(tmp_path):
