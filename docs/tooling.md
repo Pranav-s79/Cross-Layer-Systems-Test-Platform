@@ -197,6 +197,17 @@ crosslayer suite experiments/reference/suite.yaml --out runs
   contract cases become skips, so a fault experiment does not turn the report
   red. Blocked and skipped experiments are one `<skipped>` case. Parent
   directories are created; a directory path is a configuration error (exit 4).
+* `--summary-json PATH` also writes the suite summary as JSON for CI jobs that
+  post results elsewhere. `experiments` has one row per entry in execution
+  order (sweeps as `id@seed`): `id`, `verdict` (null if it never ran),
+  `expect`, `status`, `bundle` (path, or null), and `seconds` (wall clock over
+  every attempt; 0 if it never ran). `status` is `ok` (met), `failed` (missed
+  or blocked by one that did), `flaky` (met on a retry), or `skipped`
+  (`--only`, `--since-ref`, `--fail-fast`). `totals` counts each status and
+  gives the suite's wall-clock `seconds`; `passed`, `only`, and `since_ref`
+  mirror the run. Parent directories are created; a directory or an
+  unwritable path is a configuration error (exit 4) raised before anything
+  runs, and `--list` with `--summary-json` is one too.
 * Output: `runs/suite-<name>-<time>/` with `summary.json`, `report.md`,
   `junit.xml`, and each run's bundle. Exit 0 only if every experiment met its
   expectation.

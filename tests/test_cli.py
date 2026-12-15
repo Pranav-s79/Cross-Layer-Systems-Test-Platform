@@ -764,3 +764,85 @@ def test_suite_json_requires_list(capsys):
 
 def test_suite_list_of_a_missing_file_exits_4(tmp_path, capsys):
     assert main(["suite", str(tmp_path / "none.yaml"), "--list"]) == 4
+
+
+def _summary_suite(tmp_path):
+    """One met, one unmet (expects FAIL on a clean run), one blocked by it, one skipped by --only."""
+    suite = tmp_path / "suite.yaml"
+    base = str(EXPERIMENTS / "baseline.yaml")
+    suite.write_text(
+        "schema_version: 1\nname: s\nexperiments:\n"
+        f"  - id: good\n    path: {base}\n"
+        f"  - id: wrong\n    path: {base}\n    expect: fail\n"
+        f"  - id: after_wrong\n    path: {base}\n    depends_on: [wrong]\n"
+        f"  - id: other\n    path: {base}\n", encoding="utf-8")
+    return suite
+
+
+def test_suite_summary_json_matches_the_text_summary(tmp_path, capsys):
+    out = tmp_path / "nested" / "summary.json"
+    assert main(["suite", str(_summary_suite(tmp_path)), "--out", str(tmp_path / "runs"),
+                 "--only", "good,after_wrong", "--summary-json", str(out)]) == 1
+    text = capsys.readouterr().out
+    doc = json.loads(out.read_text(encoding="utf-8"))
+    rows = {r["id"]: r for r in doc["experiments"]}
+    assert list(rows) == ["good", "wrong", "after_wrong", "other"]
+    assert [rows[i]["status"] for i in rows] == ["ok", "failed", "failed", "skipped"]
+    for name, status in (("MET", "good"), ("UNMET", "wrong"), ("BLOCKED", "after_wrong"), ("SKIPPED", "other")):
+        assert f"  {name:<8} {status}" in text
+    assert (rows["good"]["verdict"], rows["good"]["expect"]) == ("pass", "pass")
+    assert (rows["wrong"]["verdict"], rows["wrong"]["expect"]) == ("pass", "fail")
+    assert rows["after_wrong"]["verdict"] is None and rows["after_wrong"]["bundle"] is None
+    assert rows["other"] == {"id": "other", "verdict": None, "expect": "pass", "status": "skipped",
+                             "bundle": None, "seconds": 0}
+    assert Path(rows["good"]["bundle"]).is_dir() and rows["good"]["seconds"] > 0
+    totals = doc["totals"]
+    assert {k: totals[k] for k in ("experiments", "ok", "failed", "flaky", "skipped")} == {
+        "experiments": 4, "ok": 1, "failed": 2, "flaky": 0, "skipped": 1}
+    assert totals["seconds"] >= rows["good"]["seconds"]
+    assert doc["passed"] is False and doc["only"] == ["good", "after_wrong"]
+    assert f"summary   {out}" in text
+
+
+def test_suite_summary_json_reports_fail_fast_skips(tmp_path, capsys):
+    out = tmp_path / "summary.json"
+    assert main(["suite", str(_summary_suite(tmp_path)), "--out", str(tmp_path / "runs"), "--fail-fast",
+                 "--summary-json", str(out)]) == 1
+    capsys.readouterr()
+    doc = json.loads(out.read_text(encoding="utf-8"))
+    assert [r["status"] for r in doc["experiments"]] == ["ok", "failed", "skipped", "skipped"]
+    assert doc["totals"]["skipped"] == 2
+
+
+def test_suite_summary_json_names_seeds_of_a_sweep(tmp_path, capsys):
+    suite = tmp_path / "suite.yaml"
+    suite.write_text("schema_version: 1\nname: s\nexperiments:\n"
+                     f"  - id: sweep\n    path: {EXPERIMENTS / 'baseline.yaml'}\n    seeds: [3, 7]\n",
+                     encoding="utf-8")
+    out = tmp_path / "summary.json"
+    assert main(["suite", str(suite), "--out", str(tmp_path / "runs"), "--only", "sweep@7",
+                 "--summary-json", str(out)]) == 0
+    capsys.readouterr()
+    rows = json.loads(out.read_text(encoding="utf-8"))["experiments"]
+    assert [(r["id"], r["status"]) for r in rows] == [("sweep@3", "skipped"), ("sweep@7", "ok")]
+
+
+@pytest.mark.parametrize("make, message", [
+    (lambda tmp: tmp, "is a directory"),
+    (lambda tmp: tmp / "a-file" / "summary.json", "cannot write"),
+])
+def test_suite_summary_json_unwritable_path_fails_before_running(make, message, tmp_path, capsys):
+    (tmp_path / "a-file").write_text("x", encoding="utf-8")
+    target = make(tmp_path)
+    assert main(["suite", str(_summary_suite(tmp_path)), "--out", str(tmp_path / "runs"),
+                 "--summary-json", str(target)]) == 4
+    err = capsys.readouterr().err
+    assert "--summary-json:" in err and message in err
+    assert not (tmp_path / "runs").exists()
+
+
+def test_suite_summary_json_with_list_is_a_config_error(tmp_path, capsys):
+    assert main(["suite", str(EXPERIMENTS / "suite.yaml"), "--list",
+                 "--summary-json", str(tmp_path / "s.json")]) == 4
+    assert "--list runs nothing, so it writes no --summary-json file" in capsys.readouterr().err
+    assert not (tmp_path / "s.json").exists()

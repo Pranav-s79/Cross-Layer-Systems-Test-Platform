@@ -1,7 +1,7 @@
 """Command-line entry point.
 
     crosslayer run EXPERIMENT [--out DIR] [--seed N] [--fail-on SEVERITY]
-    crosslayer suite SUITE [--out DIR] [--fail-fast] [--retries N] [--fail-on SEVERITY] [--only ID[,ID...] | --since-ref REF] [--junit PATH] [-j N]
+    crosslayer suite SUITE [--out DIR] [--fail-fast] [--retries N] [--fail-on SEVERITY] [--only ID[,ID...] | --since-ref REF] [--junit PATH] [--summary-json PATH] [-j N]
                                       experiments in dependency order, with expected verdicts
     crosslayer suite SUITE --list [--only ID[,ID...] | --since-ref REF] [--json]   print the plan, run nothing
     crosslayer replay BUNDLE [--out DIR] [--json]   re-run a bundle's configuration and compare hashes
@@ -50,6 +50,7 @@ import csv
 import json
 import os
 import sys
+import time
 from pathlib import Path
 from typing import Any, Callable, Sequence
 
@@ -82,6 +83,7 @@ from crosslayer.core.orchestrator.suite import (
     load_suite,
     plan_entries,
     render_suite_junit,
+    render_suite_summary,
     select_entries,
 )
 from crosslayer.core.diagnosis.scoring import score_paths, summarize
@@ -693,6 +695,18 @@ def _list_suite(suite: Suite, args: argparse.Namespace) -> int:
     return 0
 
 
+def _check_writable(path: Path, flag: str) -> None:
+    """Fail with a config error before anything runs if ``path`` cannot be written."""
+    if path.is_dir():
+        raise ConfigError(f"{flag}: {path} is a directory; give a file path")
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a", encoding="utf-8"):
+            pass
+    except OSError as exc:
+        raise ConfigError(f"{flag}: cannot write {path}: {exc.strerror or exc}") from None
+
+
 def _cmd_suite(args: argparse.Namespace) -> int:
     suite = load_suite(args.suite)
     if args.since_ref is not None and args.only:
@@ -703,6 +717,10 @@ def _cmd_suite(args: argparse.Namespace) -> int:
         raise ConfigError("--json is only valid with --list")
     if args.list and args.junit is not None:
         raise ConfigError("--list runs nothing, so it writes no --junit file")
+    if args.summary_json is not None:
+        if args.list:
+            raise ConfigError("--list runs nothing, so it writes no --summary-json file")
+        _check_writable(args.summary_json, "--summary-json")
     if args.list:
         return _list_suite(suite, args)
     print(f"suite     {suite.name} ({len(suite.entries)} experiments)")
@@ -722,9 +740,13 @@ def _cmd_suite(args: argparse.Namespace) -> int:
     if args.since_ref is not None:
         since = _select_changed(suite, args.since_ref)
         print(f"since     {args.since_ref}: {len(since.ids)} of {len(suite.entries)} experiments affected")
+    started = time.monotonic()
     outcome = SuiteRunner(args.out, jobs=args.jobs, fail_on=args.fail_on, retries=args.retries).run(
         suite, on_result=show, fail_fast=args.fail_fast,
         only=[n for group in args.only for n in group] if args.only else None, since=since)
+    if args.summary_json is not None:
+        args.summary_json.write_text(render_suite_summary(outcome, time.monotonic() - started),
+                                     encoding="utf-8", newline="\n")
     if args.junit is not None:
         args.junit.parent.mkdir(parents=True, exist_ok=True)
         args.junit.write_text(render_suite_junit(outcome), encoding="utf-8", newline="\n")
@@ -732,6 +754,8 @@ def _cmd_suite(args: argparse.Namespace) -> int:
     print(f"output    {outcome.suite_dir}")
     if args.junit is not None:
         print(f"junit     {args.junit}")
+    if args.summary_json is not None:
+        print(f"summary   {args.summary_json}")
     return 0 if outcome.passed else 1
 
 
@@ -1054,6 +1078,9 @@ def build_parser() -> argparse.ArgumentParser:
     suite_p.add_argument("--json", action="store_true", help="with --list: machine-readable output")
     suite_p.add_argument("--junit", type=Path, metavar="PATH",
                          help="also write one JUnit file for the whole suite: a test suite per experiment")
+    suite_p.add_argument("--summary-json", type=Path, metavar="PATH",
+                         help="also write the suite summary as JSON: per experiment (sweeps as id@seed) the "
+                              "verdict, expected verdict, status, bundle path and seconds, plus totals")
     suite_p.add_argument("-j", "--jobs", type=_jobs, default=1, metavar="N",
                          help="run up to N experiments at once once their dependencies are done; "
                               "'auto' uses every CPU (default: 1)")

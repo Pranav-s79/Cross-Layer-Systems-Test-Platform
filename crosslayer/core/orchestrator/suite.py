@@ -39,6 +39,7 @@ from __future__ import annotations
 
 import json
 import re
+import time
 import xml.etree.ElementTree as ET
 from concurrent.futures import FIRST_COMPLETED, Executor, Future, ProcessPoolExecutor, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
@@ -92,6 +93,8 @@ class Attempt:
     verdict: Verdict
     run_id: str
     bundle_dir: Path
+    seconds: float = 0.0
+    """Wall-clock time the run took."""
 
 
 @dataclass
@@ -110,6 +113,11 @@ class SuiteEntryResult:
     """``fail-fast`` (after a stop) or ``not selected`` (outside ``only``)."""
     attempts: list[Attempt] = field(default_factory=list)
     """Every run of the entry, in order; the last one is the result's own bundle."""
+
+    @property
+    def seconds(self) -> float:
+        """Wall-clock time over every attempt (0 when nothing ran)."""
+        return sum(a.seconds for a in self.attempts)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -426,11 +434,13 @@ def _run_attempts(
     """Run ``entry`` until its judged verdict matches ``expect``, at most ``1 + retries`` times."""
     attempts: list[Attempt] = []
     for _ in range(1 + retries):
+        started = time.monotonic()
         run = runner.run(entry.experiment)
+        seconds = time.monotonic() - started
         verdict = run.verdict
         if fail_on is not None and entry.expect is Verdict.PASS and verdict is Verdict.FAIL:
             verdict = _verdict_at_threshold(run.bundle_dir, fail_on)
-        attempts.append(Attempt(verdict, run.run_id, run.bundle_dir))
+        attempts.append(Attempt(verdict, run.run_id, run.bundle_dir, seconds))
         if verdict is entry.expect:
             break
     return attempts
@@ -674,6 +684,30 @@ def render_suite_junit(outcome: SuiteResult) -> str:
         root.set(key, str(count))
     ET.indent(root)
     return '<?xml version="1.0" encoding="utf-8"?>\n' + ET.tostring(root, encoding="unicode") + "\n"
+
+
+def render_suite_summary(outcome: SuiteResult, wall_seconds: float) -> str:
+    """The ``--summary-json`` document: one row per experiment (sweeps as ``id@seed``) plus totals.
+
+    ``status`` is ``ok`` (met), ``failed`` (missed, or blocked by one that did), ``flaky``, or
+    ``skipped``; ``seconds`` sums the attempts, so it is 0 for entries that never ran.
+    """
+    names = {"met": "ok", "unmet": "failed", "blocked": "failed", "flaky": "flaky", "skipped": "skipped"}
+    rows = [{
+        "id": r.entry.id,
+        "verdict": str(r.verdict) if r.verdict else None,
+        "expect": str(r.entry.expect),
+        "status": names[r.status],
+        "bundle": str(r.bundle_dir) if r.bundle_dir else None,
+        "seconds": round(r.seconds, 3),
+    } for r in outcome.results]
+    totals: dict[str, Any] = {"experiments": len(rows)}
+    totals.update({name: sum(row["status"] == name for row in rows) for name in ("ok", "failed", "flaky", "skipped")})
+    totals["seconds"] = round(wall_seconds, 3)
+    doc = {"suite": outcome.suite.name, "passed": outcome.passed, "output": str(outcome.suite_dir),
+           "only": list(outcome.only) if outcome.only is not None else None, "since_ref": outcome.since_ref,
+           "totals": totals, "experiments": rows}
+    return json.dumps(doc, indent=2) + "\n"
 
 
 def _write_outputs(outcome: SuiteResult) -> None:
