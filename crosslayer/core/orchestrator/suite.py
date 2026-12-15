@@ -434,9 +434,9 @@ def _run_attempts(
     """Run ``entry`` until its judged verdict matches ``expect``, at most ``1 + retries`` times."""
     attempts: list[Attempt] = []
     for _ in range(1 + retries):
-        started = time.monotonic()
+        started = time.perf_counter()
         run = runner.run(entry.experiment)
-        seconds = time.monotonic() - started
+        seconds = time.perf_counter() - started
         verdict = run.verdict
         if fail_on is not None and entry.expect is Verdict.PASS and verdict is Verdict.FAIL:
             verdict = _verdict_at_threshold(run.bundle_dir, fail_on)
