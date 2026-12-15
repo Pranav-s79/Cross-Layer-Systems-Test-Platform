@@ -20,7 +20,7 @@
     crosslayer diff-contracts OLD NEW [--json] per-owner changelog; fails on unversioned semantic changes
     crosslayer new adapter NAME       scaffold a working adapter project (--dir DIR)
     crosslayer verify BUNDLE|ZIP [--json]  check bundle files against manifest hashes
-    crosslayer export BUNDLE [--out FILE|DIR] [--json]  pack a verified bundle and a README into one .zip
+    crosslayer export BUNDLE [--out FILE|DIR] [--no-verify] [--json]  pack a verified bundle and a README into one .zip
     crosslayer index add PATH... [--db FILE] [--json]   record bundles in a SQLite run index
     crosslayer index import-suite DIR [--db FILE] [--json]   index a suite's bundles; unreadable ones are listed
     crosslayer index export --csv DIR [--db FILE] [--json]   write the index tables as CSV files
@@ -56,7 +56,7 @@ from typing import Any, Callable, Sequence
 
 from crosslayer.core.adapters.conformance import check_adapter_conformance
 from crosslayer.core.adapters.registry import available_adapters, load_adapter
-from crosslayer.core.artifacts.export import export_bundle, verify_archive
+from crosslayer.core.artifacts.export import ArchiveVerificationError, export_bundle, verify_archive
 from crosslayer.core.artifacts.bundle import MANIFEST, load_json, load_manifest, verify_bundle
 from crosslayer.core.artifacts.contract_detail import contract_detail, render_contract_detail
 from crosslayer.core.artifacts.diagnosis_trail import diagnosis_trail, render_diagnosis_trail
@@ -831,7 +831,16 @@ def _cmd_verify(args: argparse.Namespace) -> int:
 
 
 def _cmd_export(args: argparse.Namespace) -> int:
-    archive = export_bundle(args.bundle, args.out)
+    try:
+        archive = export_bundle(args.bundle, args.out, verify=not args.no_verify)
+    except ArchiveVerificationError as exc:
+        if args.json:
+            print(json.dumps({"archive": None, "problems": exc.problems}, indent=2))
+        else:
+            print(f"error: {exc}", file=sys.stderr)
+            for problem in exc.problems:
+                print(f"  {problem}", file=sys.stderr)
+        return 1
     if args.json:
         print(json.dumps({"archive": str(archive), "bytes": archive.stat().st_size}, indent=2))
     else:
@@ -1193,6 +1202,8 @@ def build_parser() -> argparse.ArgumentParser:
     export = sub.add_parser("export", help="pack a verified bundle into one .zip with a README")
     export.add_argument("bundle", type=Path)
     export.add_argument("--out", type=Path, help="archive file or directory (default: <run_id>.zip beside the bundle)")
+    export.add_argument("--no-verify", action="store_true",
+                        help="skip re-verifying the written archive (for very large bundles)")
     export.add_argument("--json", action="store_true", help="print one JSON document")
     export.set_defaults(func=_cmd_export)
 

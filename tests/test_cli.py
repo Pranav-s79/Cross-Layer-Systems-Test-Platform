@@ -555,6 +555,58 @@ def test_export_refuses_tampered_bundle(tmp_path, capsys):
     assert not (bundle.parent / f"{bundle.name}.zip").exists()
 
 
+def test_export_verifies_the_archive_it_wrote(tmp_path, capsys, monkeypatch):
+    from crosslayer.core.artifacts import export as export_mod
+
+    bundle = _faulty_bundle(tmp_path)
+    capsys.readouterr()
+    calls = []
+    real = export_mod.verify_archive
+    monkeypatch.setattr(export_mod, "verify_archive", lambda a: calls.append(a) or real(a))
+    assert main(["export", str(bundle)]) == 0
+    assert len(calls) == 1 and calls[0].is_file()
+
+
+def _corrupting_add(monkeypatch):
+    from crosslayer.core.artifacts import export as export_mod
+
+    real = export_mod._add
+
+    def add(zf, name, data):
+        real(zf, name, b"corrupt" if name.endswith("report.md") else data)
+
+    monkeypatch.setattr(export_mod, "_add", add)
+
+
+def test_export_removes_a_corrupted_archive_and_exits_1(tmp_path, capsys, monkeypatch):
+    bundle = _faulty_bundle(tmp_path)
+    capsys.readouterr()
+    _corrupting_add(monkeypatch)
+    assert main(["export", str(bundle)]) == 1
+    err = capsys.readouterr().err
+    assert "failed verification and was removed" in err and "modified: report.md" in err
+    assert not (bundle.parent / f"{bundle.name}.zip").exists()
+
+
+def test_export_corruption_json(tmp_path, capsys, monkeypatch):
+    bundle = _faulty_bundle(tmp_path)
+    capsys.readouterr()
+    _corrupting_add(monkeypatch)
+    assert main(["export", str(bundle), "--json"]) == 1
+    doc = json.loads(capsys.readouterr().out)
+    assert doc["archive"] is None and doc["problems"] == ["modified: report.md"]
+
+
+def test_export_no_verify_skips_the_check(tmp_path, capsys, monkeypatch):
+    bundle = _faulty_bundle(tmp_path)
+    capsys.readouterr()
+    _corrupting_add(monkeypatch)
+    assert main(["export", str(bundle), "--no-verify"]) == 0
+    archive = bundle.parent / f"{bundle.name}.zip"
+    assert archive.is_file()
+    assert main(["verify", str(archive)]) == 1
+
+
 def test_export_not_a_bundle(tmp_path, capsys):
     assert main(["export", str(tmp_path)]) == 4
     assert "not a run bundle" in capsys.readouterr().err
