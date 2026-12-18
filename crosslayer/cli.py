@@ -319,14 +319,14 @@ def _cmd_diagnose(args: argparse.Namespace) -> int:
                      "before": scored.top[0]["subsystem"], "after": diag.top, "status": diag.status,
                      "experiments_run": len(diag.steps), "actions": len(diag.actions)})
     n = len(rows)
-    before = sum(r["before"] == r["truth"] for r in rows)
-    after = sum(r["after"] == r["truth"] for r in rows)
+    hits_before = sum(r["before"] == r["truth"] for r in rows)
+    hits_after = sum(r["after"] == r["truth"] for r in rows)
     with_actions = [r for r in rows if r["actions"]]
-    summary = {"diagnosed": n, "top1_before": before, "top1_after": after,
+    summary = {"diagnosed": n, "top1_before": hits_before, "top1_after": hits_after,
                "with_actions": len(with_actions),
                "experiments_run": sum(r["experiments_run"] for r in rows),
                "experiments_if_every_action": sum(r["actions"] for r in rows),
-               "top1_after_rate": after / n}
+               "top1_after_rate": hits_after / n}
     failed = args.min_top1 is not None and summary["top1_after_rate"] < args.min_top1
     if args.json:
         print(json.dumps({"summary": summary, "runs": rows}, indent=2))
@@ -336,7 +336,7 @@ def _cmd_diagnose(args: argparse.Namespace) -> int:
             print(f"  {mark} {r['experiment']:<44} truth {r['truth']:<12} {r['before']:<12} -> {r['after'] or '-':<12} "
                   f"{r['experiments_run']}/{r['actions']} runs  {r['status']}")
         print(f"diagnosed {n} failing labeled runs ({len(with_actions)} with diagnostic actions)")
-        print(f"top-1     {before}/{n} before -> {after}/{n} after")
+        print(f"top-1     {hits_before}/{n} before -> {hits_after}/{n} after")
         print(f"runs      {summary['experiments_run']} follow-up experiments "
               f"(every action everywhere: {summary['experiments_if_every_action']})")
         if failed:
