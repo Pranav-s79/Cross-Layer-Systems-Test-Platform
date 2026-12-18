@@ -1,6 +1,6 @@
 """Command-line entry point.
 
-    crosslayer run EXPERIMENT [--out DIR] [--seed N] [--fail-on SEVERITY]
+    crosslayer run EXPERIMENT [--out DIR] [--seed N] [--fail-on SEVERITY] [--json]
     crosslayer suite SUITE [--out DIR] [--fail-fast] [--retries N] [--fail-on SEVERITY] [--only ID[,ID...] | --since-ref REF] [--junit PATH] [--summary-json PATH] [-j N]
                                       experiments in dependency order, with expected verdicts
     crosslayer suite SUITE --list [--only ID[,ID...] | --since-ref REF] [--json]   print the plan, run nothing
@@ -64,7 +64,7 @@ from crosslayer.core.artifacts.metrics import render_index_metrics, render_metri
 from crosslayer.core.artifacts.first_failure import first_failure, render_first_failure
 from crosslayer.core.contracts.evaluator import verdict_at_threshold
 from crosslayer.core.contracts.loader import load_contracts_file, read_document
-from crosslayer.core.contracts.model import Criticality
+from crosslayer.core.contracts.model import Criticality, FindingKind
 from crosslayer.core.contracts.lint import LintLevel
 from crosslayer.core.contracts.testing import load_contract_tests, run_contract_tests
 from crosslayer.core.contracts.versioning import diff_contracts, render_changelog
@@ -72,7 +72,7 @@ from crosslayer.core.orchestrator.lint import lint_contract_file, lint_experimen
 from crosslayer.core.errors import ConfigError
 from crosslayer.core.orchestrator.compare import compare_bundles, explain_comparison, render_comparison
 from crosslayer.core.orchestrator.experiment import load_experiment, parse_overrides
-from crosslayer.core.orchestrator.runner import ExperimentRunner
+from crosslayer.core.orchestrator.runner import ExperimentRunner, RunResult
 from crosslayer.core.orchestrator.changes import changed_files, select_changed
 from crosslayer.core.orchestrator.suite import (
     MAX_RETRIES,
@@ -110,6 +110,37 @@ from crosslayer.scaffold import create_adapter_project
 from crosslayer.core.verdict import EXIT_CODES, EXIT_CONFIG_ERROR, Verdict
 
 
+def _run_document(result: RunResult, exit_verdict: Verdict) -> dict[str, Any]:
+    """The ``run --json`` document: identity, verdict, per-contract results, top hypothesis."""
+    m = result.manifest
+    contracts = []
+    for r in result.results:
+        violations = r.stats.get("violations")
+        if not isinstance(violations, int):
+            violations = sum(1 for f in r.findings if f.kind is FindingKind.VIOLATION)
+        contracts.append({
+            "id": r.contract.id,
+            "verdict": str(r.verdict),
+            "severity": str(r.contract.severity),
+            "violations": violations,
+        })
+    top = (m.get("localization") or {}).get("top") or []
+    return {
+        "run_id": result.run_id,
+        "experiment": m["experiment"]["name"],
+        "seed": m["experiment"]["seed"],
+        "config_hash": m["config_hash"],
+        "fingerprint": m["events"]["fingerprint"],
+        "bundle": str(result.bundle_dir),
+        "verdict": str(result.verdict),
+        "exit_verdict": str(exit_verdict),
+        "faults": [f["name"] for f in m["faults"]],
+        "errors": list(m["errors"]),
+        "contracts": contracts,
+        "top_hypothesis": top[0] if top else None,
+    }
+
+
 def _cmd_run(args: argparse.Namespace) -> int:
     experiment = load_experiment(args.experiment)
     if args.seed is not None:
@@ -117,6 +148,18 @@ def _cmd_run(args: argparse.Namespace) -> int:
     if args.set:
         experiment = experiment.with_parameters(parse_overrides(args.set))
     runner = ExperimentRunner(args.out)
+    if args.dry_run and args.json:
+        plan = runner.plan(experiment)
+        print(json.dumps({
+            "dry_run": True,
+            "experiment": experiment.name,
+            "adapter": experiment.adapter,
+            "mode": plan.mode,
+            "faults": [f["name"] for f in plan.fault_labels],
+            "overrides": list(args.set),
+            "contracts": [c.id for c in plan.contracts],
+        }, indent=2))
+        return 0
     if args.dry_run:
         plan = runner.plan(experiment)
         print(f"experiment {experiment.name}")
@@ -137,6 +180,10 @@ def _cmd_run(args: argparse.Namespace) -> int:
     if args.fail_on is not None and verdict is Verdict.FAIL:
         verdict = verdict_at_threshold(
             ((r.contract.severity, r.contract.on_fail, r.verdict) for r in result.results), args.fail_on)
+
+    if args.json:
+        print(json.dumps(_run_document(result, verdict), indent=2))
+        return EXIT_CODES[verdict]
 
     print(f"run       {result.run_id}")
     print(f"verdict   {result.verdict.upper()}")
@@ -1062,6 +1109,8 @@ def build_parser() -> argparse.ArgumentParser:
                      help="exit non-zero for a FAIL only if a failing contract has this severity or worse "
                           "(minor, major, critical); lower failures still appear in the report")
     run.add_argument("--quiet", action="store_true", help="do not list per-contract results")
+    run.add_argument("--json", action="store_true",
+                     help="print one JSON document on stdout (with --dry-run: the plan) instead of the text summary")
     run.set_defaults(func=_cmd_run)
 
     suite_p = sub.add_parser("suite", help="run a suite of experiments in dependency order")

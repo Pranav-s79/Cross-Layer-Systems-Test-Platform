@@ -5,6 +5,7 @@ All notable changes are recorded here, in the
 
 ## [Unreleased]
 
+- Add `crosslayer run --json`: one JSON document with identity, config hash, fingerprint, per-contract verdicts and violation counts, and the top localization hypothesis; with `--dry-run` it prints the plan.
 - Fix `crosslayer diagnose` score summary variable names that mypy 2.5 rejected (no behavior change).
 - `crosslayer export` re-verifies the archive it wrote and, on a problem, deletes it, lists the problems and exits 1; `--no-verify` skips the check.
 - Fix suite attempt timing on Windows: attempts are timed with `time.perf_counter`, so a fast experiment no longer reports 0 seconds (this made a suite test fail on Windows CI).
