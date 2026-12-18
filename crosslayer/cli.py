@@ -29,6 +29,8 @@
                                       forget all but the newest N runs per experiment and seed
     crosslayer index verify [--db FILE] [--forget] [--json]
                                       check indexed bundles still exist and match their manifests
+    crosslayer index summary [--db FILE] [--json]
+                                      run counts, date range, verdicts, vanished bundles, most-failing contracts
     crosslayer index runs [--db FILE] [--experiment N] [--verdict V] [--since D] [--limit N] [--json]
     crosslayer history CONTRACT_ID [--experiment N] [--verdict V] [--since D] [--db FILE] [--limit N] [--json]
                                       one contract's verdicts over time, from the index
@@ -999,6 +1001,25 @@ def _cmd_index(args: argparse.Namespace) -> int:
             print(f"index     {args.db}: {len(checked)} run(s) checked, {len(checked) - len(bad)} ok, "
                   f"{len(bad)} missing or changed{tail}")
         return 1 if bad and not args.forget else 0
+    if args.index_command == "summary":
+        with RunIndex(args.db) as index:
+            doc = index.summary()
+        if args.json:
+            print(json.dumps(doc, indent=2))
+        else:
+            print(f"index     {doc['db']}")
+            print(f"runs      {doc['runs']} across {doc['experiments']} experiment(s)")
+            print(f"range     {doc['first_started_at'] or '-'} .. {doc['last_started_at'] or '-'}")
+            print("verdicts  " + (", ".join(f"{k} {v}" for k, v in doc["verdicts"].items()) or "none"))
+            print(f"missing   {len(doc['missing_bundles'])} bundle(s) no longer on disk")
+            for m in doc["missing_bundles"]:
+                print(f"            {m['run_id']}  {m['bundle_path']}")
+            print("most failing contracts")
+            for c in doc["top_failing_contracts"]:
+                print(f"  {c['failures']:>4} fail / {c['runs']:<4} runs  {c['contract_id']}")
+            if not doc["top_failing_contracts"]:
+                print("  none")
+        return 0
     since = parse_since(args.since) if args.since else None
     with RunIndex(args.db) as index:
         runs = index.runs(experiment=args.experiment, verdict=args.verdict, since=since, limit=args.limit)
@@ -1295,6 +1316,10 @@ def build_parser() -> argparse.ArgumentParser:
     vfy.add_argument("--forget", action="store_true", help="remove missing or changed runs from the index (bundles stay)")
     vfy.add_argument("--json", action="store_true", help="print one JSON document")
     vfy.set_defaults(func=_cmd_index)
+    summ = index_sub.add_parser("summary", help="index health: counts, date range, vanished bundles, most-failing contracts")
+    summ.add_argument("--db", type=Path, default=DEFAULT_DB, help=f"index file (default: {DEFAULT_DB})")
+    summ.add_argument("--json", action="store_true", help="print one JSON document")
+    summ.set_defaults(func=_cmd_index)
     runs = index_sub.add_parser("runs", help="list indexed runs, newest first")
     runs.add_argument("--db", type=Path, default=DEFAULT_DB, help=f"index file (default: {DEFAULT_DB})")
     runs.add_argument("--experiment", help="only this experiment name")

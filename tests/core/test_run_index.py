@@ -700,6 +700,64 @@ def test_verify_empty_index_is_clean(tmp_path):
     assert main(["index", "verify", "--db", str(db)]) == 0
 
 
+# -- index summary ------------------------------------------------------
+
+
+def test_summary_counts_and_missing_bundle(copied, capsys):
+    root, db = copied
+    shutil.rmtree(root / "sensor-pipeline-baseline")
+    with RunIndex(db) as idx:
+        doc = idx.summary()
+    assert doc["runs"] == 2 and doc["experiments"] == 2
+    assert doc["verdicts"] == {"fail": 1, "pass": 1}
+    assert doc["first_started_at"] <= doc["last_started_at"]
+    assert [m["experiment"] for m in doc["missing_bundles"]] == ["sensor-pipeline-baseline"]
+    failing = doc["top_failing_contracts"]
+    assert failing and all(c["failures"] >= 1 for c in failing)
+    assert [c["failures"] for c in failing] == sorted((c["failures"] for c in failing), reverse=True)
+
+
+def test_summary_cli_json_matches_text(copied, capsys):
+    root, db = copied
+    shutil.rmtree(root / "sensor-pipeline-baseline")
+    assert main(["index", "summary", "--db", str(db), "--json"]) == 0
+    doc = json.loads(capsys.readouterr().out)
+    assert set(doc) == {"db", "runs", "experiments", "first_started_at", "last_started_at", "verdicts",
+                        "missing_bundles", "top_failing_contracts"}
+    assert main(["index", "summary", "--db", str(db)]) == 0
+    text = capsys.readouterr().out
+    assert f"runs      {doc['runs']} across {doc['experiments']} experiment(s)" in text
+    assert "missing   1 bundle(s) no longer on disk" in text
+    for c in doc["top_failing_contracts"]:
+        assert c["contract_id"] in text
+
+
+def test_summary_empty_index_is_zeros(tmp_path, capsys):
+    db = tmp_path / "e.sqlite"
+    RunIndex(db, create=True).close()
+    assert main(["index", "summary", "--db", str(db), "--json"]) == 0
+    doc = json.loads(capsys.readouterr().out)
+    assert doc["runs"] == 0 and doc["experiments"] == 0 and doc["verdicts"] == {}
+    assert doc["first_started_at"] is None and doc["missing_bundles"] == [] and doc["top_failing_contracts"] == []
+    assert main(["index", "summary", "--db", str(db)]) == 0
+    assert "runs      0 across 0 experiment(s)" in capsys.readouterr().out
+
+
+def test_summary_top_is_limited_to_ten(tmp_path, index):
+    with sqlite3.connect(index.path) as raw:
+        run_id = raw.execute("SELECT run_id FROM runs LIMIT 1").fetchone()[0]
+        raw.executemany("INSERT INTO contract_results (run_id, contract_id, verdict) VALUES (?, ?, 'fail')",
+                        [(run_id, f"zz.extra{i:02d}") for i in range(15)])
+    top = RunIndex(index.path).summary()["top_failing_contracts"]
+    assert len(top) == 10
+
+
+def test_summary_missing_index_exits_4(tmp_path, capsys):
+    assert main(["index", "summary", "--db", str(tmp_path / "none.sqlite")]) == 4
+    assert "no run index" in capsys.readouterr().err
+    assert not (tmp_path / "none.sqlite").exists()
+
+
 # -- named queries ------------------------------------------------------
 
 from crosslayer.core.results.presets import PRESETS, get_preset  # noqa: E402

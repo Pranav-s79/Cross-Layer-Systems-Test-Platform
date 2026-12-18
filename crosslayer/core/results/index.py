@@ -466,6 +466,28 @@ class RunIndex:
             params.append(limit)
         return [dict(row) for row in self._db.execute(sql, params)]
 
+    def summary(self, *, top: int = 10) -> dict[str, Any]:
+        """How healthy the index is: counts, date range, vanished bundles and the most-failing contracts.
+
+        ``missing_bundles`` is a plain existence check of ``<bundle_path>/manifest.json`` (no hashing; see
+        :meth:`verify` for that). ``top_failing_contracts`` lists contracts with at least one ``fail`` result,
+        most failures first, ties by contract id. An empty index gives zero counts and ``null`` dates.
+        """
+        db = self._db
+        runs, experiments, first, last = db.execute(
+            "SELECT count(*), count(DISTINCT experiment), min(started_at), max(started_at) FROM runs").fetchone()
+        verdicts = {row[0]: row[1] for row in db.execute(
+            "SELECT verdict, count(*) FROM runs GROUP BY verdict ORDER BY verdict")}
+        missing = [{"run_id": row["run_id"], "experiment": row["experiment"], "bundle_path": row["bundle_path"]}
+                   for row in db.execute("SELECT run_id, experiment, bundle_path FROM runs ORDER BY started_at, run_id")
+                   if not (Path(row["bundle_path"]) / MANIFEST).is_file()]
+        failing = [{"contract_id": row[0], "failures": row[1], "runs": row[2]} for row in db.execute(
+            "SELECT contract_id, sum(verdict = 'fail') AS failures, count(*) FROM contract_results "
+            "GROUP BY contract_id HAVING failures > 0 ORDER BY failures DESC, contract_id LIMIT ?", (top,))]
+        return {"db": str(self.path), "runs": runs, "experiments": experiments, "first_started_at": first,
+                "last_started_at": last, "verdicts": verdicts, "missing_bundles": missing,
+                "top_failing_contracts": failing}
+
     def known_contracts(self) -> list[str]:
         return [row[0] for row in self._db.execute("SELECT DISTINCT contract_id FROM contract_results ORDER BY 1")]
 
