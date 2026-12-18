@@ -330,6 +330,31 @@ with a one-line reason and take the next one.
   skip that step for very large bundles. Tests: a normal export verifies, a
   simulated write corruption (monkeypatched writer) removes the zip and exits
   1, `--no-verify` skips the check; document in `docs/run-bundle.md`.
+- [ ] **`crosslayer run --json`.** `run` prints a text summary and every
+  other reporting command has a machine-readable mode. Add `--json` that
+  prints one document on stdout: experiment, seed, config hash, functional
+  fingerprint, bundle path, overall verdict, and per-contract id, verdict,
+  severity, and violation count, plus the top localization hypothesis when
+  one exists. Nothing else goes to stdout (progress goes to stderr); exit
+  codes and `--fail-on` are unchanged. Tests: a passing and a faulted
+  sensor-pipeline run parsed as JSON, `--json` combined with `--dry-run`
+  (prints the plan as JSON), a config error still exits 4 with the message on
+  stderr; document in `docs/tooling.md`.
+- [ ] **`crosslayer index summary`.** Answering "how healthy is the index"
+  needs several queries. Add `crosslayer index summary [--json]` that prints
+  run count, experiment count, date range, verdict counts, bundles that no
+  longer exist on disk (a plain existence check, no hashing), and the ten
+  contracts with the most FAIL verdicts. A missing index exits 4; an empty
+  index prints zeros. Tests: an indexed suite output with one deleted bundle,
+  an empty index, JSON keys match the text; document in `docs/run-index.md`.
+- [ ] **`crosslayer contracts list FILE...`.** Contract files are only
+  readable as YAML. Add a command that loads one or more contract files and
+  prints a table of id, kind, severity, owner, boundary (`source ->
+  destination`), and version, sorted by file then id, with `--json`, and
+  `--owner NAME` and `--severity S` filters. Load errors name the file and
+  key path and exit 4. Tests: the sensor-pipeline contracts and a textlog
+  contract file, each filter alone and combined, a malformed file, an empty
+  filter result; document in `docs/contract-language.md`.
 
 Coverage-only items below are lower priority: take them only when no
 capability item above is open, and prefer folding such tests into a feature.
