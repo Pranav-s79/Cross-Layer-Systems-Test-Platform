@@ -340,7 +340,7 @@ with a one-line reason and take the next one.
   sensor-pipeline run parsed as JSON, `--json` combined with `--dry-run`
   (prints the plan as JSON), a config error still exits 4 with the message on
   stderr; document in `docs/tooling.md`.
-- [ ] **`crosslayer index summary`.** Answering "how healthy is the index"
+- [x] **`crosslayer index summary`.** Answering "how healthy is the index"
   needs several queries. Add `crosslayer index summary [--json]` that prints
   run count, experiment count, date range, verdict counts, bundles that no
   longer exist on disk (a plain existence check, no hashing), and the ten
