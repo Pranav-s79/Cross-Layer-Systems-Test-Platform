@@ -309,6 +309,22 @@ parameters, faults, contracts) and prints the adapter, mode, faults, and
 contract ids without executing anything or writing a bundle. It exits 0, or 4
 on a configuration error.
 
+`crosslayer run EXPERIMENT --json` prints one JSON document on stdout instead
+of the text summary (progress and errors stay on stderr; exit codes and
+`--fail-on` are unchanged):
+
+| Key | Value |
+|---|---|
+| `run_id`, `experiment`, `seed`, `config_hash`, `fingerprint`, `bundle` | identity of the run and its bundle |
+| `verdict`, `exit_verdict` | the real verdict, and the one the exit code reflects (differs only under `--fail-on`) |
+| `faults`, `errors` | injected fault names; stage errors from the manifest |
+| `contracts` | per contract `id`, `verdict`, `severity`, `violations` |
+| `top_hypothesis` | the first localization hypothesis, or `null` |
+
+With `--dry-run` it prints the plan instead (`dry_run`, `experiment`,
+`adapter`, `mode`, `faults`, `overrides`, `contracts`). A configuration error
+still exits 4 with the message on stderr and nothing on stdout.
+
 ## Parameter overrides
 
 `crosslayer run EXPERIMENT --set KEY=VALUE` overrides an entry of `parameters`

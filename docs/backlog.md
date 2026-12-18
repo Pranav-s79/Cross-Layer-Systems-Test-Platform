@@ -330,7 +330,7 @@ with a one-line reason and take the next one.
   skip that step for very large bundles. Tests: a normal export verifies, a
   simulated write corruption (monkeypatched writer) removes the zip and exits
   1, `--no-verify` skips the check; document in `docs/run-bundle.md`.
-- [ ] **`crosslayer run --json`.** `run` prints a text summary and every
+- [x] **`crosslayer run --json`.** `run` prints a text summary and every
   other reporting command has a machine-readable mode. Add `--json` that
   prints one document on stdout: experiment, seed, config hash, functional
   fingerprint, bundle path, overall verdict, and per-contract id, verdict,
