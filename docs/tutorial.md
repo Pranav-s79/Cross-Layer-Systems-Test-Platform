@@ -95,6 +95,10 @@ verdict   PASS
   ...
 ```
 
+Add `--watch` to keep this loop open: `crosslayer run my_exp.yaml --watch` re-runs
+each time you save `my_contracts.yaml` and prints the contracts whose verdict
+changed ([details](tooling.md#watch-mode)).
+
 ## 5. Read a failure
 
 Change `<= 64` to `<= 4` (every packet has 8 bytes) and run again. The exit

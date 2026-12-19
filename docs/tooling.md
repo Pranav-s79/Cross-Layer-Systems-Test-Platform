@@ -339,6 +339,20 @@ With `--dry-run` it prints the plan instead (`dry_run`, `experiment`,
 `adapter`, `mode`, `faults`, `overrides`, `contracts`). A configuration error
 still exits 4 with the message on stderr and nothing on stdout.
 
+## Watch mode
+
+`crosslayer run EXPERIMENT --watch` runs once, then polls every second the
+experiment file, its contract files, and its `inputs` (directories are
+walked). A change of a file's modification time or size, or a file appearing or
+vanishing, starts a new run into a new bundle. Each run prints one line (run
+id, verdict, counts per verdict, bundle) and then the contracts whose verdict
+differs from the previous run. A configuration error mid-watch is printed and
+watching continues (the first run's error is printed the same way). Ctrl-C
+exits with the last run's code (4 if the last attempt was a configuration
+error). `--seed`, `--set` and `--fail-on` apply to every run; `--json` and
+`--dry-run` are rejected (exit 4). Edits made while a run is in progress are
+picked up by the next poll only if they change the files again afterwards.
+
 ## Parameter overrides
 
 `crosslayer run EXPERIMENT --set KEY=VALUE` overrides an entry of `parameters`
