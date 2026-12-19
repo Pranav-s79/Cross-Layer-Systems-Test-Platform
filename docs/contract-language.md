@@ -8,6 +8,15 @@ prints one document, `{"ok", "files": [{"file", "kind", "ok", "detail", "error"}
 file could not be read) and `error` is the message naming the offending field.
 Exit codes are the same as without it.
 
+List what files define with `crosslayer contracts list FILE...`: one table per
+file with id, rule kind, severity, owner, boundary (`source -> destination`)
+and version, sorted by file then id. `--owner NAME` and `--severity
+critical|major|minor` filter (combinable); `--json` prints `{"contracts":
+[{"file", "id", "kind", "severity", "owner", "boundary", "version"}]}`. No
+match prints `no contracts match` (or an empty list) and exits 0. A file that
+fails to load exits 4 with the file and key path on stderr; nothing is printed
+to stdout.
+
 ## Fields
 
 | Field | Required | Meaning |

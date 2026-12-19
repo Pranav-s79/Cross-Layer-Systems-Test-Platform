@@ -5,6 +5,7 @@ All notable changes are recorded here, in the
 
 ## [Unreleased]
 
+- Add `crosslayer contracts list FILE... [--owner NAME] [--severity S] [--json]`: a table of id, rule kind, severity, owner, boundary, and version for the contracts in one or more files.
 - Add `crosslayer index summary [--json]`: run and experiment counts, date range, verdict counts, bundles gone from disk, and the ten most-failing contracts.
 - Add `crosslayer run --json`: one JSON document with identity, config hash, fingerprint, per-contract verdicts and violation counts, and the top localization hypothesis; with `--dry-run` it prints the plan.
 - Fix `crosslayer diagnose` score summary variable names that mypy 2.5 rejected (no behavior change).

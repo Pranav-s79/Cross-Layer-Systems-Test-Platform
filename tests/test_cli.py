@@ -898,3 +898,64 @@ def test_suite_summary_json_with_list_is_a_config_error(tmp_path, capsys):
                  "--summary-json", str(tmp_path / "s.json")]) == 4
     assert "--list runs nothing, so it writes no --summary-json file" in capsys.readouterr().err
     assert not (tmp_path / "s.json").exists()
+
+
+SENSOR_CONTRACTS = Path(__file__).resolve().parents[1] / "crosslayer" / "integrations" / "sensor_pipeline" / "contracts.yaml"
+TEXTLOG_CONTRACTS = Path(__file__).resolve().parents[1] / "experiments" / "textlog" / "contracts.yaml"
+
+
+def _contracts_json(capsys, *extra):
+    import json as _json
+    assert main(["contracts", "list", "--json", *extra]) == 0
+    return _json.loads(capsys.readouterr().out)["contracts"]
+
+
+def test_contracts_list_table_groups_by_file_and_sorts_by_id(capsys):
+    assert main(["contracts", "list", str(TEXTLOG_CONTRACTS), str(SENSOR_CONTRACTS)]) == 0
+    out = capsys.readouterr().out
+    first, second = sorted([str(SENSOR_CONTRACTS), str(TEXTLOG_CONTRACTS)])
+    assert out.index(first) < out.index(second)
+    lines = out.splitlines()
+    assert any(line.split()[:1] == ["pipeline.payload_integrity"] and "critical" in line and "ring_buffer -> proc" in line for line in lines)
+    sensor_ids = [l.split()[0] for l in lines if l.strip().startswith("pipeline.")]
+    assert sensor_ids == sorted(sensor_ids)
+
+
+def test_contracts_list_json_has_all_fields(capsys):
+    rows = _contracts_json(capsys, str(TEXTLOG_CONTRACTS))
+    assert [r["id"] for r in rows] == ["demo.request_answered", "demo.request_flow", "demo.server_status_ok"]
+    assert rows[0] == {
+        "file": str(TEXTLOG_CONTRACTS), "id": "demo.request_answered", "kind": "response",
+        "severity": "major", "owner": "api-server", "boundary": "client -> server", "version": 1,
+    }
+
+
+def test_contracts_list_filters_alone_and_combined(capsys):
+    both = (str(SENSOR_CONTRACTS), str(TEXTLOG_CONTRACTS))
+    by_owner = _contracts_json(capsys, "--owner", "api-server", *both)
+    assert {r["owner"] for r in by_owner} == {"api-server"} and len(by_owner) == 2
+    critical = _contracts_json(capsys, "--severity", "critical", *both)
+    assert [r["id"] for r in critical] == ["pipeline.payload_integrity", "pipeline.rx_accounted"]
+    combined = _contracts_json(capsys, "--owner", "firmware-rx", "--severity", "critical", *both)
+    assert [r["id"] for r in combined] == ["pipeline.rx_accounted"]
+
+
+def test_contracts_list_empty_result_is_not_an_error(capsys):
+    assert _contracts_json(capsys, "--owner", "nobody", str(SENSOR_CONTRACTS)) == []
+    assert main(["contracts", "list", "--owner", "nobody", str(SENSOR_CONTRACTS)]) == 0
+    assert "no contracts match" in capsys.readouterr().out
+
+
+def test_contracts_list_malformed_file_names_file_and_key_and_exits_4(tmp_path, capsys):
+    broken = tmp_path / "broken.yaml"
+    broken.write_text("schema_version: 1\ncontracts:\n  - id: X\n", encoding="utf-8")
+    assert main(["contracts", "list", str(SENSOR_CONTRACTS), str(broken)]) == 4
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert str(broken) in captured.err and "missing required keys" in captured.err
+
+
+def test_contracts_list_unknown_severity_rejected_at_parse_time(capsys):
+    with pytest.raises(SystemExit):
+        main(["contracts", "list", "--severity", "fatal", str(SENSOR_CONTRACTS)])
+    assert "critical" in capsys.readouterr().err

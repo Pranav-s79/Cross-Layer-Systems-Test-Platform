@@ -347,7 +347,7 @@ with a one-line reason and take the next one.
   contracts with the most FAIL verdicts. A missing index exits 4; an empty
   index prints zeros. Tests: an indexed suite output with one deleted bundle,
   an empty index, JSON keys match the text; document in `docs/run-index.md`.
-- [ ] **`crosslayer contracts list FILE...`.** Contract files are only
+- [x] **`crosslayer contracts list FILE...`.** Contract files are only
   readable as YAML. Add a command that loads one or more contract files and
   prints a table of id, kind, severity, owner, boundary (`source ->
   destination`), and version, sorted by file then id, with `--json`, and
