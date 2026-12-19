@@ -355,6 +355,34 @@ with a one-line reason and take the next one.
   key path and exit 4. Tests: the sensor-pipeline contracts and a textlog
   contract file, each filter alone and combined, a malformed file, an empty
   filter result; document in `docs/contract-language.md`.
+- [ ] **`crosslayer suite --summary-md PATH`.** CI systems show Markdown
+  (GitHub step summaries, pull request comments) but the suite summary is
+  plain text. Write a Markdown table with one row per experiment id (sweeps as
+  `id@seed`): status, verdict, expected verdict, failing contract ids, and the
+  top localization hypothesis, plus a totals line. It reflects `--only`,
+  `--since-ref`, `--fail-fast` and `--retries` as `--summary-json` does, and
+  escapes pipe characters in cell text. An unwritable path exits 4 before
+  anything runs. Tests: a suite with a skipped entry and a failing
+  expectation (parse the table rows), pipe escaping, unwritable path;
+  document with a step-summary example in `docs/tooling.md`.
+- [ ] **`crosslayer contracts show ID FILE...`.** `contracts list` gives one
+  row per contract, but reading a contract's full definition still means
+  opening YAML. Print one contract's resolved definition: description,
+  severity, owner, boundary, version, rule kind and its parameters, evidence
+  settings, and the file and line it comes from. Text and `--json`. An unknown
+  id exits 4 and lists the ids found; an id defined in two files exits 4 and
+  names both. Tests: a sensor-pipeline contract and a textlog contract, an
+  unknown id, a duplicate id; document in `docs/contract-language.md`.
+- [ ] **`crosslayer run --watch`.** Contract authoring is a loop of edit, run,
+  read. Add `--watch` that runs the experiment, then polls (stdlib, 1 s
+  interval) the experiment file, its contract files, and its fixture inputs,
+  and re-runs into a new bundle when a file's mtime or hash changes, printing
+  one summary line per run and the verdicts that changed since the previous
+  one. Ctrl-C exits with the last run's code. A config error mid-watch prints
+  the message and keeps watching. Not combinable with `--json`. Tests: drive
+  the loop with an injected poller and a fake clock (no sleeping): an edit
+  triggers one re-run, no edit triggers none, a broken edit then a fixed one
+  recovers; document in `docs/tutorial.md` and `docs/tooling.md`.
 
 Coverage-only items below are lower priority: take them only when no
 capability item above is open, and prefer folding such tests into a feature.
