@@ -153,6 +153,12 @@ def _watched_files(experiment: ExperimentConfig | None, path: Path) -> list[Path
     return files
 
 
+def _poll_wait() -> bool:
+    """Block for one watch poll interval; False would stop watching (tests replace this)."""
+    time.sleep(POLL_SECONDS)
+    return True
+
+
 def _cmd_run_watch(args: argparse.Namespace) -> int:
     if args.json or args.dry_run:
         flag = "--json" if args.json else "--dry-run"
@@ -180,12 +186,8 @@ def _cmd_run_watch(args: argparse.Namespace) -> int:
         summary = f"run {result.run_id}  {result.verdict.upper()}  ({tally})  {result.bundle_dir}"
         return WatchRun(EXIT_CODES[verdict], summary, {r.contract.id: str(r.verdict) for r in result.results})
 
-    def interval() -> bool:
-        time.sleep(POLL_SECONDS)
-        return True
-
     print(f"watching {args.experiment}; Ctrl-C to stop")
-    return watch(run_once, lambda: _watched_files(loaded, args.experiment), wait=interval,
+    return watch(run_once, lambda: _watched_files(loaded, args.experiment), wait=_poll_wait,
                  config_error_code=EXIT_CONFIG_ERROR)
 
 

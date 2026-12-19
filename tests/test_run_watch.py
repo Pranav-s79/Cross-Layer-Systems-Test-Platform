@@ -1,4 +1,4 @@
-"""``crosslayer run --watch``: real runs, with ``time.sleep`` replaced by a script of edits."""
+"""``crosslayer run --watch``: real runs, with the poll wait replaced by a script of edits."""
 
 from __future__ import annotations
 
@@ -28,13 +28,14 @@ def exp(tmp_path):
 def _script(monkeypatch, steps):
     it = iter(steps)
 
-    def fake_sleep(_seconds):
+    def fake_wait():
         step = next(it, None)
         if step is None:
             raise KeyboardInterrupt
         step()
+        return True
 
-    monkeypatch.setattr("crosslayer.cli.time.sleep", fake_sleep)
+    monkeypatch.setattr("crosslayer.cli._poll_wait", fake_wait)
 
 
 def test_input_edit_reruns_and_prints_changed_verdicts(exp, tmp_path, monkeypatch, capsys):
