@@ -595,6 +595,46 @@ def _cmd_check(args: argparse.Namespace) -> int:
     return status
 
 
+def _cmd_contracts(args: argparse.Namespace) -> int:
+    """``contracts list``: one row per contract, from one or more files."""
+    rows: list[dict] = []
+    for path in args.files:
+        for contract in load_contracts_file(path):
+            rows.append({
+                "file": str(path),
+                "id": contract.id,
+                "kind": contract.rule.kind,
+                "severity": str(contract.severity),
+                "owner": contract.owner,
+                "boundary": f"{contract.source} -> {contract.destination}",
+                "version": contract.version,
+            })
+    if args.owner is not None:
+        rows = [r for r in rows if r["owner"] == args.owner]
+    if args.severity is not None:
+        rows = [r for r in rows if r["severity"] == args.severity]
+    rows.sort(key=lambda r: (r["file"], r["id"]))
+    if args.json:
+        print(json.dumps({"contracts": rows}, indent=2))
+        return 0
+    if not rows:
+        print("no contracts match")
+        return 0
+    headers = ["id", "kind", "severity", "owner", "boundary", "version"]
+    table = [[str(r[h]) for h in headers] for r in rows]
+    widths = [max(len(h), *(len(t[i]) for t in table)) for i, h in enumerate(headers)]
+    current_file = None
+    for row, rec in zip(table, rows):
+        if rec["file"] != current_file:
+            if current_file is not None:
+                print()
+            current_file = rec["file"]
+            print(current_file)
+            print("  " + "  ".join(h.ljust(w) for h, w in zip(headers, widths)).rstrip())
+        print("  " + "  ".join(c.ljust(w) for c, w in zip(row, widths)).rstrip())
+    return 0
+
+
 def _cmd_test_contracts(args: argparse.Namespace) -> int:
     failed = 0
     uncovered_total: list[str] = []
@@ -1229,6 +1269,15 @@ def build_parser() -> argparse.ArgumentParser:
     check.add_argument("files", type=Path, nargs="+")
     check.add_argument("--json", action="store_true", help="print one JSON document instead of text lines")
     check.set_defaults(func=_cmd_check)
+
+    contracts_p = sub.add_parser("contracts", help="inspect contract files")
+    contracts_sub = contracts_p.add_subparsers(dest="contracts_command", required=True)
+    clist = contracts_sub.add_parser("list", help="table of id, kind, severity, owner, boundary and version")
+    clist.add_argument("files", type=Path, nargs="+")
+    clist.add_argument("--owner", help="only contracts owned by this name")
+    clist.add_argument("--severity", choices=[str(c) for c in Criticality], help="only contracts of this severity")
+    clist.add_argument("--json", action="store_true", help="print one JSON document instead of a table")
+    clist.set_defaults(func=_cmd_contracts)
 
     tests = sub.add_parser("test-contracts", help="run contract tests (known-good / known-bad traces)")
     tests.add_argument("files", type=Path, nargs="+")
