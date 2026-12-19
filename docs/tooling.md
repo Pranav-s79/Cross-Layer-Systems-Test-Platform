@@ -208,6 +208,20 @@ crosslayer suite experiments/reference/suite.yaml --out runs
   mirror the run. Parent directories are created; a directory or an
   unwritable path is a configuration error (exit 4) raised before anything
   runs, and `--list` with `--summary-json` is one too.
+* `--summary-md PATH` also writes the summary as a Markdown table for CI step
+  summaries and pull request comments: one row per entry (sweeps as
+  `id@seed`) with status (as in `--summary-json`), verdict, expected verdict,
+  failing contract ids and the top localization hypothesis
+  (`subsystem / interface (probability)`), then a totals line. Entries that
+  never ran show `-`; pipes in cell text are escaped. It follows `--only`,
+  `--since-ref`, `--fail-fast` and `--retries`. Path errors and `--list` are
+  configuration errors (exit 4), as for `--summary-json`. In GitHub Actions:
+
+  ```yaml
+  - run: crosslayer suite experiments/suite.yaml --out runs --summary-md summary.md
+  - if: always()
+    run: cat summary.md >> "$GITHUB_STEP_SUMMARY"
+  ```
 * Output: `runs/suite-<name>-<time>/` with `summary.json`, `report.md`,
   `junit.xml`, and each run's bundle. Exit 0 only if every experiment met its
   expectation.

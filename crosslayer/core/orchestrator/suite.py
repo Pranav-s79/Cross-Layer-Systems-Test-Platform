@@ -710,6 +710,61 @@ def render_suite_summary(outcome: SuiteResult, wall_seconds: float) -> str:
     return json.dumps(doc, indent=2) + "\n"
 
 
+def _md_cell(text: str) -> str:
+    """Escape text for a Markdown table cell: pipes are backslash-escaped, newlines become spaces."""
+    return " ".join(text.split()).replace("|", "\\|")
+
+
+def _bundle_findings(bundle: Path | None) -> tuple[list[str], str]:
+    """Failing contract ids and the top localization hypothesis of a bundle (``-`` when unavailable)."""
+    if bundle is None:
+        return [], "-"
+    failing: list[str] = []
+    try:
+        doc = json.loads((bundle / "contracts.json").read_text(encoding="utf-8"))
+        failing = [r["result"]["contract_id"] for r in doc["contracts"]
+                   if r["result"]["verdict"] in ("fail", "error")]
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    top = "-"
+    try:
+        hyps = json.loads((bundle / "manifest.json").read_text(encoding="utf-8"))["localization"]["top"]
+        if hyps:
+            h = hyps[0]
+            where = h["subsystem"] + (f" / {h['interface']}" if h.get("interface") else "")
+            top = f"{where} ({h['probability']:.2f})"
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return failing, top
+
+
+def render_suite_summary_md(outcome: SuiteResult, wall_seconds: float) -> str:
+    """The ``--summary-md`` document: a Markdown table with one row per experiment plus a totals line.
+
+    Statuses match ``--summary-json``. Failing contract ids and the top localization hypothesis
+    come from the entry's bundle; entries that never ran show ``-``.
+    """
+    names = {"met": "ok", "unmet": "failed", "blocked": "failed", "flaky": "flaky", "skipped": "skipped"}
+    lines = [f"### Suite `{_md_cell(outcome.suite.name)}`: {'PASSED' if outcome.passed else 'FAILED'}", ""]
+    if outcome.since_ref is not None:
+        lines += [f"Selected by changes since `{_md_cell(outcome.since_ref)}`.", ""]
+    lines += ["| Experiment | Status | Verdict | Expected | Failing contracts | Top hypothesis |",
+              "|---|---|---|---|---|---|"]
+    counts = {name: 0 for name in ("ok", "failed", "flaky", "skipped")}
+    for r in outcome.results:
+        status = names[r.status]
+        counts[status] += 1
+        failing, top = _bundle_findings(r.bundle_dir)
+        verdict = r.verdict.upper() if r.verdict else "-"
+        cells = [f"`{_md_cell(r.entry.id)}`", status, verdict, r.entry.expect.upper(),
+                 ", ".join(f"`{_md_cell(c)}`" for c in failing) or "-", _md_cell(top)]
+        lines.append("| " + " | ".join(cells) + " |")
+    total = sum(counts.values())
+    lines += ["", f"{total} experiments: " + ", ".join(f"{n} {name}" for name, n in counts.items())
+              + f" in {wall_seconds:.1f} s"]
+    return "\n".join(lines) + "\n"
+
+
 def _write_outputs(outcome: SuiteResult) -> None:
     d = outcome.suite_dir
     sweeps = sweep_summaries(outcome.results)

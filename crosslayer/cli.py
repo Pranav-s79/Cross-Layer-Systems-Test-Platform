@@ -1,7 +1,7 @@
 """Command-line entry point.
 
     crosslayer run EXPERIMENT [--out DIR] [--seed N] [--fail-on SEVERITY] [--json]
-    crosslayer suite SUITE [--out DIR] [--fail-fast] [--retries N] [--fail-on SEVERITY] [--only ID[,ID...] | --since-ref REF] [--junit PATH] [--summary-json PATH] [-j N]
+    crosslayer suite SUITE [--out DIR] [--fail-fast] [--retries N] [--fail-on SEVERITY] [--only ID[,ID...] | --since-ref REF] [--junit PATH] [--summary-json PATH] [--summary-md PATH] [-j N]
                                       experiments in dependency order, with expected verdicts
     crosslayer suite SUITE --list [--only ID[,ID...] | --since-ref REF] [--json]   print the plan, run nothing
     crosslayer replay BUNDLE [--out DIR] [--json]   re-run a bundle's configuration and compare hashes
@@ -86,6 +86,7 @@ from crosslayer.core.orchestrator.suite import (
     plan_entries,
     render_suite_junit,
     render_suite_summary,
+    render_suite_summary_md,
     select_entries,
 )
 from crosslayer.core.diagnosis.scoring import score_paths, summarize
@@ -810,6 +811,10 @@ def _cmd_suite(args: argparse.Namespace) -> int:
         if args.list:
             raise ConfigError("--list runs nothing, so it writes no --summary-json file")
         _check_writable(args.summary_json, "--summary-json")
+    if args.summary_md is not None:
+        if args.list:
+            raise ConfigError("--list runs nothing, so it writes no --summary-md file")
+        _check_writable(args.summary_md, "--summary-md")
     if args.list:
         return _list_suite(suite, args)
     print(f"suite     {suite.name} ({len(suite.entries)} experiments)")
@@ -836,6 +841,9 @@ def _cmd_suite(args: argparse.Namespace) -> int:
     if args.summary_json is not None:
         args.summary_json.write_text(render_suite_summary(outcome, time.monotonic() - started),
                                      encoding="utf-8", newline="\n")
+    if args.summary_md is not None:
+        args.summary_md.write_text(render_suite_summary_md(outcome, time.monotonic() - started),
+                                   encoding="utf-8", newline="\n")
     if args.junit is not None:
         args.junit.parent.mkdir(parents=True, exist_ok=True)
         args.junit.write_text(render_suite_junit(outcome), encoding="utf-8", newline="\n")
@@ -845,6 +853,8 @@ def _cmd_suite(args: argparse.Namespace) -> int:
         print(f"junit     {args.junit}")
     if args.summary_json is not None:
         print(f"summary   {args.summary_json}")
+    if args.summary_md is not None:
+        print(f"summary   {args.summary_md}")
     return 0 if outcome.passed else 1
 
 
@@ -1200,6 +1210,9 @@ def build_parser() -> argparse.ArgumentParser:
     suite_p.add_argument("--summary-json", type=Path, metavar="PATH",
                          help="also write the suite summary as JSON: per experiment (sweeps as id@seed) the "
                               "verdict, expected verdict, status, bundle path and seconds, plus totals")
+    suite_p.add_argument("--summary-md", type=Path, metavar="PATH",
+                         help="also write the suite summary as a Markdown table (for CI step summaries): per "
+                              "experiment the status, verdicts, failing contract ids and top hypothesis")
     suite_p.add_argument("-j", "--jobs", type=_jobs, default=1, metavar="N",
                          help="run up to N experiments at once once their dependencies are done; "
                               "'auto' uses every CPU (default: 1)")
