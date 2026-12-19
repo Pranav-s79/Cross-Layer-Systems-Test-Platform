@@ -37,6 +37,7 @@ CI runs all of them on every push: ruff and mypy in the lint job, a coverage rep
 | Flaky contracts | `test_flaky.py` | Disagreeing repeats, counts and flips, config-hash and per-seed grouping, `--min-runs`, `--fail-on-flaky` |
 | Dashboard | `test_dashboard.py` | Per-day health, latest-run owner grouping, localization scoring, escaping, no scripts or URLs, byte-for-byte determinism, the JSON document matching the page, empty index, CLI errors |
 | Regressions | `test_regressions.py` | Flips, newly failing contracts, timing and first-violation shifts against tolerances, first-appearance links, per-seed series, CLI exit codes |
+| Watch mode | `test_watch.py` (loop, injected clock), `tests/test_run_watch.py` (real runs, scripted edits) | An edit triggers one re-run, none triggers none; a broken edit then a fix recovers; Ctrl-C returns the last code |
 | Run index | `test_run_index.py` | Rows match the bundles; re-adding is a no-op; filters and ordering; a bad bundle adds nothing; foreign or newer databases are refused |
 | Tooling | `test_contract_testing.py`, `test_lint.py`, `test_schemas.py`, `test_suite.py`, `test_versioning.py` | Each Phase 2 tool; schemas never stricter than the loaders |
 | Architecture | `test_import_boundary.py` | The core never imports an integration or a non-approved library |

@@ -373,7 +373,7 @@ with a one-line reason and take the next one.
   id exits 4 and lists the ids found; an id defined in two files exits 4 and
   names both. Tests: a sensor-pipeline contract and a textlog contract, an
   unknown id, a duplicate id; document in `docs/contract-language.md`.
-- [ ] **`crosslayer run --watch`.** Contract authoring is a loop of edit, run,
+- [x] **`crosslayer run --watch`.** Contract authoring is a loop of edit, run,
   read. Add `--watch` that runs the experiment, then polls (stdlib, 1 s
   interval) the experiment file, its contract files, and its fixture inputs,
   and re-runs into a new bundle when a file's mtime or hash changes, printing

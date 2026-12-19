@@ -1,6 +1,6 @@
 """Command-line entry point.
 
-    crosslayer run EXPERIMENT [--out DIR] [--seed N] [--fail-on SEVERITY] [--json]
+    crosslayer run EXPERIMENT [--out DIR] [--seed N] [--fail-on SEVERITY] [--json | --watch]
     crosslayer suite SUITE [--out DIR] [--fail-fast] [--retries N] [--fail-on SEVERITY] [--only ID[,ID...] | --since-ref REF] [--junit PATH] [--summary-json PATH] [--summary-md PATH] [-j N]
                                       experiments in dependency order, with expected verdicts
     crosslayer suite SUITE --list [--only ID[,ID...] | --since-ref REF] [--json]   print the plan, run nothing
@@ -74,7 +74,7 @@ from crosslayer.core.contracts.versioning import diff_contracts, render_changelo
 from crosslayer.core.orchestrator.lint import lint_contract_file, lint_experiment
 from crosslayer.core.errors import ConfigError
 from crosslayer.core.orchestrator.compare import compare_bundles, explain_comparison, render_comparison
-from crosslayer.core.orchestrator.experiment import load_experiment, parse_overrides
+from crosslayer.core.orchestrator.experiment import ExperimentConfig, load_experiment, parse_overrides
 from crosslayer.core.orchestrator.runner import ExperimentRunner, RunResult
 from crosslayer.core.orchestrator.changes import changed_files, select_changed
 from crosslayer.core.orchestrator.suite import (
@@ -109,6 +109,7 @@ from crosslayer.core.results import (
     render_flaky,
     repeated_series,
 )
+from crosslayer.core.orchestrator.watch import POLL_SECONDS, WatchRun, watch
 from crosslayer.core.schemas import SCHEMAS
 from crosslayer.scaffold import create_adapter_project
 from crosslayer.core.verdict import EXIT_CODES, EXIT_CONFIG_ERROR, Verdict
@@ -145,7 +146,52 @@ def _run_document(result: RunResult, exit_verdict: Verdict) -> dict[str, Any]:
     }
 
 
+def _watched_files(experiment: ExperimentConfig | None, path: Path) -> list[Path]:
+    files = [path.resolve()]
+    if experiment is not None:
+        files += [Path(f).resolve() for f in (*experiment.contract_files, *experiment.inputs)]
+    return files
+
+
+def _cmd_run_watch(args: argparse.Namespace) -> int:
+    if args.json or args.dry_run:
+        flag = "--json" if args.json else "--dry-run"
+        raise ConfigError(f"--watch cannot be combined with {flag}", location=str(args.experiment))
+    loaded: ExperimentConfig | None = None
+
+    def run_once() -> WatchRun:
+        nonlocal loaded
+        loaded = None
+        experiment = load_experiment(args.experiment)
+        loaded = experiment
+        if args.seed is not None:
+            experiment = experiment.with_seed(args.seed)
+        if args.set:
+            experiment = experiment.with_parameters(parse_overrides(args.set))
+        result = ExperimentRunner(args.out).run(experiment)
+        verdict = result.verdict
+        if args.fail_on is not None and verdict is Verdict.FAIL:
+            verdict = verdict_at_threshold(
+                ((r.contract.severity, r.contract.on_fail, r.verdict) for r in result.results), args.fail_on)
+        counts: dict[str, int] = {}
+        for r in result.results:
+            counts[str(r.verdict)] = counts.get(str(r.verdict), 0) + 1
+        tally = ", ".join(f"{n} {v}" for v, n in sorted(counts.items())) or "no contracts"
+        summary = f"run {result.run_id}  {result.verdict.upper()}  ({tally})  {result.bundle_dir}"
+        return WatchRun(EXIT_CODES[verdict], summary, {r.contract.id: str(r.verdict) for r in result.results})
+
+    def interval() -> bool:
+        time.sleep(POLL_SECONDS)
+        return True
+
+    print(f"watching {args.experiment}; Ctrl-C to stop")
+    return watch(run_once, lambda: _watched_files(loaded, args.experiment), wait=interval,
+                 config_error_code=EXIT_CONFIG_ERROR)
+
+
 def _cmd_run(args: argparse.Namespace) -> int:
+    if args.watch:
+        return _cmd_run_watch(args)
     experiment = load_experiment(args.experiment)
     if args.seed is not None:
         experiment = experiment.with_seed(args.seed)
@@ -1246,6 +1292,9 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--fail-on", type=_severity, metavar="SEVERITY",
                      help="exit non-zero for a FAIL only if a failing contract has this severity or worse "
                           "(minor, major, critical); lower failures still appear in the report")
+    run.add_argument("--watch", action="store_true",
+                     help="re-run into a new bundle whenever the experiment, its contract files or its inputs "
+                          "change; Ctrl-C exits with the last run's code")
     run.add_argument("--quiet", action="store_true", help="do not list per-contract results")
     run.add_argument("--json", action="store_true",
                      help="print one JSON document on stdout (with --dry-run: the plan) instead of the text summary")
