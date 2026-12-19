@@ -355,7 +355,7 @@ with a one-line reason and take the next one.
   key path and exit 4. Tests: the sensor-pipeline contracts and a textlog
   contract file, each filter alone and combined, a malformed file, an empty
   filter result; document in `docs/contract-language.md`.
-- [ ] **`crosslayer suite --summary-md PATH`.** CI systems show Markdown
+- [x] **`crosslayer suite --summary-md PATH`.** CI systems show Markdown
   (GitHub step summaries, pull request comments) but the suite summary is
   plain text. Write a Markdown table with one row per experiment id (sweeps as
   `id@seed`): status, verdict, expected verdict, failing contract ids, and the

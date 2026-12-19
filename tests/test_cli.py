@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -959,3 +960,74 @@ def test_contracts_list_unknown_severity_rejected_at_parse_time(capsys):
     with pytest.raises(SystemExit):
         main(["contracts", "list", "--severity", "fatal", str(SENSOR_CONTRACTS)])
     assert "critical" in capsys.readouterr().err
+
+
+def _md_rows(text):
+    """Table body rows of the suite summary, as lists of stripped cells."""
+    rows = [line for line in text.splitlines() if line.startswith("| ")][1:]
+    return [[c.strip() for c in re.split(r"(?<!\\)\|", line.strip()[1:-1])] for line in rows]
+
+
+def test_suite_summary_md_has_a_row_per_experiment_and_a_totals_line(tmp_path, capsys):
+    out = tmp_path / "nested" / "summary.md"
+    assert main(["suite", str(_summary_suite(tmp_path)), "--out", str(tmp_path / "runs"),
+                 "--only", "good,after_wrong", "--summary-md", str(out)]) == 1
+    assert f"summary   {out}" in capsys.readouterr().out
+    text = out.read_text(encoding="utf-8")
+    assert text.startswith("### Suite `s`: FAILED")
+    rows = {r[0].strip("`"): r for r in _md_rows(text)}
+    assert list(rows) == ["good", "wrong", "after_wrong", "other"]
+    assert rows["good"][1:4] == ["ok", "PASS", "PASS"] and rows["good"][4] == "-"
+    assert rows["wrong"][1:4] == ["failed", "PASS", "FAIL"]
+    assert rows["after_wrong"][1:] == ["failed", "-", "PASS", "-", "-"]
+    assert rows["other"][1:] == ["skipped", "-", "PASS", "-", "-"]
+    assert text.rstrip().splitlines()[-1].startswith("4 experiments: 1 ok, 2 failed, 0 flaky, 1 skipped in ")
+
+
+def test_suite_summary_md_lists_failing_contracts_and_top_hypothesis(tmp_path, capsys):
+    suite = tmp_path / "suite.yaml"
+    suite.write_text("schema_version: 1\nname: s\nexperiments:\n"
+                     f"  - id: broken\n    path: {EXPERIMENTS / 'fault_silent_drop.yaml'}\n    expect: fail\n",
+                     encoding="utf-8")
+    out = tmp_path / "summary.md"
+    assert main(["suite", str(suite), "--out", str(tmp_path / "runs"), "--summary-md", str(out)]) == 0
+    capsys.readouterr()
+    (row,) = _md_rows(out.read_text(encoding="utf-8"))
+    assert row[1:4] == ["ok", "FAIL", "FAIL"]
+    assert "`pipeline." in row[4]
+    assert re.search(r"\w+ \(0\.\d\d\)", row[5])
+
+
+def test_suite_summary_md_names_sweep_seeds_and_escapes_pipes(tmp_path, capsys, monkeypatch):
+    suite = tmp_path / "suite.yaml"
+    suite.write_text("schema_version: 1\nname: s\nexperiments:\n"
+                     f"  - id: sweep\n    path: {EXPERIMENTS / 'baseline.yaml'}\n    seeds: [3, 7]\n",
+                     encoding="utf-8")
+    out = tmp_path / "summary.md"
+    assert main(["suite", str(suite), "--out", str(tmp_path / "runs"), "--only", "sweep@7",
+                 "--summary-md", str(out)]) == 0
+    capsys.readouterr()
+    assert [(r[0], r[1]) for r in _md_rows(out.read_text(encoding="utf-8"))] == [
+        ("`sweep@3`", "skipped"), ("`sweep@7`", "ok")]
+    from crosslayer.core.orchestrator.suite import _md_cell
+    assert _md_cell("a|b\nc") == "a\\|b c"
+
+
+@pytest.mark.parametrize("make, message", [
+    (lambda tmp: tmp, "is a directory"),
+    (lambda tmp: tmp / "a-file" / "summary.md", "cannot write"),
+])
+def test_suite_summary_md_unwritable_path_fails_before_running(make, message, tmp_path, capsys):
+    (tmp_path / "a-file").write_text("x", encoding="utf-8")
+    assert main(["suite", str(_summary_suite(tmp_path)), "--out", str(tmp_path / "runs"),
+                 "--summary-md", str(make(tmp_path))]) == 4
+    err = capsys.readouterr().err
+    assert "--summary-md:" in err and message in err
+    assert not (tmp_path / "runs").exists()
+
+
+def test_suite_summary_md_with_list_is_a_config_error(tmp_path, capsys):
+    assert main(["suite", str(EXPERIMENTS / "suite.yaml"), "--list",
+                 "--summary-md", str(tmp_path / "s.md")]) == 4
+    assert "--list runs nothing, so it writes no --summary-md file" in capsys.readouterr().err
+    assert not (tmp_path / "s.md").exists()
