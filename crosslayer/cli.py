@@ -14,6 +14,7 @@
     crosslayer compare BASELINE_BUNDLE CANDIDATE_BUNDLE [--json] [--explain]
     crosslayer adapters [--json] [--check]
     crosslayer check FILE... [--json] validate contract or experiment files
+    crosslayer contracts show ID FILE... [--json]   one contract's resolved definition, file and line
     crosslayer test-contracts FILE... run contract tests (known-good / known-bad traces); --json
     crosslayer lint FILE...           static checks; --adapter for catalog checks, --strict, --json
     crosslayer schema [NAME]          JSON Schemas for editors (--write DIR)
@@ -65,7 +66,7 @@ from crosslayer.core.artifacts.diagnosis_trail import diagnosis_trail, render_di
 from crosslayer.core.artifacts.metrics import render_index_metrics, render_metrics, write_metrics
 from crosslayer.core.artifacts.first_failure import first_failure, render_first_failure
 from crosslayer.core.contracts.evaluator import verdict_at_threshold
-from crosslayer.core.contracts.loader import load_contracts_file, read_document
+from crosslayer.core.contracts.loader import contract_lines, load_contracts_file, read_document
 from crosslayer.core.contracts.model import Criticality, FindingKind
 from crosslayer.core.contracts.lint import LintLevel
 from crosslayer.core.contracts.testing import load_contract_tests, run_contract_tests
@@ -633,6 +634,72 @@ def _cmd_contracts(args: argparse.Namespace) -> int:
             print(current_file)
             print("  " + "  ".join(h.ljust(w) for h, w in zip(headers, widths)).rstrip())
         print("  " + "  ".join(c.ljust(w) for c, w in zip(row, widths)).rstrip())
+    return 0
+
+
+def _cmd_contracts_show(args: argparse.Namespace) -> int:
+    """``contracts show ID FILE...``: one contract's resolved definition."""
+    found: list[tuple[str, int | None, Any]] = []
+    all_ids: set[str] = set()
+    for path in args.files:
+        lines = contract_lines(path)
+        for i, contract in enumerate(load_contracts_file(path)):
+            all_ids.add(contract.id)
+            if contract.id == args.id:
+                found.append((str(path), lines[i] if i < len(lines) else None, contract))
+    if not found:
+        raise ConfigError(f"no contract with id {args.id!r}; ids found: {', '.join(sorted(all_ids)) or '(none)'}")
+    if len(found) > 1:
+        where = ", ".join(f"{f}:{ln}" if ln else f for f, ln, _ in found)
+        raise ConfigError(f"contract id {args.id!r} is defined more than once: {where}")
+    file, line, contract = found[0]
+    definition = contract.definition
+    rule = definition["rule"]
+    doc = {
+        "id": contract.id,
+        "file": file,
+        "line": line,
+        "title": contract.title,
+        "description": contract.description,
+        "owner": contract.owner,
+        "boundary": {"source": contract.source, "destination": contract.destination},
+        "severity": str(contract.severity),
+        "on_fail": str(contract.on_fail),
+        "version": contract.version,
+        "tags": list(contract.tags),
+        "rule": dict(rule),
+        "precondition": definition.get("precondition"),
+        "evidence": [dict(s) for s in ([definition["evidence"]] if isinstance(definition.get("evidence"), dict) else definition.get("evidence", []))],
+    }
+    if args.json:
+        print(json.dumps(doc, indent=2))
+        return 0
+
+    def compact(value: Any) -> str:
+        return json.dumps(value, separators=(", ", ": "))
+
+    print(f"{doc['id']}  ({file}{f':{line}' if line else ''})")
+    print(f"  title        {doc['title']}")
+    if doc["description"]:
+        print(f"  description  {' '.join(doc['description'].split())}")
+    print(f"  owner        {doc['owner']}")
+    print(f"  boundary     {contract.source} -> {contract.destination}")
+    print(f"  severity     {doc['severity']}")
+    print(f"  on_fail      {doc['on_fail']}")
+    print(f"  version      {doc['version']}")
+    if doc["tags"]:
+        print(f"  tags         {', '.join(doc['tags'])}")
+    print(f"  rule         {rule.get('kind')}")
+    for key, value in rule.items():
+        if key != "kind":
+            print(f"    {key}: {compact(value)}")
+    print(f"  precondition {compact(doc['precondition']) if doc['precondition'] is not None else '-'}")
+    if doc["evidence"]:
+        print("  evidence")
+        for selector in doc["evidence"]:
+            print(f"    {compact(selector)}")
+    else:
+        print("  evidence     -")
     return 0
 
 
@@ -1291,6 +1358,11 @@ def build_parser() -> argparse.ArgumentParser:
     clist.add_argument("--severity", choices=[str(c) for c in Criticality], help="only contracts of this severity")
     clist.add_argument("--json", action="store_true", help="print one JSON document instead of a table")
     clist.set_defaults(func=_cmd_contracts)
+    cshow = contracts_sub.add_parser("show", help="one contract's resolved definition, with its file and line")
+    cshow.add_argument("id", help="contract id, e.g. pipeline.rx_accounted")
+    cshow.add_argument("files", type=Path, nargs="+")
+    cshow.add_argument("--json", action="store_true", help="print one JSON document instead of text")
+    cshow.set_defaults(func=_cmd_contracts_show)
 
     tests = sub.add_parser("test-contracts", help="run contract tests (known-good / known-bad traces)")
     tests.add_argument("files", type=Path, nargs="+")

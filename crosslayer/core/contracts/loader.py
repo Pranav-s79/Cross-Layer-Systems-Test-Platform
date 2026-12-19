@@ -158,6 +158,26 @@ def load_contracts_file(path: Path) -> list[BoundaryContract]:
     return parse_contracts_document(read_document(path), str(path))
 
 
+def contract_lines(path: Path) -> list[int | None]:
+    """1-based line of each entry under ``contracts:`` in a YAML file, in order.
+
+    Entries of a JSON file (or a document whose layout is not a mapping with a
+    ``contracts`` list) get ``None``: JSON is read without position marks.
+    """
+    if path.suffix.lower() == ".json":
+        return []
+    try:
+        root = yaml.compose(path.read_text(encoding="utf-8"), Loader=yaml.SafeLoader)
+    except (OSError, UnicodeDecodeError, yaml.YAMLError):
+        return []
+    if not isinstance(root, yaml.MappingNode):
+        return []
+    for key, value in root.value:
+        if getattr(key, "value", None) == "contracts" and isinstance(value, yaml.SequenceNode):
+            return [item.start_mark.line + 1 for item in value.value]
+    return []
+
+
 def ensure_unique_ids(contracts: Iterable[BoundaryContract]) -> None:
     contracts = list(contracts)
     counts = Counter(c.id for c in contracts)

@@ -17,6 +17,13 @@ match prints `no contracts match` (or an empty list) and exits 0. A file that
 fails to load exits 4 with the file and key path on stderr; nothing is printed
 to stdout.
 
+Read one contract with `crosslayer contracts show ID FILE...`: title,
+description, owner, boundary, severity, `on_fail`, version, tags, the rule kind
+with its parameters, the precondition and the evidence selectors, plus the file
+and line it is defined at (`line` is `null` for JSON files). `--json` prints
+the same fields. An unknown id exits 4 and lists the ids found; an id defined
+more than once across the files exits 4 and names each place.
+
 ## Fields
 
 | Field | Required | Meaning |
