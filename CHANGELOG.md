@@ -5,6 +5,7 @@ All notable changes are recorded here, in the
 
 ## [Unreleased]
 
+- Add `crosslayer contracts show ID FILE... [--json]`: one contract's resolved definition (rule parameters, precondition, evidence) with the file and line it comes from.
 - Add `crosslayer suite --summary-md PATH`: a Markdown table (status, verdicts, failing contract ids, top localization hypothesis per experiment, plus totals) for CI step summaries.
 - Add `crosslayer contracts list FILE... [--owner NAME] [--severity S] [--json]`: a table of id, rule kind, severity, owner, boundary, and version for the contracts in one or more files.
 - Add `crosslayer index summary [--json]`: run and experiment counts, date range, verdict counts, bundles gone from disk, and the ten most-failing contracts.

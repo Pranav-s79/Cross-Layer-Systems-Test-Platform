@@ -962,6 +962,65 @@ def test_contracts_list_unknown_severity_rejected_at_parse_time(capsys):
     assert "critical" in capsys.readouterr().err
 
 
+def _show_json(capsys, cid, *files):
+    import json as _json
+    assert main(["contracts", "show", "--json", cid, *map(str, files)]) == 0
+    return _json.loads(capsys.readouterr().out)
+
+
+def test_contracts_show_sensor_contract_json(capsys):
+    doc = _show_json(capsys, "pipeline.rx_accounted", SENSOR_CONTRACTS)
+    assert doc["file"] == str(SENSOR_CONTRACTS) and doc["line"] == 6
+    assert doc["severity"] == "critical" and doc["on_fail"] == "fail_run" and doc["version"] == 1
+    assert doc["boundary"] == {"source": "sensor_rx", "destination": "proc"}
+    assert doc["rule"]["kind"] == "response" and doc["rule"]["within_ms"] == 5
+    assert doc["precondition"] == {"event_type": "system.boot"}
+    assert doc["evidence"] == [{"event_type": "system.halt"}]
+
+
+def test_contracts_show_line_points_at_the_contract(capsys):
+    doc = _show_json(capsys, "demo.request_flow", TEXTLOG_CONTRACTS)
+    text = TEXTLOG_CONTRACTS.read_text(encoding="utf-8").splitlines()
+    assert text[doc["line"] - 1].strip() == "- id: demo.request_flow"
+    assert doc["rule"]["final"] == ["response.received"]
+
+
+def test_contracts_show_text_lists_rule_parameters(capsys):
+    assert main(["contracts", "show", "demo.request_answered", str(TEXTLOG_CONTRACTS)]) == 0
+    out = capsys.readouterr().out
+    assert out.splitlines()[0].startswith("demo.request_answered  (") and ".yaml:" in out.splitlines()[0]
+    assert "boundary     client -> server" in out
+    assert "rule         response" in out and "within_ms: 100" in out
+    assert '{"event_type": "session.end"}' in out
+
+
+def test_contracts_show_json_file_has_no_line(tmp_path, capsys):
+    import json as _json
+    path = tmp_path / "c.json"
+    path.write_text(_json.dumps({"schema_version": 1, "contracts": [{
+        "id": "a.b", "title": "t", "owner": "o", "source": "x", "destination": "y",
+        "evidence": {"event_type": "e"},
+        "rule": {"kind": "response", "trigger": {"event_type": "t"}, "response": [{"event_type": "r"}],
+                 "correlate_by": "k", "within_ms": 5}}]}), encoding="utf-8")
+    doc = _show_json(capsys, "a.b", path)
+    assert doc["line"] is None and doc["evidence"] == [{"event_type": "e"}] and doc["severity"] == "major"
+
+
+def test_contracts_show_unknown_id_lists_ids_found(capsys):
+    assert main(["contracts", "show", "nope", str(TEXTLOG_CONTRACTS)]) == 4
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "'nope'" in captured.err and "demo.request_answered, demo.request_flow, demo.server_status_ok" in captured.err
+
+
+def test_contracts_show_duplicate_id_names_both_places(tmp_path, capsys):
+    copy = tmp_path / "copy.yaml"
+    copy.write_text(TEXTLOG_CONTRACTS.read_text(encoding="utf-8"), encoding="utf-8")
+    assert main(["contracts", "show", "demo.request_flow", str(TEXTLOG_CONTRACTS), str(copy)]) == 4
+    err = capsys.readouterr().err
+    assert "more than once" in err and str(TEXTLOG_CONTRACTS) in err and str(copy) in err
+
+
 def _md_rows(text):
     """Table body rows of the suite summary, as lists of stripped cells."""
     rows = [line for line in text.splitlines() if line.startswith("| ")][1:]

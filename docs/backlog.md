@@ -365,7 +365,7 @@ with a one-line reason and take the next one.
   anything runs. Tests: a suite with a skipped entry and a failing
   expectation (parse the table rows), pipe escaping, unwritable path;
   document with a step-summary example in `docs/tooling.md`.
-- [ ] **`crosslayer contracts show ID FILE...`.** `contracts list` gives one
+- [x] **`crosslayer contracts show ID FILE...`.** `contracts list` gives one
   row per contract, but reading a contract's full definition still means
   opening YAML. Print one contract's resolved definition: description,
   severity, owner, boundary, version, rule kind and its parameters, evidence
