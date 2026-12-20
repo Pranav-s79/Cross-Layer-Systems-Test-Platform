@@ -11,7 +11,7 @@
     crosslayer diagnose BUNDLE|DIR... [--budget N] [--threshold P] [--all] [--min-top1 R] [--json]
                                       run the follow-up experiments that best separate the suspects
     crosslayer metrics BUNDLE | --index [DB] [--out FILE]   verdicts and numbers as Prometheus text exposition
-    crosslayer compare BASELINE_BUNDLE CANDIDATE_BUNDLE [--json] [--explain]
+    crosslayer compare BASELINE_BUNDLE CANDIDATE_BUNDLE [--json] [--explain] [--fail-on-change[=verdict|any]]
     crosslayer adapters [--json] [--check]
     crosslayer check FILE... [--json] validate contract or experiment files
     crosslayer contracts show ID FILE... [--json]   one contract's resolved definition, file and line
@@ -76,7 +76,7 @@ from crosslayer.core.contracts.testing import load_contract_tests, run_contract_
 from crosslayer.core.contracts.versioning import diff_contracts, render_changelog
 from crosslayer.core.orchestrator.lint import lint_contract_file, lint_experiment
 from crosslayer.core.errors import ConfigError
-from crosslayer.core.orchestrator.compare import compare_bundles, explain_comparison, render_comparison
+from crosslayer.core.orchestrator.compare import CHANGE_MODES, compare_bundles, explain_comparison, render_comparison
 from crosslayer.core.orchestrator.experiment import ExperimentConfig, load_experiment, parse_overrides
 from crosslayer.core.orchestrator.runner import ExperimentRunner, RunResult
 from crosslayer.core.orchestrator.changes import changed_files, select_changed
@@ -557,11 +557,16 @@ def _cmd_compare(args: argparse.Namespace) -> int:
     comparison = compare_bundles(args.baseline, args.candidate)
     if args.explain:
         explain_comparison(comparison, args.baseline, args.candidate)
+    mode = args.fail_on_change
     if args.json:
-        print(json.dumps(comparison.to_dict(), indent=2))
+        print(json.dumps(comparison.to_dict(mode), indent=2))
     else:
         print(render_comparison(comparison))
-    return 1 if comparison.regressions else 0
+        if mode is not None:
+            print(f"changed ({mode}): {'yes' if comparison.changed(mode) else 'no'}")
+    if comparison.regressions:
+        return 1
+    return 1 if mode is not None and comparison.changed(mode) else 0
 
 
 def _cmd_adapters(args: argparse.Namespace) -> int:
@@ -1428,6 +1433,10 @@ def build_parser() -> argparse.ArgumentParser:
     compare.add_argument("--json", action="store_true")
     compare.add_argument("--explain", action="store_true",
                          help="for each contract whose verdict changed, print each side's first finding with its evidence lines")
+    compare.add_argument("--fail-on-change", nargs="?", const="verdict", default=None, choices=CHANGE_MODES,
+                         metavar="{verdict,any}",
+                         help="exit 1 when the candidate differs: a contract verdict (default), or with 'any' "
+                              "also the run verdict, a violation count, or the event fingerprint")
     compare.set_defaults(func=_cmd_compare)
 
     adapters = sub.add_parser("adapters", help="list registered adapters")
