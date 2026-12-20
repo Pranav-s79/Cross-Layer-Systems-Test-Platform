@@ -402,6 +402,34 @@ with a one-line reason and take the next one.
   modes, a fingerprint-only difference exits 0 under `verdict` and 1 under
   `any`, `--json` gains a `changed` boolean; document in `docs/tooling.md`.
 - ~~**`crosslayer run --set KEY=VALUE`.**~~ Already done (see the ticked `run --set key=value` item above).
+- [ ] **`crosslayer verify` on many bundles.** `verify` takes exactly one
+  bundle, so checking a suite output (100+ bundles in CI) needs a shell loop
+  and loses the per-bundle result. Accept several bundle paths and
+  directories (every bundle found under a directory, as `index add` does),
+  print one line per bundle plus a total, and exit 1 if any bundle fails
+  verification, 4 if a path is unreadable. `--json` prints one document with
+  a `bundles` list and an `ok` boolean; a single bundle keeps today's output.
+  Tests: a directory of good bundles exits 0, one tampered bundle among them
+  exits 1 and is named, a missing path exits 4, a single-bundle call is
+  unchanged; document in `docs/tooling.md`.
+- [ ] **`crosslayer test-contracts --junit PATH`.** `suite --junit` already
+  feeds CI test reports, but contract tests (known-good and known-bad traces)
+  only print text or `--json`. Write one JUnit XML file with a test case per
+  contract test, named `contract_id::test_name`, with a failure element
+  carrying the expected vs actual verdict, and the contract's owner and
+  severity as properties (same style as the suite JUnit). Tests: an
+  all-passing file, one failing known-bad case produces a `<failure>`, the
+  XML parses with `xml.etree`, `--junit` combines with `--json`; document in
+  `docs/tooling.md` and the CI example in `docs/testing.md`.
+- [ ] **`crosslayer diff-contracts --fail-on-loosened`.** `diff-contracts`
+  reports changes but always exits 0, so a pull request that deletes a
+  contract or relaxes a threshold passes CI silently. With the flag, exit 1
+  when the new file removes a contract, lowers its severity, widens a numeric
+  threshold or latency bound, or drops a `when` clause, and list each such
+  change under a `loosened` key in `--json`. Tightening and additions exit 0.
+  Tests: one case per loosening kind, one case per tightening kind, rename
+  handling stays as in the existing diff; document in
+  `docs/contract-language.md` and `docs/tooling.md`.
 
 Coverage-only items below are lower priority: take them only when no
 capability item above is open, and prefer folding such tests into a feature.
