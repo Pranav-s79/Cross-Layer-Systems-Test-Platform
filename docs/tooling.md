@@ -410,6 +410,18 @@ Problems: a semantic change without a bump, or a version going backwards.
 (`[contract changed: v1 -> v2]`), so a tightened contract isn't mistaken for a
 regression. The event fingerprint shows whether the system itself changed.
 
+By default `compare` exits 1 only on a regression (pass to fail, error, or
+inconclusive). To gate CI on "the candidate behaves like the baseline", add
+`--fail-on-change`:
+
+| Mode | Exit 1 when |
+|---|---|
+| `--fail-on-change` or `=verdict` | any contract's verdict differs, including a fix or a contract on one side only |
+| `--fail-on-change=any` | also the run verdict, any contract's violation count, or the event fingerprint differs |
+
+With the flag, text output ends with `changed (MODE): yes|no` and `--json`
+gains a `changed` boolean. Without it, output and exit codes are unchanged.
+
 ## Scaffolding an adapter
 
 ```sh

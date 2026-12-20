@@ -12,6 +12,7 @@ from crosslayer.core.artifacts.contract_detail import contract_detail
 from crosslayer.core.telemetry.store import canonical_json
 
 REGRESSION_CHANGES = frozenset({"regression", "lost_coverage"})
+CHANGE_MODES = ("verdict", "any")
 
 
 def classify(baseline: str | None, candidate: str | None) -> str:
@@ -43,6 +44,8 @@ class ContractDelta:
     change may come from editing the contract rather than from the system."""
     baseline_version: int | None = None
     candidate_version: int | None = None
+    baseline_violations: int | None = None
+    candidate_violations: int | None = None
     explanation: dict[str, Any] | None = None
     """With ``--explain``: each side's summary and first finding (evidence resolved to raw lines)."""
 
@@ -62,7 +65,31 @@ class Comparison:
     def regressions(self) -> list[ContractDelta]:
         return [d for d in self.deltas if d.change in REGRESSION_CHANGES]
 
-    def to_dict(self) -> dict[str, Any]:
+    def changed(self, mode: str = "verdict") -> bool:
+        """Whether the candidate differs from the baseline.
+
+        ``verdict``: some contract's verdict differs (a contract present on one side only counts).
+        ``any``: also the run verdict, a contract's violation count, or the event fingerprint.
+        """
+        if mode not in CHANGE_MODES:
+            raise ValueError(f"unknown change mode {mode!r}; expected one of {', '.join(CHANGE_MODES)}")
+        if any(d.change != "unchanged" for d in self.deltas):
+            return True
+        if mode == "verdict":
+            return False
+        return (
+            self.baseline_verdict != self.candidate_verdict
+            or not self.fingerprint_match
+            or any(d.baseline_violations != d.candidate_violations for d in self.deltas)
+        )
+
+    def to_dict(self, change_mode: str | None = None) -> dict[str, Any]:
+        doc = self._to_dict()
+        if change_mode is not None:
+            doc["changed"] = self.changed(change_mode)
+        return doc
+
+    def _to_dict(self) -> dict[str, Any]:
         return {
             "baseline_run": self.baseline_run,
             "candidate_run": self.candidate_run,
@@ -84,6 +111,7 @@ def _contracts(bundle_dir: Path) -> dict[str, dict[str, Any]]:
         item["result"]["contract_id"]: {
             "verdict": item["result"]["verdict"],
             "version": item["result"].get("version"),
+            "violations": sum(1 for f in item["result"].get("findings", []) if f.get("kind") == "violation"),
             "definition": canonical_json(item.get("definition")),
         }
         for item in doc["contracts"]
@@ -104,6 +132,8 @@ def compare_bundles(baseline_dir: Path, candidate_dir: Path) -> Comparison:
             contract_changed=bool(b and a and b["definition"] != a["definition"]),
             baseline_version=(b or {}).get("version"),
             candidate_version=(a or {}).get("version"),
+            baseline_violations=(b or {}).get("violations"),
+            candidate_violations=(a or {}).get("violations"),
         ))
     return Comparison(
         baseline_run=base["run_id"],

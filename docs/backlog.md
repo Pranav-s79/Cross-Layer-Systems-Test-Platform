@@ -393,7 +393,7 @@ with a one-line reason and take the next one.
   with one contract that watches an event type the run never emitted, a
   fully exercised set, a missing bundle; document in
   `docs/contract-language.md` and `docs/tooling.md`.
-- [ ] **`crosslayer compare --fail-on-change`.** `compare` prints differences
+- [x] **`crosslayer compare --fail-on-change`.** `compare` prints differences
   but always exits 0, so CI cannot gate on "candidate behaves like baseline".
   Add `--fail-on-change[=verdict|any]`: exit 1 when any contract's verdict
   differs (`verdict`, the default) or when the verdict, violation counts, or
