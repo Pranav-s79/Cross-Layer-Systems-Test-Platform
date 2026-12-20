@@ -5,6 +5,7 @@ All notable changes are recorded here, in the
 
 ## [Unreleased]
 
+- Add `crosslayer contracts unused BUNDLE FILE... [--json]`: lists contracts whose rule selected no event in a bundle (or whose response trigger matched none), so vacuous passes are visible; exit 1 when any are listed.
 - Add three capability items to the backlog (`contracts unused`, `compare --fail-on-change`, `run --set`).
 - Add `crosslayer run --watch`: re-run an experiment into a new bundle when it, its contract files or its inputs change, printing one summary line and the changed verdicts per run.
 - Add `crosslayer contracts show ID FILE... [--json]`: one contract's resolved definition (rule parameters, precondition, evidence) with the file and line it comes from.
