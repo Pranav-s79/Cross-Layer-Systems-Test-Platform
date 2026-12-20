@@ -383,6 +383,33 @@ with a one-line reason and take the next one.
   the loop with an injected poller and a fake clock (no sleeping): an edit
   triggers one re-run, no edit triggers none, a broken edit then a fixed one
   recovers; document in `docs/tutorial.md` and `docs/tooling.md`.
+- [ ] **`crosslayer contracts unused`.** A contract that never sees a
+  matching event passes vacuously, and nobody notices. Add
+  `crosslayer contracts unused BUNDLE FILE...`: for each contract in the files,
+  count how many events of the bundle its rule selects (trigger, scope, or
+  watched event types), and list the contracts that selected none, with id,
+  owner and file:line. Text and `--json`; exit 1 when any are listed, 0 when
+  none, 4 for an unreadable bundle or file. Tests: a sensor-pipeline bundle
+  with one contract that watches an event type the run never emitted, a
+  fully exercised set, a missing bundle; document in
+  `docs/contract-language.md` and `docs/tooling.md`.
+- [ ] **`crosslayer compare --fail-on-change`.** `compare` prints differences
+  but always exits 0, so CI cannot gate on "candidate behaves like baseline".
+  Add `--fail-on-change[=verdict|any]`: exit 1 when any contract's verdict
+  differs (`verdict`, the default) or when the verdict, violation counts, or
+  functional fingerprint differ (`any`). Without the flag nothing changes.
+  Tests: identical bundles exit 0, a faulted candidate exits 1 under both
+  modes, a fingerprint-only difference exits 0 under `verdict` and 1 under
+  `any`, `--json` gains a `changed` boolean; document in `docs/tooling.md`.
+- [ ] **`crosslayer run --set KEY=VALUE`.** Trying a different seed, fault, or
+  parameter means editing the experiment file. Add a repeatable `--set` that
+  overrides a top-level or dotted scalar key (`seed=7`, `fault.name=drop`)
+  before validation, records the overrides in the bundle manifest, and
+  includes them in the config hash so replay reproduces the run. An unknown
+  key or a type mismatch exits 4 and names the key. Tests: a seed override
+  changes the stream, the bundle replays identically, an unknown key and a
+  wrong type are rejected, overrides appear in `show --json`; document in
+  `docs/tutorial.md` and `docs/run-bundle.md`.
 
 Coverage-only items below are lower priority: take them only when no
 capability item above is open, and prefer folding such tests into a feature.
