@@ -24,6 +24,17 @@ and line it is defined at (`line` is `null` for JSON files). `--json` prints
 the same fields. An unknown id exits 4 and lists the ids found; an id defined
 more than once across the files exits 4 and names each place.
 
+Find contracts that pass vacuously with `crosslayer contracts unused BUNDLE
+FILE...`. It applies each rule's selectors (a response's trigger and
+responses, a count's, transitions', threshold's, invariant's `select`) to the
+bundle's `normalized_events.jsonl` and lists the contracts that selected no
+event, or whose response `trigger` selected none, with id, owner and
+`file:line`. Precondition and evidence selectors are not counted. Exit 1 when
+any are listed, 0 when none; an unreadable bundle or contract file exits 4.
+`--json` prints `{"bundle", "events", "checked", "unused": [...], "contracts":
+[{"id", "owner", "file", "line", "selected": {selector: count}, "total",
+"unused"}]}`. See [tooling](tooling.md#unused-contracts) for a CI use.
+
 ## Fields
 
 | Field | Required | Meaning |

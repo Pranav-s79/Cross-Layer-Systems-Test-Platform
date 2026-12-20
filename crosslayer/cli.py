@@ -15,6 +15,7 @@
     crosslayer adapters [--json] [--check]
     crosslayer check FILE... [--json] validate contract or experiment files
     crosslayer contracts show ID FILE... [--json]   one contract's resolved definition, file and line
+    crosslayer contracts unused BUNDLE FILE... [--json]  contracts that selected no event (exit 1 if any)
     crosslayer test-contracts FILE... run contract tests (known-good / known-bad traces); --json
     crosslayer lint FILE...           static checks; --adapter for catalog checks, --strict, --json
     crosslayer schema [NAME]          JSON Schemas for editors (--write DIR)
@@ -69,6 +70,8 @@ from crosslayer.core.contracts.evaluator import verdict_at_threshold
 from crosslayer.core.contracts.loader import contract_lines, load_contracts_file, read_document
 from crosslayer.core.contracts.model import Criticality, FindingKind
 from crosslayer.core.contracts.lint import LintLevel
+from crosslayer.core.contracts.usage import contract_usage
+from crosslayer.core.telemetry.store import read_events_jsonl
 from crosslayer.core.contracts.testing import load_contract_tests, run_contract_tests
 from crosslayer.core.contracts.versioning import diff_contracts, render_changelog
 from crosslayer.core.orchestrator.lint import lint_contract_file, lint_experiment
@@ -751,6 +754,42 @@ def _cmd_contracts_show(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_contracts_unused(args: argparse.Namespace) -> int:
+    """``contracts unused BUNDLE FILE...``: contracts whose rule selected no event in the bundle."""
+    load_manifest(args.bundle)
+    events_path = args.bundle / "normalized_events.jsonl"
+    try:
+        events = read_events_jsonl(events_path)
+    except (OSError, ValueError) as exc:
+        raise ConfigError(f"unreadable events: {exc}", location=str(events_path)) from exc
+    entries: list[dict[str, Any]] = []
+    for path in args.files:
+        lines = contract_lines(path)
+        contracts = load_contracts_file(path)
+        for i, usage in enumerate(contract_usage(contracts, events)):
+            entries.append({
+                "id": usage.contract.id,
+                "owner": usage.contract.owner,
+                "file": str(path),
+                "line": lines[i] if i < len(lines) else None,
+                "selected": usage.selected,
+                "total": usage.total,
+                "unused": usage.unused,
+            })
+    unused = [e for e in entries if e["unused"]]
+    if args.json:
+        print(json.dumps({"bundle": str(args.bundle), "events": len(events), "checked": len(entries),
+                          "unused": unused, "contracts": entries}, indent=2))
+    elif not unused:
+        print(f"all {len(entries)} contracts selected events ({len(events)} in the bundle)")
+    else:
+        print(f"{len(unused)} of {len(entries)} contracts selected no event ({len(events)} in the bundle)")
+        for e in unused:
+            where = f"{e['file']}:{e['line']}" if e["line"] else e["file"]
+            print(f"  {e['id']}  owner {e['owner']}  {where}")
+    return 1 if unused else 0
+
+
 def _cmd_test_contracts(args: argparse.Namespace) -> int:
     failed = 0
     uncovered_total: list[str] = []
@@ -1414,6 +1453,12 @@ def build_parser() -> argparse.ArgumentParser:
     cshow.add_argument("files", type=Path, nargs="+")
     cshow.add_argument("--json", action="store_true", help="print one JSON document instead of text")
     cshow.set_defaults(func=_cmd_contracts_show)
+    cunused = contracts_sub.add_parser(
+        "unused", help="contracts whose rule selected no event in a bundle (they pass vacuously); exit 1 if any")
+    cunused.add_argument("bundle", type=Path)
+    cunused.add_argument("files", type=Path, nargs="+")
+    cunused.add_argument("--json", action="store_true", help="print one JSON document instead of text")
+    cunused.set_defaults(func=_cmd_contracts_unused)
 
     tests = sub.add_parser("test-contracts", help="run contract tests (known-good / known-bad traces)")
     tests.add_argument("files", type=Path, nargs="+")

@@ -377,6 +377,19 @@ are the bundle, report and manifest. An unknown severity exits 2 (argument error
 crosslayer run experiments/reference/fault_reorder.yaml --fail-on critical   # exit 0: only a major contract fails
 ```
 
+## Unused contracts
+
+A contract whose selectors match no event passes without checking anything. After
+a run, gate on it:
+
+```bash
+crosslayer run experiment.yaml --out runs
+crosslayer contracts unused runs/<bundle> contracts.yaml   # exit 1 lists the vacuous ones
+```
+
+Pass the same contract files the experiment uses. Details:
+[contract language](contract-language.md).
+
 ## Contract versioning
 
 Bump `version` when **what the contract checks** changes: `rule`, `source`,
