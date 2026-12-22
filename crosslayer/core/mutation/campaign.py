@@ -271,12 +271,18 @@ def _timed_out(run: RunResult) -> bool:
     return error["stage"] == "execute" and "timeout" in error["message"]
 
 
+def _build_broke(run: RunResult) -> bool:
+    """The build failed, but not because the compiler rejected the mutant: it timed out or crashed."""
+    return run.manifest["errors"][0]["stage"] == "build" and not (run.manifest.get("build") or {}).get("rejected")
+
+
 def _blank(mutant: MutantSpec) -> dict[str, Any]:
     return {
         "id": mutant.id, "operator": mutant.operator, "description": mutant.description, "file": mutant.file,
         "line": mutant.line, "column": mutant.column, "original": mutant.original, "replacement": mutant.replacement,
         "source_line": mutant.source_line, "subsystem": mutant.subsystem, "interface": mutant.interface,
-        "status": "survived", "killed_by": None, "contracts": [], "first_violation_ns": None, "localization": None,
+        "status": "survived", "killed_by": None, "contracts": [], "first_contracts": [], "passed": [],
+        "first_violation_ns": None, "localization": None,
         "rank": None, "diagnosis": None, "note": None, "runs": 0, "duration_s": 0.0,
     }
 
@@ -318,7 +324,8 @@ def run_mutant(mutant: MutantSpec, battery: Sequence[BatteryItem], control: Cont
     def run_item(item: BatteryItem) -> RunResult:
         run = runner.run(mutated(item, mutant))
         record["runs"] += 1
-        if run.verdict is Verdict.ERROR and _timed_out(run):  # once more, in case the machine was just busy
+        if run.verdict is Verdict.ERROR and (_timed_out(run) or _build_broke(run)):
+            # once more, in case the machine was just busy
             run = runner.run(mutated(item, mutant))
             record["runs"] += 1
         return run
@@ -346,8 +353,12 @@ def run_mutant(mutant: MutantSpec, battery: Sequence[BatteryItem], control: Cont
                      if r.verdict is Verdict.FAIL and r.first_violation_ns is not None]
             record.update(
                 status="killed", killed_by=item.id, contracts=_failed_contracts(run), note=None,
+                first_contracts=sorted(r.contract.id for r in run.results if times and r.first_violation_ns == min(times)
+                                       and r.verdict is Verdict.FAIL),
+                passed=sorted(r.contract.id for r in run.results if r.verdict is Verdict.PASS),
                 first_violation_ns=min(times) if times else None,
-                localization={"status": localization["status"], "top": localization["top"]},
+                localization={"status": localization["status"], "top": localization["top"],
+                              "ranking": {h["subsystem"]: h["probability"] for h in ranking["hypotheses"]}},
                 rank=names.index(mutant.subsystem) + 1 if mutant.subsystem in names else None)
             if diagnose and mutant.subsystem and names:
                 from crosslayer.core.diagnosis.planner import diagnose as run_diagnosis

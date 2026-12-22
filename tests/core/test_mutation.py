@@ -126,7 +126,11 @@ def test_localization_is_scored_only_on_labeled_kills(tmp_path):
     loc = outcome.results["summary"]["localization"]
     # the failing contract is client -> server, so the labeled server mutants rank second
     assert loc == {"scored": 2, "top1": 0, "top3": 2, "confident": 0, "confident_right": 0}
-    assert all(m["rank"] == 2 for m in outcome.results["mutants"] if m["status"] == "killed")
+    killed = [m for m in outcome.results["mutants"] if m["status"] == "killed"]
+    assert all(m["rank"] == 2 for m in killed)
+    # what learning from a campaign needs: the whole ranking, what failed first, and what passed
+    assert all(list(m["localization"]["ranking"])[:2] == ["client", "server"] and m["first_contracts"] == ["demo.req_acked"]
+               and m["passed"] == [] for m in killed)
 
 
 def test_contracts_that_detect_nothing_are_listed_with_zero():
@@ -340,6 +344,21 @@ def test_one_timeout_on_a_busy_machine_is_retried(tmp_path):
             return result
 
     assert _one(tmp_path, Busy, "sys.v:3:1:rel")[1]["status"] == "survived"
+
+
+def test_one_build_timeout_on_a_busy_machine_is_retried(tmp_path):
+    builds = []
+
+    class SlowOnce(MutableAdapter):
+        def build(self, ctx):
+            if _is(ctx, "sys.v:3:1:rel"):
+                builds.append(1)
+                if len(builds) == 1:
+                    return BuildResult(ok=False, details={"error": "timeout", "rejected": False})
+            return super().build(ctx)
+
+    _, mutant = _one(tmp_path, SlowOnce, "sys.v:3:1:rel")
+    assert mutant["status"] == "survived" and len(builds) > 1
 
 
 def test_an_identical_build_can_neither_time_out_nor_fail_into_a_detection(tmp_path):
