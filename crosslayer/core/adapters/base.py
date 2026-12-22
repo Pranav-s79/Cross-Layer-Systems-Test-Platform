@@ -300,8 +300,9 @@ class SystemAdapter(ABC):
         Override when parameters select a system whose subsystems or
         interfaces differ (a processor core with or without pipeline hazard
         logic). Fault localization and ground-truth checks use this, so a
-        configuration is never blamed on a part it does not have; plans still
-        validate contracts against ``describe()``, the full catalog.
+        configuration is never blamed on a part it does not have. Plans accept
+        contracts over the subsystems of either description, so a configuration
+        can also add parts (a log profile that names a team's own services).
         """
         return self.describe()
 
@@ -334,3 +335,14 @@ class SystemAdapter(ABC):
         ids) before anything runs.
         """
         return None
+
+    def event_catalog_for(self, parameters: Mapping[str, Any], base_dir: Path) -> list[EventSpec] | None:
+        """The event catalog for one configuration; defaults to ``event_catalog()``.
+
+        Override when parameters add events the adapter cannot know on its own.
+        """
+        return self.event_catalog()
+
+    def subsystems_for(self, parameters: Mapping[str, Any], base_dir: Path) -> set[str]:
+        """Every subsystem that contracts over one configuration may name."""
+        return {*self.describe().subsystems, *self.describe_for(parameters, base_dir).subsystems}

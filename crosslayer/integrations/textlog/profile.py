@@ -19,8 +19,7 @@ import re
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Collection, Mapping
-
+from typing import Any, Mapping
 
 from crosslayer.core.errors import ConfigError
 from crosslayer.core.yamlio import YAMLError, load_yaml
@@ -216,32 +215,27 @@ def profile_path(profile: str, base_dir: Path | None = None, loc: str | None = N
     return path.resolve(), False
 
 
-_PROFILES: dict[tuple[Path, frozenset[str]], tuple["LogProfile", tuple[int, int]]] = {}
+_PROFILES: dict[Path, tuple["LogProfile", tuple[int, int]]] = {}
 
 
-def load_profile(
-    profile: str, base_dir: Path | None = None, *, subsystems: Collection[str] = (), loc: str | None = None,
-) -> LogProfile:
-    """Load and validate a profile. A non-empty ``subsystems`` restricts the
-    subsystems a profile from a path may use (built-in profiles define them).
-    ``loc`` names the setting that selected the profile, for errors.
+def load_profile(profile: str, base_dir: Path | None = None, *, loc: str | None = None) -> LogProfile:
+    """Load and validate a profile. ``loc`` names the setting that selected it, for errors.
 
     Successful loads are cached per process and reused while the file is
     unchanged (same mtime and size); planning, cataloging, and normalizing a
     run consult the built-in profiles many times.
     """
     path, builtin = profile_path(profile, base_dir, loc)
-    key = (path, frozenset(subsystems))
     st = path.stat()
-    hit = _PROFILES.get(key)
+    hit = _PROFILES.get(path)
     if hit is not None and hit[1] == (st.st_mtime_ns, st.st_size):
         return hit[0]
-    loaded = _load_profile(path, builtin, subsystems)
-    _PROFILES[key] = (loaded, (st.st_mtime_ns, st.st_size))
+    loaded = _load_profile(path, builtin)
+    _PROFILES[path] = (loaded, (st.st_mtime_ns, st.st_size))
     return loaded
 
 
-def _load_profile(path: Path, builtin: bool, subsystems: Collection[str]) -> LogProfile:
+def _load_profile(path: Path, builtin: bool) -> LogProfile:
     where = str(path)
     data = path.read_bytes()
     try:
@@ -265,8 +259,7 @@ def _load_profile(path: Path, builtin: bool, subsystems: Collection[str]) -> Log
     if not isinstance(description, str):
         raise ConfigError("must be a string", location=f"{where}: description")
     source_system = _str(doc["source_system"], f"{where}: source_system")
-    allowed = set() if builtin else set(subsystems)
-    subsystem = _subsystem(doc["subsystem"], allowed, f"{where}: subsystem")
+    subsystem = check_subsystem(doc["subsystem"], f"{where}: subsystem")
     timestamp = _timestamp(doc["timestamp"], f"{where}: timestamp")
     clock = doc["clock"]
     if not isinstance(clock, dict) or not clock:
@@ -290,7 +283,7 @@ def _load_profile(path: Path, builtin: bool, subsystems: Collection[str]) -> Log
         raise ConfigError("must list at least one rule", location=f"{where}: rules")
     rules: list[Rule] = []
     for i, raw in enumerate(raw_rules):
-        rule = _rule(raw, f"{where}: rules[{i}]", timestamp.group, subsystem, allowed)
+        rule = _rule(raw, f"{where}: rules[{i}]", timestamp.group, subsystem)
         if any(r.name == rule.name for r in rules):
             raise ConfigError(f"duplicate rule name {rule.name!r}", location=f"{where}: rules[{i}].name")
         rules.append(rule)
@@ -395,7 +388,7 @@ def _timestamp(value: Any, loc: str) -> TimestampSpec:
     return spec
 
 
-def _rule(raw: Any, loc: str, ts_group: str, default_subsystem: str, allowed: set[str]) -> Rule:
+def _rule(raw: Any, loc: str, ts_group: str, default_subsystem: str) -> Rule:
     if not isinstance(raw, dict):
         raise ConfigError("must be a mapping with name, match and event_type", location=loc)
     _keys(raw, _RULE_KEYS, loc)
@@ -407,7 +400,7 @@ def _rule(raw: Any, loc: str, ts_group: str, default_subsystem: str, allowed: se
         raise ConfigError(f"has no named group {ts_group!r} for the timestamp", location=f"{loc}.match")
     event_type = _str(raw.get("event_type"), f"{loc}.event_type")
     _probe(f"{loc}.event_type", event_type=event_type)
-    subsystem = _subsystem(raw["subsystem"], allowed, f"{loc}.subsystem") if "subsystem" in raw else default_subsystem
+    subsystem = check_subsystem(raw["subsystem"], f"{loc}.subsystem") if "subsystem" in raw else default_subsystem
     severity_text = raw.get("severity", "info")
     try:
         severity = Severity(severity_text)
@@ -463,13 +456,10 @@ def _probe(loc: str, **fields: Any) -> None:
         raise ConfigError(re.sub(r"^event\.", "", str(exc)), location=loc) from None
 
 
-def _subsystem(value: Any, allowed: set[str], loc: str) -> str:
+def check_subsystem(value: Any, loc: str) -> str:
     text = _str(value, loc)
     if not _SUBSYSTEM_RE.match(text):
         raise ConfigError("must be lowercase letters, digits, '_' or '-'", location=loc)
-    if allowed and text not in allowed:
-        raise ConfigError(f"unknown subsystem {text!r}: a profile outside the built-in set may only use the "
-                          f"adapter's subsystems {sorted(allowed)}", location=loc)
     return text
 
 

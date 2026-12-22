@@ -13,6 +13,10 @@ plus optional facts about that capture::
       joins:
         - {name: ngap_ue, keys: [ran_ue_ngap_id, amf_ue_ngap_id],
            fallback_window_ms: 250}
+      subsystems: [database]
+
+A profile loaded from a path may name any subsystems. ``subsystems`` adds
+parts that no log speaks for, so contracts can still name them.
 
 * collect:   copy each input into ``raw_artifacts/`` under its own file name; a
              ``.gz`` input is decompressed and stored without the ``.gz`` suffix,
@@ -66,13 +70,14 @@ from crosslayer.integrations.textlog.profile import (
     LogProfile,
     TimestampParser,
     builtin_profiles,
+    check_subsystem,
     check_utc_offset,
     check_year,
     load_profile,
     timestamp_parser,
 )
 
-_PARAMETERS = {"sources", "joins"}
+_PARAMETERS = {"sources", "joins", "subsystems"}
 _SOURCE_KEYS = {"input", "profile", "offset_ms", "utc_offset", "year"}
 _JOIN_KEYS = {"name", "keys", "fallback_window_ms"}
 _CORRELATION_NAME_RE = re.compile(r"^[a-z][a-z0-9_]*$")
@@ -217,13 +222,16 @@ def parse_joins(parameters: Mapping[str, Any]) -> list[Join]:
     return joins
 
 
-def builtin_subsystems() -> set[str]:
-    return {s for p in _builtins() for s in p.subsystems}
+def parse_subsystems(parameters: Mapping[str, Any]) -> list[str]:
+    """The parts of the system that ``parameters.subsystems`` adds."""
+    raw = parameters.get("subsystems", [])
+    if not isinstance(raw, list):
+        raise ConfigError("must be a list of subsystem names", location="parameters.subsystems")
+    return [check_subsystem(name, f"parameters.subsystems[{i}]") for i, name in enumerate(raw)]
 
 
 def resolve_sources(parameters: Mapping[str, Any], base_dir: Path) -> list[ResolvedSource]:
     """Load every source's profile and check its file, or raise ``ConfigError``."""
-    declared = builtin_subsystems()
     resolved: list[ResolvedSource] = []
     for source in parse_sources(parameters):
         path = (base_dir / source.input).resolve()
@@ -235,7 +243,7 @@ def resolve_sources(parameters: Mapping[str, Any], base_dir: Path) -> list[Resol
             if other.source.artifact == source.artifact:
                 raise ConfigError(f"file name {source.artifact!r} is also used by {other.source.loc}; "
                                   "raw artifacts are stored by file name, so rename one", location=f"{source.loc}.input")
-        profile = load_profile(source.profile, base_dir, subsystems=declared, loc=f"{source.loc}.profile")
+        profile = load_profile(source.profile, base_dir, loc=f"{source.loc}.profile")
         parser = timestamp_parser(profile, source.utc_offset, source.year, source.loc)
         resolved.append(ResolvedSource(source, path, profile, parser, ms_to_ns(source.offset_ms)))
     _validate_joins(parse_joins(parameters), resolved)
@@ -266,6 +274,33 @@ def _builtins() -> list[LogProfile]:
     return [load_profile(name) for name in builtin_profiles()]
 
 
+def configured_profiles(parameters: Mapping[str, Any], base_dir: Path) -> list[LogProfile]:
+    """The built-in profiles plus those the sources load from a path, without reading any log."""
+    selected = [load_profile(s.profile, base_dir, loc=f"{s.loc}.profile") for s in parse_sources(parameters)]
+    return _builtins() + list({p.path: p for p in selected if not p.builtin}.values())
+
+
+def catalog(profiles: Sequence[LogProfile]) -> list[EventSpec]:
+    """Every event the profiles can emit."""
+    merged: dict[str, tuple[set[str], set[str], set[str], list[str]]] = {}
+    for profile in profiles:
+        for rule in profile.rules:
+            subsystems, attributes, ids, notes = merged.setdefault(
+                rule.event_type, (set(), {SOURCE_ATTRIBUTE}, set(), []))
+            if profile.continuation is not None:
+                attributes.update((LINES_ATTRIBUTE, CONTINUATION_ATTRIBUTE))
+            subsystems.add(rule.subsystem)
+            attributes.update(rule.attributes)
+            ids.update(rule.correlation)
+            ids.update(profile.derived_correlation)
+            notes.append(f"{profile.name}/{rule.name}")
+    return [
+        EventSpec(event_type, tuple(sorted(subs)), tuple(sorted(attrs)), tuple(sorted(ids)),
+                  description="from " + ", ".join(notes))
+        for event_type, (subs, attrs, ids, notes) in sorted(merged.items())
+    ]
+
+
 class TextLogAdapter(SystemAdapter):
     def describe(self) -> AdapterDescription:
         profiles = _builtins()
@@ -275,7 +310,7 @@ class TextLogAdapter(SystemAdapter):
             adapter_version="0.1.0",
             system="line-oriented text logs read through declarative log profiles",
             system_version=f"built-in profiles sha256:{digest}",
-            subsystems=tuple(sorted(builtin_subsystems())),
+            subsystems=tuple(sorted({s for p in profiles for s in p.subsystems})),
             description=(
                 "Analyze mode only: turns existing text logs into events with YAML log profiles "
                 "(built-in: " + ", ".join(p.name for p in profiles) + "), one profile per input file."
@@ -285,30 +320,25 @@ class TextLogAdapter(SystemAdapter):
     def capabilities(self) -> frozenset[Capability]:
         return frozenset({Capability.COLLECT, Capability.NORMALIZE})
 
+    def describe_for(self, parameters: Mapping[str, Any], base_dir: Path) -> AdapterDescription:
+        """``describe()`` plus the subsystems that the configured profiles and ``subsystems`` add."""
+        described = self.describe()
+        added = {s for p in configured_profiles(parameters, base_dir) for s in p.subsystems}
+        return replace(described, subsystems=tuple(sorted(
+            {*described.subsystems, *added, *parse_subsystems(parameters)})))
+
     def event_catalog(self) -> list[EventSpec]:
-        """Every event the built-in profiles can emit. Profiles loaded from a
-        path are not known here, so lint cannot check contracts against them."""
-        merged: dict[str, tuple[set[str], set[str], set[str], list[str]]] = {}
-        for profile in _builtins():
-            for rule in profile.rules:
-                subsystems, attributes, ids, notes = merged.setdefault(
-                    rule.event_type, (set(), {SOURCE_ATTRIBUTE}, set(), []))
-                if profile.continuation is not None:
-                    attributes.update((LINES_ATTRIBUTE, CONTINUATION_ATTRIBUTE))
-                subsystems.add(rule.subsystem)
-                attributes.update(rule.attributes)
-                ids.update(rule.correlation)
-                ids.update(profile.derived_correlation)
-                notes.append(f"{profile.name}/{rule.name}")
-        return [
-            EventSpec(event_type, tuple(sorted(subs)), tuple(sorted(attrs)), tuple(sorted(ids)),
-                      description="from " + ", ".join(notes))
-            for event_type, (subs, attrs, ids, notes) in sorted(merged.items())
-        ]
+        """Every event the built-in profiles can emit."""
+        return catalog(_builtins())
+
+    def event_catalog_for(self, parameters: Mapping[str, Any], base_dir: Path) -> list[EventSpec]:
+        """Every event the built-in profiles and the configured ones can emit."""
+        return catalog(configured_profiles(parameters, base_dir))
 
     def validate_parameters(self, parameters: Mapping[str, Any]) -> None:
         parse_sources(parameters)
         parse_joins(parameters)
+        parse_subsystems(parameters)
 
     def faults_for(self, parameters: Mapping[str, Any], base_dir: Path) -> list[FaultSpec]:
         """No faults; called at plan time, so it also loads every profile and checks every file."""

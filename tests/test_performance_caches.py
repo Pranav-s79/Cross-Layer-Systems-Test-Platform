@@ -70,10 +70,10 @@ def test_log_profile_cache_reloads_an_edited_profile(tmp_path: Path):
     source = Path(load_log_profile("synthetic_server").path)
     copy = tmp_path / "server.yaml"
     copy.write_text(source.read_text(encoding="utf-8"), encoding="utf-8")
-    before = load_log_profile(str(copy), tmp_path, subsystems={"client", "server"})
-    assert load_log_profile(str(copy), tmp_path, subsystems={"client", "server"}) is before  # cached
+    before = load_log_profile(str(copy), tmp_path)
+    assert load_log_profile(str(copy), tmp_path) is before  # cached
     copy.write_text(copy.read_text(encoding="utf-8") + "\n# edited\n", encoding="utf-8")
-    after = load_log_profile(str(copy), tmp_path, subsystems={"client", "server"})
+    after = load_log_profile(str(copy), tmp_path)
     assert after is not before and after == before  # reloaded; same content apart from a comment
 
 
