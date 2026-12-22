@@ -7,7 +7,7 @@ Every run writes `<output>/<run_id>/`, where
 |---|---|
 | `manifest.json` | Verdict, timings, config hash, adapter, faults (with true targets), `ground_truth` if declared, the top three localization hypotheses, event count and fingerprint, contract tallies, errors, and SHA-256 of every other file. Written last. |
 | `configuration.yaml` | The resolved experiment with **every contract inlined**, so a replay checks exactly the same contracts. |
-| `versions.json` | CrossLayer version and git revision, Python, OS, adapter description, capabilities. |
+| `versions.json` | CrossLayer version and git revision, Python, OS, adapter description, capabilities, and the build under test (`environment.build`) if `CROSSLAYER_BUILD` is set (at most 200 printable characters). |
 | `raw_artifacts/` | Untouched output of the system. Evidence points here (`raw_artifacts/sim.log#L315`). |
 | `normalized_events.jsonl` | One event per line, time-ordered: exactly what the contracts saw. |
 | `normalization.json` | Adapter stats and lines that could not be parsed. Coverage bins, if the adapter reports them, are under `stats.coverage` as `{group: {bin: hits}}`. |
