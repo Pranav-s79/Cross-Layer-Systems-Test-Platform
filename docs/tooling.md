@@ -39,6 +39,12 @@ crosslayer test-contracts path/to/contract_tests.yaml --require-coverage
 Add `--json` for one JSON document (`passed`, `failed_cases`, per-file `cases`
 and `coverage`) instead of text. Exit codes are unchanged.
 
+`--junit PATH` also writes one JUnit XML file: a `<testsuite>` per contract test
+file and a test case per contract test, named `contract_id::test name`, with the
+contract's `owner` and `severity` as properties. A case that missed its expected
+verdict (or violation count) is a `<failure>` with `expected X, got Y`. A
+directory or unwritable `PATH` exits 4 before any test runs.
+
 A contract is **covered** when it has a passing `pass` case and a passing
 `fail` case. The reference adapter has 27 cases covering all 9 contracts, and
 a test confirms they catch deliberately weakened contracts.

@@ -412,7 +412,7 @@ with a one-line reason and take the next one.
   Tests: a directory of good bundles exits 0, one tampered bundle among them
   exits 1 and is named, a missing path exits 4, a single-bundle call is
   unchanged; document in `docs/tooling.md`.
-- [ ] **`crosslayer test-contracts --junit PATH`.** `suite --junit` already
+- [x] **`crosslayer test-contracts --junit PATH`.** `suite --junit` already
   feeds CI test reports, but contract tests (known-good and known-bad traces)
   only print text or `--json`. Write one JUnit XML file with a test case per
   contract test, named `contract_id::test_name`, with a failure element

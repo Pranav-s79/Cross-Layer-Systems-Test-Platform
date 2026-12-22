@@ -12,6 +12,7 @@ python -m pytest                     # all automated tests
 python -m pytest --cov=crosslayer/core --cov-report=term-missing   # same, with a coverage report
 crosslayer lint experiments/reference/suite.yaml --strict
 crosslayer test-contracts crosslayer/integrations/sensor_pipeline/contract_tests.yaml --require-coverage
+# add --junit runs/contract-tests.xml to feed a CI test report
 crosslayer suite experiments/reference/suite.yaml --out runs
 # With Icarus Verilog (iverilog and vvp) installed:
 crosslayer test-contracts crosslayer/integrations/rv32i/contract_tests.yaml --require-coverage
