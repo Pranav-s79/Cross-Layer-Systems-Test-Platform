@@ -88,6 +88,53 @@ def test_inconclusive_is_not_a_regression_but_error_is():
     assert not has_regression(analyze([run(1, "fail"), run(2, "error")]))
 
 
+def test_a_contract_that_stops_being_verified_is_lost_coverage():
+    for lost in ("inconclusive", "skipped"):
+        report = only([run(1, contracts={"a": ("pass", None), "b": ("pass", None)}),
+                       run(2, contracts={"a": (lost, None), "b": ("pass", None)})])
+        (finding,) = report.findings
+        assert (finding.kind, finding.subject, finding.before, finding.after) == ("lost_coverage", "a", "pass", lost)
+        assert has_regression([report]) and has_regression([report], ("lost_coverage",))
+        assert not has_regression([report], ("verdict", "contract"))
+
+
+def test_lost_coverage_is_not_hidden_by_a_second_change_or_a_failure_in_between():
+    """It is measured from the last pass, so inconclusive -> skipped and fail -> inconclusive stay red."""
+    moved = only([run(1, contracts={"a": ("pass", None)}), run(2, contracts={"a": ("inconclusive", None)}),
+                  run(3, contracts={"a": ("skipped", None)})])
+    assert [(f.kind, f.first_seen_run, f.runs_since) for f in moved.findings] == [("lost_coverage", "r2", 2)]
+    failed = only([run(1, contracts={"a": ("pass", None)}), run(2, contracts={"a": ("fail", 5)}),
+                   run(3, contracts={"a": ("inconclusive", None)})])
+    assert [(f.kind, f.first_seen_run) for f in failed.findings] == [("lost_coverage", "r3")]
+    assert "last passed in r1" in failed.findings[0].summary
+
+
+def test_a_removed_contract_is_a_regression_until_it_returns():
+    keep = {"b": ("pass", None)}
+    runs = [run(1, contracts={"a": ("fail", 5), **keep}), run(2, contracts=keep), run(3, contracts=keep)]
+    (finding,) = only(runs).findings  # deleting a failing contract must not turn the gate green
+    assert (finding.kind, finding.subject, finding.before, finding.after) == ("removed", "a", "fail", None)
+    assert (finding.first_seen_run, finding.runs_since) == ("r2", 2)
+    assert has_regression([only(runs)]) and has_regression([only(runs)], ("removed",))
+    assert not has_regression([only(runs + [run(4, contracts={"a": ("pass", None), **keep})])])
+
+
+def test_contracts_that_never_verified_anything_stay_quiet():
+    ok, skipped = {"b": ("pass", None)}, {"a": ("skipped", None)}
+    assert only([run(1, contracts={**ok, **skipped}), run(2, contracts={**ok, **skipped})]).findings == []
+    moved = only([run(1, contracts={**ok, **skipped}), run(2, contracts={**ok, "a": ("inconclusive", None)})])
+    gone = only([run(1, contracts={**ok, **skipped}), run(2, contracts=ok)])
+    assert [f.kind for f in moved.findings] == ["contract"] and [f.kind for f in gone.findings] == ["removed"]
+    assert not has_regression([moved, gone])
+
+
+def test_a_run_that_evaluated_nothing_neither_removes_nor_renews_contracts():
+    crash = only([run(1, contracts={"a": ("pass", None)}), run(2, "error", {})])
+    assert [(f.kind, f.subject) for f in crash.findings] == [("verdict", "run")]
+    after = only([run(1, "fail", {"a": ("fail", 5)}), run(2, "error", {}), run(3, "fail", {"a": ("fail", 5)})])
+    assert not has_regression([after])  # "a" was already failing before the crash
+
+
 def test_new_failing_contract_is_a_regression():
     report = only([run(1, contracts={"a": ("pass", None)}),
                    run(2, contracts={"a": ("pass", None), "z": ("fail", 7)})])
@@ -249,7 +296,7 @@ def test_first_violation_shift_can_be_opted_in():
 
 def test_parse_kinds():
     assert parse_kinds("verdict, contract,verdict") == ("verdict", "contract")
-    with pytest.raises(ConfigError, match=r"unknown regression kind 'flip'; valid kinds: verdict, contract, timing, first_violation"):
+    with pytest.raises(ConfigError, match=r"unknown regression kind 'flip'; valid kinds: verdict, contract, lost_coverage, removed, timing, first_violation"):
         parse_kinds("verdict,flip")
 
 
@@ -269,7 +316,7 @@ def test_cli_kind_narrows_exit_code_and_json(seeded_db, tmp_path, capsys):
 def test_cli_unknown_kind_fails_at_parse_time(seeded_db, capsys):
     with pytest.raises(SystemExit):
         main(["regressions", "--db", str(seeded_db), "--kind", "flip"])
-    assert "valid kinds: verdict, contract, timing, first_violation" in capsys.readouterr().err
+    assert "valid kinds: verdict, contract, lost_coverage, removed, timing, first_violation" in capsys.readouterr().err
 
 
 def test_cli_json_on_a_single_run_index(seeded_db, capsys):

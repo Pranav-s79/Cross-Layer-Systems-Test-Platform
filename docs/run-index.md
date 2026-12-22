@@ -60,6 +60,8 @@ that has lasted five runs is still reported until a run passes.
 |---|---|---|
 | `verdict` | the run verdict differs from the last different one | regression if it became `fail` or `error` from something else |
 | `contract` | a contract's verdict differs likewise, or a contract new to the series is `fail`/`error` | same rule |
+| `lost_coverage` | a contract that passed in an earlier run is now `inconclusive` or `skipped` and has not passed since; compared with its last pass, so a further change of verdict does not hide it | regression |
+| `removed` | a contract of an earlier run is not in the latest one (deleted or renamed) | regression, or change if it was only ever `skipped` or `inconclusive` |
 | `first_violation` | a contract fails in the latest and previous run and its first-violation time moved by more than `--violation-tolerance` (default 0.1, relative) | change |
 | `timing` | a stage took more than `--timing-tolerance` (default 0.5) over the median of earlier runs **and** at least `--min-seconds` (default 0.05) more | change |
 
@@ -68,14 +70,21 @@ Exit code 1 only when a regression exists; changes (recoveries, moves between
 Timings are wall-clock seconds and vary between machines, so they never fail a
 run unless you opt in with `--kind timing`. A series whose config hash differs from the previous run's is marked
 `[config changed]`: a difference may come from the configuration, not the code.
-`--kind KIND[,KIND...]` (`verdict`, `contract`, `timing`, `first_violation`)
-limits what fails the command. `verdict` and `contract` still need the
-regression class (a recovery never fails); naming `timing` or `first_violation`
+`--kind KIND[,KIND...]` (`verdict`, `contract`, `lost_coverage`, `removed`,
+`timing`, `first_violation`) limits what fails the command. The first four still
+need the regression class (a recovery never fails); naming `timing` or `first_violation`
 makes those findings fail it. Findings of other kinds are still listed. An
 unknown kind is rejected at parse time and names the valid ones. `--json` prints
 `regression` (the exit decision), `kinds` (null when unset), `failing` (count of
 failing findings), and per-series `findings` with `kind`, `severity`, `before`,
 `after`, `first_seen_run` and `first_seen_at`.
+
+`lost_coverage` and `removed` are the terms `crosslayer compare` uses (there a
+removed contract is listed without failing the command). Like a failure, a removal is reported until the contract returns. To accept a
+deliberate one, forget the runs that had it (`crosslayer index prune
+--keep-last N`) or leave `removed` out of `--kind`. A run that evaluated no
+contract (it crashed first) is reported by its run verdict and never counts as
+removing contracts.
 
 The index records no threshold attributes of contract expressions, so
 first-violation time is the attribute compared.
