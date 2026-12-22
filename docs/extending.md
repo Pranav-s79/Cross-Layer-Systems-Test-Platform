@@ -14,7 +14,7 @@ Where to plug in, smallest change first. Every extension ships with tests
 | **A log format** | Add `integrations/textlog/profiles/<name>.yaml`, or point a source's `profile` at any profile file ([log-analysis.md](log-analysis.md)) | No |
 | **A new system** | `crosslayer new adapter NAME`, then follow [writing-an-adapter.md](writing-an-adapter.md) | No |
 | **A lint check** | Add a code to `core/contracts/lint.py` (or `core/orchestrator/lint.py` for experiments) and to the table in [tooling.md](tooling.md) | Yes, small |
-| **A rule kind** | Subclass `Rule` in `core/contracts/rules.py` with `@register_rule` (`parse`, `evaluate`, `selectors`, `requirements`), add it to `_RULES` in `core/schemas.py`, regenerate schemas, document it in [contract-language.md](contract-language.md) | Yes |
+| **A rule kind** | Subclass `Rule` in `core/contracts/rules.py` with `@register_rule` (`parse`, `start`, `selectors`, `requirements`) and its `RuleState` (`feed`, `finish`; [streaming.md](streaming.md)), add it to `_RULES` in `core/schemas.py`, regenerate schemas, document it in [contract-language.md](contract-language.md) | Yes |
 | **A CLI command** | Add a subparser in `crosslayer/cli.py` | Yes, small |
 
 The first six need no core changes. That's the design goal: each new domain
