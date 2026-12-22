@@ -203,7 +203,7 @@ class Receiver:
     """A webhook endpoint that records what it is sent and answers from ``answers`` (then always 200)."""
 
     url: str
-    got: list[tuple[dict[str, str], bytes]] = field(default_factory=list)
+    got: list[tuple[http.client.HTTPMessage, bytes]] = field(default_factory=list)
     answers: list[int] = field(default_factory=list)
     location: str = ""
 
@@ -219,7 +219,7 @@ def receiver() -> Iterator[Callable[[], Receiver]]:
         class Handler(BaseHTTPRequestHandler):
             def do_POST(self) -> None:
                 body = self.rfile.read(int(self.headers["Content-Length"]))
-                it.got.append((dict(self.headers.items()), body))
+                it.got.append((self.headers, body))
                 self.send_response(it.answers.pop(0) if it.answers else 200)
                 if it.location:
                     self.send_header("Location", it.location)

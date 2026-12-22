@@ -312,6 +312,12 @@ class _Handler(BaseHTTPRequestHandler):
             while length > 0 and time.monotonic() < deadline and (chunk := self.rfile.read1(1 << 16)):
                 length -= len(chunk)
 
+    def send_response(self, code: int, message: str | None = None) -> None:
+        """The base class leaves out the status line and every header if it could not read the
+        request's version (it assumes HTTP/0.9). Nothing leaves here without the security headers."""
+        self.request_version = "HTTP/1.1"
+        super().send_response(code, message)
+
     def send_error(self, code: int, message: str | None = None, explain: str | None = None) -> None:
         """What the base class sends for a request it cannot read: same headers as everything else, no echo of the input."""
         self.close_connection = True

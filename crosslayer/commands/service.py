@@ -20,7 +20,7 @@ ROLES = ("viewer", "uploader", "reviewer", "admin")
 
 def _count(maximum: int) -> Callable[[str], int]:
     def parse(text: str) -> int:
-        if not (text.isascii() and text.isdigit() and 1 <= int(text[:12]) <= maximum):
+        if not (text.isascii() and text.isdigit() and len(text) < 20 and 1 <= int(text) <= maximum):
             raise argparse.ArgumentTypeError(f"expected a whole number from 1 to {maximum}, got {text!r}")
         return int(text)
 
@@ -28,7 +28,7 @@ def _count(maximum: int) -> Callable[[str], int]:
 
 
 def _port(text: str) -> int:
-    if not (text.isascii() and text.isdigit() and int(text[:9]) <= 65535):
+    if not (text.isascii() and text.isdigit() and len(text) < 20 and int(text) <= 65535):
         raise argparse.ArgumentTypeError(f"expected a port from 0 (any free one) to 65535, got {text!r}")
     return int(text)
 
