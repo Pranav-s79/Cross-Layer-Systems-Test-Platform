@@ -62,14 +62,22 @@ def test_the_smallest_reachable_p_is_the_best_split_of_the_same_values():
 
 
 @pytest.mark.parametrize("n, m, one_sided_5, one_sided_2_5", [
-    # Critical values of U: reject at or below. Mann & Whitney (1947) / the table reprinted in
-    # Siegel & Castellan and most textbooks, at 5% and 2.5% one-sided (= 10% and 5% two-sided).
+    # Critical values of U (reject at or below) as the usual textbook tables print them, at 5% and 2.5%
+    # one-sided (10% and 5% two-sided). The enumeration below checks the small ones without a table.
     (3, 3, 0, -1), (4, 4, 1, 0), (5, 5, 4, 2), (6, 6, 7, 5), (7, 7, 11, 8), (8, 8, 15, 13), (10, 10, 27, 23),
     (5, 10, 11, 8), (8, 12, 26, 22), (15, 15, 72, 64), (20, 20, 138, 127),
 ])
-def test_critical_values_match_the_published_table(n, m, one_sided_5, one_sided_2_5):
+def test_critical_values_match_the_textbook_table(n, m, one_sided_5, one_sided_2_5):
     assert critical_u(n, m, 0.05) == critical_u(m, n, 0.05) == one_sided_5
     assert critical_u(n, m, 0.025) == one_sided_2_5
+
+
+@pytest.mark.parametrize("n, m", [(2, 3), (3, 3), (4, 5), (6, 6), (7, 6)])
+def test_critical_values_match_a_count_of_every_split(n, m):
+    us = [sum(i - k for k, i in enumerate(chosen)) for chosen in itertools.combinations(range(n + m), n)]
+    for alpha in (0.01, 0.05, 0.2):
+        c = critical_u(n, m, alpha)
+        assert sum(u <= c for u in us) <= alpha * len(us) < sum(u <= c + 1 for u in us)
 
 
 def test_the_normal_approximation_agrees_with_the_exact_test_where_both_apply(monkeypatch):

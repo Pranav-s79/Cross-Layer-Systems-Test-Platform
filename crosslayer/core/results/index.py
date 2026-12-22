@@ -570,6 +570,10 @@ class RunIndex:
     def known_contracts(self) -> list[str]:
         return [row[0] for row in self._db.execute("SELECT DISTINCT contract_id FROM contract_results ORDER BY 1")]
 
+    def known_owners(self) -> list[str]:
+        return [row[0] for row in self._db.execute(
+            "SELECT DISTINCT owner FROM contract_results WHERE owner IS NOT NULL ORDER BY 1")]
+
     def run(self, run_id: str) -> dict[str, Any] | None:
         row = self._db.execute("SELECT * FROM runs WHERE run_id = ?", (run_id,)).fetchone()
         return None if row is None else self._run_dict(row)

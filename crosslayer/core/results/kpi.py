@@ -25,6 +25,7 @@ from typing import Any, Mapping, Sequence
 
 from crosslayer.core.errors import ConfigError
 from crosslayer.core.results.stats import holm, mann_whitney, reachable, runs_needed, shift, smallest_p
+from crosslayer.core.units import format_ns
 
 DEFAULT_ALPHA = 0.05
 DEFAULT_MIN_CHANGE = 0.05
@@ -309,13 +310,14 @@ def _judge(pending: Sequence[tuple[KpiResult, ExperimentKpis, list[_Build]]], al
 def _first_bad(k: KpiResult, span: Sequence[_Build], alpha: float, min_change: float) -> dict[str, Any]:
     """The start of the unbroken run of bad builds that ends at the candidate.
 
-    A build in between is bad if it is worse than the baseline as the candidate
-    is, good if the candidate is worse than it, and undecided if it has too few
-    runs to say either; undecided builds just before the first bad one are named.
+    A build in between is bad if it is significantly worse than the baseline by
+    at least half of what the candidate is, good if the candidate is
+    significantly worse than it, and undecided if its runs say neither;
+    undecided builds just before the first bad one are named.
     """
     key, base = (k.contract_id, k.kpi), _worse(asdict(k), k.baseline_values)
     cand = _worse(asdict(k), k.candidate_values)
-    margin = min_change * abs(k.baseline_median or 0.0)
+    margin = max(min_change * abs(k.baseline_median or 0.0), (k.worse_by or 0.0) / 2)
     first, last_good, undecided = span[-1], span[0].name, list[str]()
     for build in reversed(span[1:-1]):
         values = _worse(asdict(k), build.values(key))
@@ -370,6 +372,8 @@ def owner_history(runs: Sequence[dict[str, Any]], owner: str) -> dict[str, Any]:
 
 
 def format_value(value: float, unit: str) -> str:
+    if unit == "ns":
+        return format_ns(value)
     return f"{value:.2%}" if unit == "ratio" else f"{value:.4g} {unit}".rstrip()
 
 
