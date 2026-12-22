@@ -85,7 +85,7 @@ class Request:
         text = self.query.get(name)
         if text is None:
             return default
-        if not (text.isascii() and text.isdigit() and 1 <= int(text[:12]) <= maximum):
+        if not (text.isascii() and text.isdigit() and len(text) < 20 and 1 <= int(text) <= maximum):
             raise HttpError(400, "bad_query", f"{name} must be a whole number from 1 to {maximum}")
         return int(text)
 
