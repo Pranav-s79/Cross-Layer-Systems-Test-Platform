@@ -15,7 +15,8 @@ event at a time, so a trace of any length needs only what the rule must remember
 
 Every rule except ``count`` has a minimum-observations knob (``min_triggers``,
 ``min_events``, ``min_samples``, ``min_matches``, ``min_pairs``) defaulting to
-1. With zero observations a rule is INCONCLUSIVE, never a vacuous PASS.
+1. With zero observations a rule is INCONCLUSIVE, never a vacuous PASS. A
+violation that is already certain stays a FAIL below the minimum.
 """
 
 from __future__ import annotations
@@ -467,7 +468,7 @@ class _ResponseState(RuleState):
             stats["latency_ns_max"] = self.latency_max
             stats["latency_ns_mean"] = self.latency_sum // self.answered
 
-        if self.triggers < rule.min_triggers:
+        if self.triggers < rule.min_triggers and not f.violations:
             return _insufficient(self.triggers, rule.min_triggers, "triggers", stats)
         return RuleOutcome(
             verdict=f.verdict(),
@@ -681,7 +682,7 @@ class _TransitionsState(RuleState):
             "violations": f.violations,
             "unresolved": f.unresolved_count,
         }
-        if self.events < rule.min_events:
+        if self.events < rule.min_events and not f.violations:
             return _insufficient(self.events, rule.min_events, "events", stats)
         return RuleOutcome(
             verdict=f.verdict(),
@@ -865,12 +866,8 @@ class _SamplesState(RuleState):
         elif (self.witness is None or (value >= self.witness[0] if rule.aggregate == "max"
                                        else value < self.witness[0])):
             self.witness = (value, number, event)
-        if rule.one_way and not self.found.violations and self.n >= self.needed and not rule.ok(self.observe()[0]):
+        if rule.one_way and not self.found.violations and not rule.ok(self.observe()[0]):
             self.found = self._judge()
-
-    @property
-    def needed(self) -> int:
-        return max(self.rule.min_samples, 1)
 
     def observe(self) -> tuple[float, int | None, NormalizedEvent | EvidenceRef | None]:
         """The aggregate, and the sample it comes from if it is one."""
@@ -912,8 +909,9 @@ class _SamplesState(RuleState):
     def finish(self, end_ns: int | None) -> RuleOutcome:
         rule = self.rule
         stats: dict[str, Any] = {"samples": self.n, "missing_samples": self.missing}
-        if self.n < self.needed:
-            return _insufficient(self.n, self.needed, f"'{rule.attribute}' samples", stats)
+        needed = max(rule.min_samples, 1)
+        if self.n < needed and not self.found.violations:
+            return _insufficient(self.n, needed, f"'{rule.attribute}' samples", stats)
         stats["observed"] = observed = self.observe()[0]
         self.found = self._judge()
         return RuleOutcome(
@@ -1079,7 +1077,7 @@ class _InvariantState(RuleState):
     def finish(self, end_ns: int | None) -> RuleOutcome:
         rule, f, n = self.rule, self.found, self.matched
         stats = {"matches": n, "held": self.held, "violations": f.violations, "unresolved": f.unresolved_count}
-        if n < rule.min_matches:
+        if n < rule.min_matches and not f.violations:
             return _insufficient(n, rule.min_matches, "matching events", stats)
         return RuleOutcome(
             verdict=f.verdict(),

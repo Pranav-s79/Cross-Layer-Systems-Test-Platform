@@ -69,6 +69,11 @@ lacks, the event doesn't match.
 
 ## Rule kinds
 
+`min_triggers`, `min_events`, `min_samples`, `min_matches` and `min_pairs` say
+how much a rule must observe before it may pass (default 1). Below the minimum
+the result is INCONCLUSIVE, unless a violation is already certain: that stays a
+FAIL with its findings.
+
 ### `count`
 Number of matching events within bounds.
 ```yaml
