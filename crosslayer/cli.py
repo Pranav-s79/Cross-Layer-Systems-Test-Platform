@@ -43,6 +43,8 @@
     crosslayer kpi [--db FILE] [--experiment N] [--contract ID] [--baseline BUILD] [--candidate BUILD]
                    [--min-change R] [--alpha P] [--json]
                                       did a build make a measured number worse, or is it noise?
+    crosslayer triage [--db FILE] [--experiment N] [--new-since D] [--score] [--json]
+                                      failing runs grouped by likely fault, with the reason for each group
     crosslayer regressions [--db FILE] [--experiment N] [--timing-tolerance R] [--min-seconds S]
                            [--violation-tolerance R] [--kind K[,K]] [--json]
                                       latest run vs earlier runs, per experiment and seed

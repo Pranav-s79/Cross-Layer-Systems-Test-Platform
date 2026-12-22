@@ -34,8 +34,8 @@ _MASKS = (
     (re.compile(r"\b[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}\b"), "#"),
     (re.compile(r"\b0[xX][0-9a-fA-F]+\b"), "#"),
     (re.compile(r"\b(?=[a-f]*\d)[0-9a-f]{8,}\b"), "#"),
-    # Not digits inside a name (crc8, p99, rs1_val, 5g.registration); a unit goes with its number.
-    (re.compile(r"(?<![A-Za-z_\d])\d+(?:\.\d+)?(?:[eE][+-]?\d+)?(?: ?(?:ns|us|ms|s))?(?![A-Za-z_\d])"), "#"),
+    # Not digits inside a name (crc8, p99, rs1_val, 5g.registration); a sign and a unit go with their number.
+    (re.compile(r"(?:(?<![^\s=:,(\[])-)?(?<![A-Za-z_\d])\d+(?:\.\d+)?(?:[eE][+-]?\d+)?(?: ?(?:ns|us|ms|s))?(?![A-Za-z_\d])"), "#"),
 )
 
 
@@ -61,7 +61,7 @@ class FailureGroup:
     last_seen_run: str
     representative: str
     """The newest run with the group's most common set of failing contracts."""
-    representative_bundle: str
+    representative_bundle: str | None
     why: list[str]
     """The signature, one line per part: what every member has in common and no other group has."""
     suspect: str | None
@@ -132,7 +132,7 @@ def _group(sig: Signature, members: list[dict[str, Any]], new_since: str | None)
         size=len(members), new=None if new_since is None else (first["started_at"] or "") >= new_since,
         first_seen_at=first["started_at"], first_seen_run=first["run_id"], first_seen_build=first.get("build"),
         last_seen_at=last["started_at"], last_seen_run=last["run_id"],
-        representative=typical["run_id"], representative_bundle=typical["bundle_path"],
+        representative=typical["run_id"], representative_bundle=typical.get("bundle_path"),
         why=why, suspect=suspect, owner=", ".join(owners) or None,
         experiments=dict(sorted(Counter(r["experiment"] for r in members).items())),
         shared=sorted(c for c, n in counts.items() if n == len(members)),
@@ -151,15 +151,15 @@ def _label(run: dict[str, Any]) -> str | None:
     return json.dumps([run["adapter"], truth["target_subsystem"], truth.get("target_interface")]) if truth else None
 
 
-def score(runs: Sequence[dict[str, Any]], groups: Sequence[FailureGroup]) -> dict[str, Any]:
-    """How well groups match labeled faults: purity, and how many groups one fault is split into.
+def score(runs: Sequence[dict[str, Any]], groups: Sequence[Sequence[str]]) -> dict[str, Any]:
+    """How well groups of run ids match labeled faults: purity, and how many groups one fault is split into.
 
     Purity is the share of labeled runs that carry their group's most common
     label. It is trivially 1 with one group per run, and the split is trivially
     1 with a single group, so neither means anything without the other.
     """
     labels = {r["run_id"]: label for r in runs if (label := _label(r)) is not None}
-    tallies = [Counter(labels[run] for run in g.runs if run in labels) for g in groups]
+    tallies = [Counter(labels[run] for run in group if run in labels) for group in groups]
     split = Counter(label for t in tallies for label in t)
     scored = sum(t.total() for t in tallies)
     return {
@@ -186,7 +186,7 @@ def render(groups: Sequence[FailureGroup], *, ungrouped: int = 0) -> str:
             lines.append("  some fail " + ", ".join(f"{c} ({n}/{g.size})" for c, n in g.varying.items()))
         names = [f"{name} ({n})" for name, n in g.experiments.items()]
         lines.append(f"  in        {', '.join(names[:5])}" + (f" and {len(names) - 5} more" if len(names) > 5 else ""))
-        lines.append(f"  example   {g.representative_bundle}")
+        lines.append(f"  example   {g.representative_bundle or g.representative}")
     new = sum(bool(g.new) for g in groups)
     lines.append(f"{sum(g.size for g in groups)} failing run(s) in {len(groups)} group(s)"
                  + (f", {new} new" if any(g.new is not None for g in groups) else "")
