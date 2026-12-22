@@ -14,15 +14,39 @@ crosslayer history pipeline.rx_accounted --experiment sensor-pipeline-silent-dro
 | Command | Does |
 |---|---|
 | `index add PATH... [--db FILE] [--json]` | Indexes each bundle, or every bundle under a directory (found by `manifest.json`). A run id that is already indexed is left unchanged. Every bundle is read before any row is written, so one unreadable bundle adds nothing. Follow-up runs inside `<bundle>.diagnosis/` are skipped. |
+| `index import-suite DIR [--db FILE] [--json]` | Indexes every bundle under a suite output directory, one bundle at a time. Each bundle is verified (as `crosslayer verify`) and read first; a tampered, incomplete, or unreadable bundle is listed with its reason and the others are still indexed (unlike `index add`, which indexes nothing if one bundle is unreadable). Bundles whose run id is already indexed are skipped, so a re-run changes nothing. Prints the added, skipped and unreadable counts and exits 0 even with unreadable bundles; a missing directory, a file, or a directory with no bundle is a config error (exit 4). Follow-up runs inside `<bundle>.diagnosis/` are skipped. |
+| `index export --csv DIR [--db FILE] [--json]` | Writes `runs.csv`, `contract_results.csv` and `hypotheses.csv` into DIR (created if missing; files of those names are replaced). Each has a header row with the table's columns (see [What is recorded](#what-is-recorded)), UTF-8, rows ordered by start time and run id (then contract id or rank). `faults`, `ground_truth` and `timings` stay JSON text; NULL becomes an empty field. Commas, quotes and newlines in a field are quoted per RFC 4180 and read back by any CSV reader. An empty index writes headers only. A missing index or a DIR that is a file exits 4. |
+| `index query SQL [--json\|--csv] [--db FILE]` | Runs one `SELECT` or `WITH` statement and prints the rows as an aligned table (default), one JSON document, or CSV with a header row. The query runs on a separate connection opened read-only (`mode=ro`) whose authorizer allows reading only, so the index cannot change. Any other statement (`INSERT`, `DELETE`, `PRAGMA`, an empty string) or a second statement is a config error (exit 4), as are an SQL error and a missing index. Tables and columns: [What is recorded](#what-is-recorded). |
+| `index query --named NAME [--json\|--csv] [--db FILE]`, `index query --list [--json]` | Runs a vetted preset instead of SQL, through the same read-only path and output formats. `--list` prints each preset with its columns and needs no index. Exactly one of SQL, `--named`, `--list` is allowed; an unknown name (message lists the valid ones) or a combination is a config error (exit 4). Presets: [below](#named-queries). |
+| `index prune --keep-last N [--experiment N] [--dry-run] [--db FILE] [--json]` | Keeps the newest N runs of each experiment and seed (by start time) and deletes the rest from the index, with their contract results and hypotheses, in one transaction. `--dry-run` lists them and changes nothing. Bundles on disk are never touched, and a pruned bundle can be indexed again with `index add`. No runs (or none for `--experiment`) is a config error (exit 4). |
+| `index verify [--forget] [--db FILE] [--json]` | Checks every indexed run's `bundle_path`: `missing` (no `manifest.json` there), `tampered` (files modified, missing, or added since, as `crosslayer verify`), or `unreadable` (the manifest cannot be read). Lists each with its details and exits 1 if any; an index with only intact bundles, or no runs, exits 0. `--forget` deletes those runs from the index (with contract results and hypotheses, one transaction), never touching bundles on disk, and exits 0 because the index is consistent again; a re-run of `index add` re-indexes a restored bundle. |
+| `index summary [--db FILE] [--json]` | One screen of index health: run and experiment counts, first and last start time, run verdict counts, bundles whose `manifest.json` is gone (a plain existence check, no hashing; `index verify` does the hash check), and the ten contracts with the most `fail` results (failures, runs, id). An empty index prints zeros and no dates. A missing index exits 4. `--json` keys: `db`, `runs`, `experiments`, `first_started_at`, `last_started_at`, `verdicts`, `missing_bundles` (`run_id`, `experiment`, `bundle_path`), `top_failing_contracts` (`contract_id`, `failures`, `runs`). Exits 0 whatever it finds. |
 | `index runs [--experiment N] [--verdict V] [--since D] [--limit N] [--json]` | Runs, newest first. `--since` takes `YYYY-MM-DD` or an ISO date-time (UTC unless it names a zone). |
-| `history CONTRACT_ID [--experiment N] [--limit N] [--json]` | That contract's verdict in each run, newest first, with the first-violation time of failures. An id the index has never seen is a config error (exit 4); a filter that matches nothing is an empty list. |
+| `history CONTRACT_ID [--experiment N] [--verdict V] [--since D] [--limit N] [--json]` | That contract's verdict in each run, newest first, with the first-violation time of failures. `--verdict` (`pass`, `fail`, `inconclusive`, `skipped`, `error`; any case) matches the contract's own verdict, not the run's; `--since` is as for `index runs`. An unknown verdict is rejected at parse time naming the valid ones; a malformed date is a config error (exit 4). An id the index has never seen is a config error (exit 4); a filter that matches nothing is an empty list. |
 
-`index runs`, `history`, `regressions`, and `flaky` never create the database; without one they exit 4.
+```bash
+crosslayer index query "SELECT experiment, count(*) AS runs, sum(verdict = 'fail') AS failed FROM runs GROUP BY experiment"
+```
+
+## Named queries
+
+| Preset | Columns | Answers |
+|---|---|---|
+| `slowest-stages` | experiment, stage, runs, mean_seconds, max_seconds | Which runner stage took longest per experiment (top 20 by maximum; runs without `timings.json` are left out) |
+| `flaky-by-owner` | owner, flaky_contracts, distinct_contracts, runs_involved | Contracts whose verdict differs between runs of one experiment, seed, and config hash, per owner; the grouping of `crosslayer flaky`, minus its run-verdict subject |
+| `unlocalized-failures` | started_at, experiment, seed, verdict, localization, failing_contracts, run_id | `fail` or `error` runs whose localization is not `confident` (`ambiguous`, `no_failures`, or `missing` when the bundle had no `localization.json`), newest first |
+
+```bash
+crosslayer index query --named slowest-stages
+crosslayer index query --named unlocalized-failures --json
+```
+
+`index runs`, `index query`, `history`, `regressions`, and `flaky` never create the database; without one they exit 4.
 
 ## Regressions
 
 ```bash
-crosslayer regressions --db runs/index.sqlite [--experiment N] [--json]
+crosslayer regressions --db runs/index.sqlite [--experiment N] [--kind K[,K]] [--json]
 ```
 
 Runs of one experiment and seed form a series ordered by start time (a seed
@@ -42,8 +66,17 @@ that has lasted five runs is still reported until a run passes.
 Exit code 1 only when a regression exists; changes (recoveries, moves between
 `fail` and `error`, timing, first-violation shifts) are listed but exit 0.
 Timings are wall-clock seconds and vary between machines, so they never fail a
-run. A series whose config hash differs from the previous run's is marked
+run unless you opt in with `--kind timing`. A series whose config hash differs from the previous run's is marked
 `[config changed]`: a difference may come from the configuration, not the code.
+`--kind KIND[,KIND...]` (`verdict`, `contract`, `timing`, `first_violation`)
+limits what fails the command. `verdict` and `contract` still need the
+regression class (a recovery never fails); naming `timing` or `first_violation`
+makes those findings fail it. Findings of other kinds are still listed. An
+unknown kind is rejected at parse time and names the valid ones. `--json` prints
+`regression` (the exit decision), `kinds` (null when unset), `failing` (count of
+failing findings), and per-series `findings` with `kind`, `severity`, `before`,
+`after`, `first_seen_run` and `first_seen_at`.
+
 The index records no threshold attributes of contract expressions, so
 first-violation time is the attribute compared.
 
@@ -66,6 +99,13 @@ because the configuration moved is a regression question, not a flaky one.
 | `--min-runs N` | Repeats a group needs before it is checked (default 2, minimum 2) |
 | `--fail-on-flaky` | Exit 1 when anything is flaky; the default exit is 0 |
 
+`--json` prints `{"flaky", "series_checked", "findings"}`. Each finding has
+`experiment`, `seed`, `config_hash`, `subject`, `run_count`, `counts`, `flips`,
+`latest_run`, `latest_verdict`, `first_flip_run`, `first_flip_at`, `runs`
+(oldest first), and `verdict_runs`, which gives for each verdict the first and
+last run where it appeared. `crosslayer dashboard --json` carries the same
+findings under `flaky`. No findings prints an empty list.
+
 The report ends with how many repeated configurations were checked, so zero
 flaky is distinguishable from nothing to compare. Repeated runs of a
 deterministic experiment normally agree; a finding means a contract depends on
@@ -75,7 +115,7 @@ unseeded source).
 ## Dashboard
 
 ```bash
-crosslayer dashboard --db runs/index.sqlite --out runs/dashboard.html [--experiment N] [--title T]
+crosslayer dashboard --db runs/index.sqlite --out runs/dashboard.html [--experiment N] [--title T] [--json]
 ```
 
 Writes one HTML page from the index alone (bundles are not read). It has no
@@ -96,6 +136,16 @@ Localization is scored from the three hypotheses the index keeps, by the rule
 available. Runs without a label or without a `localization.json` are not scored.
 An empty index, or an `--experiment` that matches nothing, exits 4 and writes
 nothing.
+
+`--json` still writes the page and prints the data it was built from as one JSON
+document on stdout (nothing else), for CI to post elsewhere. The page is
+rendered from that document, so they cannot disagree. Keys: `title`, `summary`
+(`runs`, `series`, `failing_series`, `regressions`, `flaky`, `data_through`),
+`health` (per day: `day` and a count per verdict), `failing_by_owner`,
+`regressions`, `flaky` (`checked`, `findings` as `crosslayer flaky --json`),
+and `localization` (`scored`, `top1`, `top3`, `days`). With `--json` an empty
+index or unmatched `--experiment` is not an error: the lists are empty, the
+counts zero, and exit is 0.
 
 ## What is recorded
 
@@ -120,5 +170,6 @@ new file instead.
 ## Limits
 
 The index records bundles by path and does not copy them; moving a bundle
-leaves a stale `bundle_path`. Rows are never updated or removed, so a bundle
-edited after indexing keeps its old row.
+leaves a stale `bundle_path`. Rows are never updated, so a bundle edited
+after indexing keeps its old row. Rows are removed only by `index prune` and
+`index verify --forget`.

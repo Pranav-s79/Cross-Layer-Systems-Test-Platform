@@ -2,7 +2,38 @@
 
 Contracts are YAML (or JSON) files with `schema_version: 1`. Unknown keys are
 errors, so a typo like `withn_ms` can't silently disable a check. Validate
-without running: `crosslayer check path/to/contracts.yaml`.
+without running: `crosslayer check path/to/contracts.yaml`. With `--json` it
+prints one document, `{"ok", "files": [{"file", "kind", "ok", "detail", "error"}]}`, where
+`kind` is `contracts`, `experiment`, `suite` or `contract-tests` (`null` if the
+file could not be read) and `error` is the message naming the offending field.
+Exit codes are the same as without it.
+
+List what files define with `crosslayer contracts list FILE...`: one table per
+file with id, rule kind, severity, owner, boundary (`source -> destination`)
+and version, sorted by file then id. `--owner NAME` and `--severity
+critical|major|minor` filter (combinable); `--json` prints `{"contracts":
+[{"file", "id", "kind", "severity", "owner", "boundary", "version"}]}`. No
+match prints `no contracts match` (or an empty list) and exits 0. A file that
+fails to load exits 4 with the file and key path on stderr; nothing is printed
+to stdout.
+
+Read one contract with `crosslayer contracts show ID FILE...`: title,
+description, owner, boundary, severity, `on_fail`, version, tags, the rule kind
+with its parameters, the precondition and the evidence selectors, plus the file
+and line it is defined at (`line` is `null` for JSON files). `--json` prints
+the same fields. An unknown id exits 4 and lists the ids found; an id defined
+more than once across the files exits 4 and names each place.
+
+Find contracts that pass vacuously with `crosslayer contracts unused BUNDLE
+FILE...`. It applies each rule's selectors (a response's trigger and
+responses, a count's, transitions', threshold's, invariant's `select`) to the
+bundle's `normalized_events.jsonl` and lists the contracts that selected no
+event, or whose response `trigger` selected none, with id, owner and
+`file:line`. Precondition and evidence selectors are not counted. Exit 1 when
+any are listed, 0 when none; an unreadable bundle or contract file exits 4.
+`--json` prints `{"bundle", "events", "checked", "unused": [...], "contracts":
+[{"id", "owner", "file", "line", "selected": {selector: count}, "total",
+"unused"}]}`. See [tooling](tooling.md#unused-contracts) for a CI use.
 
 ## Fields
 
@@ -88,7 +119,8 @@ entity's last state in the trace must be one of the listed states; otherwise
 a violation is reported at that entity's last event. Pair it with `evidence`
 (an end-of-run marker) so a truncated log is INCONCLUSIVE rather than a
 spurious violation. Lint reports an error (CL008) when a `final` state cannot
-be reached from `initial`.
+be reached from `initial`; `crosslayer lint --fix-suggestions` suggests
+removing it from `final` or adding a transition into it.
 
 ### `threshold`
 An aggregate of a numeric attribute against a limit.

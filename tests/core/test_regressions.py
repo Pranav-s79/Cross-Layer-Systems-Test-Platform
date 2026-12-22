@@ -10,7 +10,7 @@ import pytest
 
 from crosslayer.cli import main
 from crosslayer.core.errors import ConfigError
-from crosslayer.core.results import RunIndex, Tolerances, analyze, has_regression, render
+from crosslayer.core.results import RunIndex, Tolerances, analyze, failing_findings, has_regression, parse_kinds, render
 
 EXPERIMENTS = Path(__file__).resolve().parents[2] / "experiments" / "reference"
 
@@ -214,3 +214,65 @@ def test_cli_errors(seeded_db, tmp_path, capsys):
     assert "no runs in the index for experiment 'nope'" in capsys.readouterr().err
     with pytest.raises(SystemExit):
         main(["regressions", "--db", str(seeded_db), "--timing-tolerance", "-1"])
+
+
+# -- --kind: which findings fail the command ---------------------------------
+
+FLIP_AND_SLOW = [
+    run(1, "pass", {"c1": ("pass", None)}, {"execute": 1.0}),
+    run(2, "fail", {"c1": ("fail", 100)}, {"execute": 3.0}),
+]
+
+
+def test_kind_limits_what_fails():
+    reports = analyze(FLIP_AND_SLOW)
+    assert {f.kind for f in failing_findings(reports)} == {"verdict", "contract"}      # default: regressions only
+    assert {f.kind for f in failing_findings(reports, ("verdict",))} == {"verdict"}
+    assert has_regression(reports, ("contract",))
+    assert has_regression(reports, ("timing",))                                       # timing opted in: slowdown fails
+    assert [f.kind for f in failing_findings(reports, ("timing",))] == ["timing"]
+
+
+def test_kind_does_not_fail_on_recovery_or_a_slowdown_not_selected():
+    recovery = analyze([run(1, "fail", {"c1": ("fail", 5)}, {"execute": 1.0}),
+                        run(2, "pass", {"c1": ("pass", None)}, {"execute": 3.0})])
+    assert not has_regression(recovery, ("verdict", "contract"))      # recoveries are changes
+    assert has_regression(recovery, ("timing",))
+    assert not has_regression(recovery)                                # the slowdown alone never fails by default
+
+
+def test_first_violation_shift_can_be_opted_in():
+    reports = analyze([run(1, "fail", {"c1": ("fail", 100)}), run(2, "fail", {"c1": ("fail", 400)})])
+    assert not has_regression(reports)
+    assert [f.kind for f in failing_findings(reports, ("first_violation",))] == ["first_violation"]
+
+
+def test_parse_kinds():
+    assert parse_kinds("verdict, contract,verdict") == ("verdict", "contract")
+    with pytest.raises(ConfigError, match=r"unknown regression kind 'flip'; valid kinds: verdict, contract, timing, first_violation"):
+        parse_kinds("verdict,flip")
+
+
+def test_cli_kind_narrows_exit_code_and_json(seeded_db, tmp_path, capsys):
+    with RunIndex(seeded_db) as index:
+        contract = index.known_contracts()[0]
+    db = _clone_latest(seeded_db, tmp_path, verdict="pass", fail_contract=contract, started_at="2999-01-01T00:00:00.000Z")
+    assert main(["regressions", "--db", str(db), "--kind", "contract", "--json"]) == 1
+    doc = json.loads(capsys.readouterr().out)
+    assert doc["kinds"] == ["contract"] and doc["failing"] == 1 and doc["regression"] is True
+    assert main(["regressions", "--db", str(db), "--kind", "verdict,timing"]) == 0     # the run verdict did not change
+    capsys.readouterr()
+    assert main(["regressions", "--db", str(db), "--json"]) == 1
+    assert json.loads(capsys.readouterr().out)["kinds"] is None
+
+
+def test_cli_unknown_kind_fails_at_parse_time(seeded_db, capsys):
+    with pytest.raises(SystemExit):
+        main(["regressions", "--db", str(seeded_db), "--kind", "flip"])
+    assert "valid kinds: verdict, contract, timing, first_violation" in capsys.readouterr().err
+
+
+def test_cli_json_on_a_single_run_index(seeded_db, capsys):
+    assert main(["regressions", "--db", str(seeded_db), "--json", "--kind", "verdict"]) == 0
+    doc = json.loads(capsys.readouterr().out)
+    assert doc["regression"] is False and doc["failing"] == 0 and doc["series"][0]["findings"] == []

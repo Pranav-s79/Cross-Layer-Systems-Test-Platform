@@ -5,6 +5,50 @@ All notable changes are recorded here, in the
 
 ## [Unreleased]
 
+- Add `crosslayer test-contracts --junit PATH`: one JUnit file with a test case per contract test (`contract_id::name`, owner and severity as properties); a missed expectation is a `<failure>` with the expected and actual verdict.
+- Add `crosslayer verify PATH...`: verify several bundles, zips or directories of bundles in one call with a line per bundle and a total (`--json`: `ok` and `bundles`); exit 1 on any tampered bundle, 4 on an unreadable path.
+- Add `crosslayer compare --fail-on-change[=verdict|any]`: exit 1 when the candidate differs from the baseline (a contract verdict, or with `any` also the run verdict, a violation count, or the event fingerprint); `--json` gains `changed`.
+- Add `crosslayer contracts unused BUNDLE FILE... [--json]`: lists contracts whose rule selected no event in a bundle (or whose response trigger matched none), so vacuous passes are visible; exit 1 when any are listed.
+- Add three capability items to the backlog (`contracts unused`, `compare --fail-on-change`, `run --set`).
+- Add `crosslayer run --watch`: re-run an experiment into a new bundle when it, its contract files or its inputs change, printing one summary line and the changed verdicts per run.
+- Add `crosslayer contracts show ID FILE... [--json]`: one contract's resolved definition (rule parameters, precondition, evidence) with the file and line it comes from.
+- Add `crosslayer suite --summary-md PATH`: a Markdown table (status, verdicts, failing contract ids, top localization hypothesis per experiment, plus totals) for CI step summaries.
+- Add `crosslayer contracts list FILE... [--owner NAME] [--severity S] [--json]`: a table of id, rule kind, severity, owner, boundary, and version for the contracts in one or more files.
+- Add `crosslayer index summary [--json]`: run and experiment counts, date range, verdict counts, bundles gone from disk, and the ten most-failing contracts.
+- Add `crosslayer run --json`: one JSON document with identity, config hash, fingerprint, per-contract verdicts and violation counts, and the top localization hypothesis; with `--dry-run` it prints the plan.
+- Fix `crosslayer diagnose` score summary variable names that mypy 2.5 rejected (no behavior change).
+- `crosslayer export` re-verifies the archive it wrote and, on a problem, deletes it, lists the problems and exits 1; `--no-verify` skips the check.
+- Fix suite attempt timing on Windows: attempts are timed with `time.perf_counter`, so a fast experiment no longer reports 0 seconds (this made a suite test fail on Windows CI).
+- Add `crosslayer suite --summary-json PATH`: one JSON file with each experiment's verdict, expected verdict, status (`ok`, `failed`, `flaky`, `skipped`), bundle path and seconds, plus totals; an unwritable path exits 4 before anything runs.
+- Add `verdict_runs` to `crosslayer flaky --json` findings (and the dashboard's flaky list): the first and last run where each verdict appeared; the JSON shape is now documented in `docs/run-index.md`.
+- Add three capability items to the backlog (`flaky --json`, `suite --summary-json`, `export` self-verification).
+- Add `crosslayer dashboard --json`: prints the dashboard's data (suite health, failing contracts by owner, regressions, flaky findings, localization accuracy) as JSON on stdout; the HTML page is now rendered from the same structure, and an empty index gives empty lists.
+- Add `crosslayer history --verdict V` and `--since DATE`: limit a contract's history to results with that contract verdict or to runs started at or after a date, as `index runs` does.
+- Add `crosslayer check --json`: one document with each file's kind, `ok`, detail and the error message naming the offending field; exit codes are unchanged.
+- Add `crosslayer index query --named NAME` and `--list`: vetted read-only presets (`slowest-stages`, `flaky-by-owner`, `unlocalized-failures`) over the run index, so common questions need no SQL.
+- Add `crosslayer regressions --kind KIND[,KIND...]`: limits which findings (`verdict`, `contract`, `timing`, `first_violation`) fail the command, so CI can gate on timing or first-violation shifts or ignore them; `--json` gains `kinds` and `failing`.
+- Add `crosslayer show --diagnosis [--json]`: prints the trail `crosslayer diagnose` wrote next to a bundle (actions run, suspect probability before and after each, final suspect); `none`/`null` when never diagnosed.
+- Add `crosslayer metrics --index [DB]`: Prometheus text for the newest run of every experiment and seed in the run index, plus a flaky-contract count per configuration; `--out` writes atomically.
+- Add `crosslayer suite --list [--json]`: prints a suite's plan (execution order, adapter, dependencies, expected verdict) without running anything; with `--only` or `--since-ref` it marks what would run.
+- Add `crosslayer lint --fix-suggestions`: prints a suggested change under findings with an obvious remedy (a misspelled event type, attribute, correlation id or subsystem, critical-with-warn, an unreachable `final` state, a response with no deadline or evidence); `--json` gains a `suggestion` field. Files are not edited.
+- Add `crosslayer suite --retries N`: re-runs an experiment that misses its expectation up to N more times; one that meets it on a retry is reported as `flaky` (counted as passed), and every attempt keeps its bundle.
+- Add `crosslayer index query SQL`: runs one read-only SELECT or WITH statement against the run index and prints a table, `--json`, or `--csv`; writes and multiple statements are rejected.
+- Add `crosslayer index export --csv DIR`: writes the run index tables (`runs`, `contract_results`, `hypotheses`) as CSV files with header rows, for spreadsheets and notebooks; an empty index writes headers only.
+- Add `--fail-on SEVERITY` (`critical`, `major`, `minor`) to `crosslayer run` and `crosslayer suite`: a FAIL exits non-zero only when a failing contract has that severity or worse; lower failures stay in the report and bundle.
+- Add `crosslayer metrics BUNDLE [--out FILE]`: a bundle's run and contract verdicts, violation counts, event count, stage timings and top localization probability as Prometheus text exposition, labeled with experiment, seed and config hash; `--out` writes atomically for a node-exporter textfile collector.
+- Add `crosslayer suite --since-ref GIT_REF`: runs only the experiments whose own file, contracts, inputs, or adapter source changed since the ref (plus their dependencies) and reports the rest as skipped; a change to the suite file or `crosslayer/core` runs everything.
+- Add `crosslayer index import-suite DIR`: indexes every bundle of a suite output directory, verifying each one; tampered or unreadable bundles are listed and skipped instead of aborting, and already indexed runs are counted as skipped.
+- Add `crosslayer compare --explain`: for each contract whose verdict changed, prints both bundles' first finding with its evidence resolved to raw log lines (text and `--json`).
+- Add `crosslayer suite --junit PATH`: one JUnit file for the whole suite with a test suite per experiment (its contract cases plus an `expectation` case); expected fault failures, blocked and skipped experiments show as skips.
+- Add `crosslayer show BUNDLE --contract ID [--limit N] [--json]`: one contract's severity, owner, boundary, stats and findings, with each evidence reference resolved to its raw log line (or the event's attributes); an unknown id lists the bundle's contract ids.
+- Add `crosslayer index verify [--forget]`: checks that each indexed run's bundle still exists and matches its manifest, lists missing and tampered runs (exit 1), and with `--forget` drops them from the index.
+- Add `crosslayer index prune --keep-last N [--experiment N] [--dry-run]`: deletes all but the newest N runs per experiment and seed from the run index (with their contract results and hypotheses); bundles on disk are untouched.
+- Test the RV32I compiled-simulation cache directly: location rules, round trip, and that an unreadable entry, unwritable target, or unusable cache root is a miss, never an error (`simcache.py` coverage 87% to 96% from its own tests, Python 3.11, Linux).
+- Test `python -m crosslayer`: `--version` succeeds and a config error's exit code reaches the shell.
+- Test that a timed-out system-under-test process takes its grandchildren down with it, and that an unstartable command still leaves empty log files.
+- Test every `parse_experiment` error path: each message names the offending key (`core/orchestrator/experiment.py` coverage 89% to 100%).
+- Add `crosslayer export BUNDLE`: packs a verified bundle and a README (verdict, top hypotheses, verify and replay commands) into one deterministic `.zip`; `crosslayer verify` accepts the archive directly.
+- Add `continuation: <regex>` to textlog profiles: matching lines fold into the previous record, which stays one event (numbered by its first line) with `log.lines` and `log.continuation` attributes.
 - Accept `.gz` inputs in the textlog adapter: they are decompressed into `raw_artifacts/` without the suffix so evidence line references stay valid, and each source's stats record the SHA-256 of the input and of the stored text.
 - Add `crosslayer suite --only ID[,ID...]` to run a subset of a suite plus its dependencies (a sweep id selects every seed, `id@N` one seed); the rest are reported as skipped with reason `not selected`.
 - Add `crosslayer run --set KEY=VALUE` to override experiment parameters from the command line; the override is recorded in the bundle's configuration and config hash, so `replay` reproduces it.

@@ -14,14 +14,17 @@ written by another version is refused rather than migrated silently.
 
 from __future__ import annotations
 
+import contextlib
+import csv
 import datetime as dt
 import json
 import sqlite3
+import urllib.parse
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterable
 
-from crosslayer.core.artifacts.bundle import MANIFEST, load_json, load_manifest
+from crosslayer.core.artifacts.bundle import MANIFEST, load_json, load_manifest, verify_bundle
 from crosslayer.core.errors import ConfigError
 
 DEFAULT_DB = Path("runs") / "index.sqlite"
@@ -71,11 +74,48 @@ CREATE TABLE hypotheses (
 """
 
 
+# Tables written by ``export_csv``, with the order that makes the files stable.
+EXPORT_TABLES = {
+    "runs": "started_at, run_id",
+    "contract_results": "run_id, contract_id",
+    "hypotheses": "run_id, rank",
+}
+
+
+@dataclass(frozen=True)
+class PruneOutcome:
+    run_id: str
+    bundle_path: str
+    experiment: str
+    seed: int | None
+    started_at: str | None
+
+
+@dataclass(frozen=True)
+class VerifyOutcome:
+    """One indexed run's bundle check: ``status`` is ``ok``, ``missing``, ``tampered`` or ``unreadable``."""
+
+    run_id: str
+    bundle_path: str
+    experiment: str
+    status: str
+    problems: list[str]
+
+
 @dataclass(frozen=True)
 class AddOutcome:
     bundle: Path
     run_id: str
     added: bool
+
+
+@dataclass(frozen=True)
+class ImportReport:
+    """Outcome of :meth:`RunIndex.import_suite`: counts and the bundles that could not be indexed."""
+
+    added: list[AddOutcome]
+    skipped: list[AddOutcome]
+    unreadable: list[tuple[Path, str]]
 
 
 def parse_since(text: str) -> str:
@@ -89,7 +129,8 @@ def parse_since(text: str) -> str:
     return moment.strftime("%Y-%m-%dT%H:%M:%S.") + f"{moment.microsecond // 1000:03d}Z"
 
 
-def _find_bundles(path: Path) -> list[Path]:
+def find_bundles(path: Path) -> list[Path]:
+    """The bundle at ``path``, or every bundle under it (follow-up runs of a diagnosis excluded)."""
     if not path.exists():
         raise ConfigError("no such file or directory", location=str(path))
     if (path / MANIFEST).is_file():
@@ -100,6 +141,35 @@ def _find_bundles(path: Path) -> list[Path]:
 
     # Follow-up runs belong to their diagnosis, not to the experiment history.
     return sorted(m.parent for m in path.rglob(MANIFEST) if not in_diagnosis(m.parent))
+
+
+def _strip_sql_comments(sql: str) -> str:
+    """Drop leading whitespace and ``--`` / ``/* */`` comments so the first keyword can be read."""
+    text = sql.lstrip()
+    while True:
+        if text.startswith("--"):
+            text = text.partition("\n")[2].lstrip()
+        elif text.startswith("/*"):
+            end = text.find("*/")
+            text = "" if end < 0 else text[end + 2:].lstrip()
+        else:
+            return text
+
+
+def _single_select(sql: str) -> str:
+    text = _strip_sql_comments(sql)
+    keyword = text.split(None, 1)[0].upper() if text else ""
+    if keyword not in ("SELECT", "WITH"):
+        shown = keyword.lower() or "an empty statement"
+        raise ConfigError(f"--sql accepts a single SELECT or WITH statement, not {shown}", location="query")
+    return text.rstrip().rstrip(";")
+
+
+_READ_ACTIONS = {sqlite3.SQLITE_SELECT, sqlite3.SQLITE_READ, sqlite3.SQLITE_FUNCTION, sqlite3.SQLITE_RECURSIVE}
+
+
+def _read_only(action: int, *_: object) -> int:
+    return sqlite3.SQLITE_OK if action in _READ_ACTIONS else sqlite3.SQLITE_DENY
 
 
 def _json(value: Any) -> str | None:
@@ -163,7 +233,7 @@ class RunIndex:
         """Index every bundle at or under ``paths``. All bundles are read before any row is written."""
         bundles: list[Path] = []
         for path in paths:
-            found = _find_bundles(Path(path))
+            found = find_bundles(Path(path))
             if not found:
                 raise ConfigError(f"no run bundles found (looked for {MANIFEST})", location=str(path))
             bundles.extend(found)
@@ -179,6 +249,98 @@ class RunIndex:
                     self._insert(record)
                 seen.add(run_id)
                 outcomes.append(AddOutcome(record["bundle"], run_id, added=not exists))
+        return outcomes
+
+    def import_suite(self, directory: Path) -> ImportReport:
+        """Index every bundle under a suite output directory, one bundle at a time.
+
+        Unlike :meth:`add`, a bundle that fails :func:`verify_bundle` (tampered or incomplete) or cannot be read
+        is reported in ``unreadable`` and the rest are still indexed. Bundles whose run id is already indexed
+        are ``skipped``. Raises ``ConfigError`` if ``directory`` is missing, not a directory, or has no bundle.
+        """
+        directory = Path(directory)
+        if directory.exists() and not directory.is_dir():
+            raise ConfigError("not a directory (import-suite takes a suite output directory)", location=str(directory))
+        bundles = find_bundles(directory)
+        if not bundles:
+            raise ConfigError(f"no run bundles found (looked for {MANIFEST})", location=str(directory))
+        added: list[AddOutcome] = []
+        skipped: list[AddOutcome] = []
+        unreadable: list[tuple[Path, str]] = []
+        with self._db:
+            for bundle in dict.fromkeys(b.resolve() for b in bundles):
+                try:
+                    problems = verify_bundle(bundle)
+                    if problems:
+                        raise ConfigError("bundle failed verification: " + "; ".join(problems[:3])
+                                          + (f" (+{len(problems) - 3} more)" if len(problems) > 3 else ""))
+                    record = self._read(bundle)
+                except (ConfigError, OSError, ValueError) as exc:
+                    unreadable.append((bundle, str(exc)))
+                    continue
+                run_id = record["run"]["run_id"]
+                if self._db.execute("SELECT 1 FROM runs WHERE run_id = ?", (run_id,)).fetchone() is not None:
+                    skipped.append(AddOutcome(bundle, run_id, added=False))
+                else:
+                    self._insert(record)
+                    added.append(AddOutcome(bundle, run_id, added=True))
+        return ImportReport(added, skipped, unreadable)
+
+    def prune(self, *, keep_last: int, experiment: str | None = None, dry_run: bool = False) -> tuple[list[PruneOutcome], int]:
+        """Delete all but the newest ``keep_last`` runs of each experiment and seed.
+
+        Newest means latest ``started_at`` (ties broken by run id, as in :meth:`runs`). Rows of the run, its
+        contract results and its hypotheses go together, in one transaction; bundles on disk are never touched.
+        Returns the pruned runs and how many runs were kept. With ``dry_run`` nothing is deleted.
+        """
+        if keep_last < 1:
+            raise ConfigError(f"--keep-last {keep_last}: must be at least 1")
+        runs = self.runs(experiment=experiment)
+        if not runs:
+            raise ConfigError("no runs in the index" + (f" for experiment {experiment!r}" if experiment else ""),
+                              location=str(self.path))
+        seen: dict[tuple[str, int | None], int] = {}
+        doomed: list[PruneOutcome] = []
+        for run in runs:  # newest first
+            key = (run["experiment"], run["seed"])
+            seen[key] = seen.get(key, 0) + 1
+            if seen[key] > keep_last:
+                doomed.append(PruneOutcome(run["run_id"], run["bundle_path"], run["experiment"], run["seed"],
+                                           run["started_at"]))
+        if not dry_run:
+            with self._db:
+                for table in ("hypotheses", "contract_results", "runs"):
+                    self._db.executemany(f"DELETE FROM {table} WHERE run_id = ?", [(d.run_id,) for d in doomed])
+        return doomed, len(runs) - len(doomed)
+
+    def verify(self, *, forget: bool = False) -> list[VerifyOutcome]:
+        """Check that each indexed run's bundle still exists and matches its manifest hashes.
+
+        Statuses: ``missing`` (no manifest at ``bundle_path``), ``tampered`` (:func:`verify_bundle` reports
+        problems), ``unreadable`` (the manifest cannot be read), ``ok``. With ``forget`` the runs that are not
+        ``ok`` are deleted from the index (rows of the run, its contract results and hypotheses, in one
+        transaction); bundles on disk are never touched. An empty index returns an empty list.
+        """
+        outcomes: list[VerifyOutcome] = []
+        for run in self.runs():
+            bundle = Path(run["bundle_path"])
+            status, problems = "ok", []
+            if not (bundle / MANIFEST).is_file():
+                status, problems = "missing", [f"no {MANIFEST} at {bundle}"]
+            else:
+                try:
+                    problems = verify_bundle(bundle)
+                except (ConfigError, OSError, ValueError, KeyError) as exc:
+                    status, problems = "unreadable", [str(exc)]
+                else:
+                    if problems:
+                        status = "tampered"
+            outcomes.append(VerifyOutcome(run["run_id"], run["bundle_path"], run["experiment"], status, problems))
+        if forget:
+            doomed = [(o.run_id,) for o in outcomes if o.status != "ok"]
+            with self._db:
+                for table in ("hypotheses", "contract_results", "runs"):
+                    self._db.executemany(f"DELETE FROM {table} WHERE run_id = ?", doomed)
         return outcomes
 
     def _read(self, bundle: Path) -> dict[str, Any]:
@@ -228,6 +390,55 @@ class RunIndex:
 
     # -- reading -------------------------------------------------------
 
+    def query(self, sql: str) -> tuple[list[str], list[tuple[Any, ...]]]:
+        """Run one read-only ``SELECT`` or ``WITH`` statement; return the column names and the rows.
+
+        The statement runs on a separate connection opened ``mode=ro`` with an authorizer that only
+        allows reading, so nothing in the index can change whatever the text says. Anything that is not
+        a single ``SELECT``/``WITH`` statement is a config error.
+        """
+        text = _single_select(sql)
+        uri = "file:" + urllib.parse.quote(str(self.path.resolve())) + "?mode=ro"
+        db = sqlite3.connect(uri, uri=True)
+        try:
+            for function in ("json_each", "json_tree"):  # SQLite before 3.39 calls connecting these a write
+                with contextlib.suppress(sqlite3.OperationalError):
+                    db.execute(f"SELECT 1 FROM {function}('[]')")
+            db.set_authorizer(_read_only)
+            cursor = db.execute(text)
+            columns = [col[0] for col in cursor.description or []]
+            return columns, [tuple(row) for row in cursor.fetchall()]
+        except sqlite3.Error as exc:
+            raise ConfigError(f"query failed: {exc} (SQLite allows one statement per query)"
+                              if isinstance(exc, sqlite3.ProgrammingError) else f"query failed: {exc}",
+                              location=str(self.path)) from exc
+        finally:
+            db.close()
+
+    def export_csv(self, directory: Path) -> dict[str, int]:
+        """Write each table as ``<table>.csv`` (header row, UTF-8) in ``directory``; return rows written per table.
+
+        Columns are exactly the table's, JSON columns stay JSON text, and NULL becomes an
+        empty field. Existing files of those names are replaced.
+        """
+        directory = Path(directory)
+        if directory.exists() and not directory.is_dir():
+            raise ConfigError("CSV export target is not a directory", location=str(directory))
+        directory.mkdir(parents=True, exist_ok=True)
+        counts: dict[str, int] = {}
+        for table, order in EXPORT_TABLES.items():
+            cursor = self._db.execute(f"SELECT * FROM {table} ORDER BY {order}")
+            header = [col[0] for col in cursor.description]
+            rows = 0
+            with (directory / f"{table}.csv").open("w", encoding="utf-8", newline="") as fh:
+                writer = csv.writer(fh)
+                writer.writerow(header)
+                for row in cursor:
+                    writer.writerow(["" if value is None else value for value in row])
+                    rows += 1
+            counts[table] = rows
+        return counts
+
     def runs(self, *, experiment: str | None = None, verdict: str | None = None, since: str | None = None,
              limit: int | None = None) -> list[dict[str, Any]]:
         """Runs, newest first. ``since`` is a normalized timestamp (see :func:`parse_since`)."""
@@ -238,11 +449,19 @@ class RunIndex:
             params.append(limit)
         return [self._run_dict(row) for row in self._db.execute(sql, params)]
 
-    def history(self, contract_id: str, *, experiment: str | None = None, limit: int | None = None) -> list[dict[str, Any]]:
-        """One contract's results over time, newest first."""
-        where, params = self._filters(experiment=experiment, prefix="r.")
+    def history(self, contract_id: str, *, experiment: str | None = None, verdict: str | None = None,
+                since: str | None = None, limit: int | None = None) -> list[dict[str, Any]]:
+        """One contract's results over time, newest first.
+
+        ``verdict`` is the contract's own verdict in the run (not the run's); ``since`` is a normalized
+        timestamp (see :func:`parse_since`) compared with the run's start.
+        """
+        where, params = self._filters(experiment=experiment, since=since, prefix="r.")
         where = (where + " AND " if where else "WHERE ") + "c.contract_id = ?"
         params.append(contract_id)
+        if verdict is not None:
+            where += " AND c.verdict = ?"
+            params.append(verdict)
         sql = ("SELECT r.run_id, r.experiment, r.seed, r.started_at, r.verdict AS run_verdict, r.config_hash, "
                "c.verdict, c.version, c.owner, c.severity, c.first_violation_ns, c.summary "
                f"FROM contract_results c JOIN runs r ON r.run_id = c.run_id {where} "
@@ -251,6 +470,28 @@ class RunIndex:
             sql += " LIMIT ?"
             params.append(limit)
         return [dict(row) for row in self._db.execute(sql, params)]
+
+    def summary(self, *, top: int = 10) -> dict[str, Any]:
+        """How healthy the index is: counts, date range, vanished bundles and the most-failing contracts.
+
+        ``missing_bundles`` is a plain existence check of ``<bundle_path>/manifest.json`` (no hashing; see
+        :meth:`verify` for that). ``top_failing_contracts`` lists contracts with at least one ``fail`` result,
+        most failures first, ties by contract id. An empty index gives zero counts and ``null`` dates.
+        """
+        db = self._db
+        runs, experiments, first, last = db.execute(
+            "SELECT count(*), count(DISTINCT experiment), min(started_at), max(started_at) FROM runs").fetchone()
+        verdicts = {row[0]: row[1] for row in db.execute(
+            "SELECT verdict, count(*) FROM runs GROUP BY verdict ORDER BY verdict")}
+        missing = [{"run_id": row["run_id"], "experiment": row["experiment"], "bundle_path": row["bundle_path"]}
+                   for row in db.execute("SELECT run_id, experiment, bundle_path FROM runs ORDER BY started_at, run_id")
+                   if not (Path(row["bundle_path"]) / MANIFEST).is_file()]
+        failing = [{"contract_id": row[0], "failures": row[1], "runs": row[2]} for row in db.execute(
+            "SELECT contract_id, sum(verdict = 'fail') AS failures, count(*) FROM contract_results "
+            "GROUP BY contract_id HAVING failures > 0 ORDER BY failures DESC, contract_id LIMIT ?", (top,))]
+        return {"db": str(self.path), "runs": runs, "experiments": experiments, "first_started_at": first,
+                "last_started_at": last, "verdicts": verdicts, "missing_bundles": missing,
+                "top_failing_contracts": failing}
 
     def known_contracts(self) -> list[str]:
         return [row[0] for row in self._db.execute("SELECT DISTINCT contract_id FROM contract_results ORDER BY 1")]

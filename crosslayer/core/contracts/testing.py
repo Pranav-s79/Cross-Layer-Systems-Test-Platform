@@ -31,8 +31,9 @@ contract tests are fast and deterministic.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import xml.etree.ElementTree as ET
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, Mapping, Sequence
 
 from crosslayer.core.adapters.registry import load_adapter
 from crosslayer.core.contracts.evaluator import evaluate_contract
@@ -248,3 +249,39 @@ def run_contract_tests(path: Path) -> ContractTestReport:
     by_id = {c.id: c for c in contracts}
     results = [run_case(by_id[case.contract_id], case) for case in cases]
     return ContractTestReport(source=str(path), results=results, contracts=contracts)
+
+
+def render_contract_tests_junit(reports: Sequence[ContractTestReport]) -> str:
+    """JUnit XML for contract test reports: one ``<testsuite>`` per file, one case per test.
+
+    Cases are named ``contract_id::test name`` and carry the contract's owner and severity as
+    properties. A case whose verdict or counts missed its expectation is a ``<failure>`` holding
+    the expected and actual verdict.
+    """
+    root = ET.Element("testsuites", name="contract-tests")
+    totals = {"tests": 0, "failures": 0}
+    for report in reports:
+        by_id = {c.id: c for c in report.contracts}
+        suite = ET.SubElement(root, "testsuite", name=report.source)
+        failures = 0
+        for r in report.results:
+            contract = by_id[r.case.contract_id]
+            case = ET.SubElement(suite, "testcase", classname=f"crosslayer.{contract.owner}",
+                                 name=f"{contract.id}::{r.case.name}")
+            props = ET.SubElement(case, "properties")
+            for key, value in (("owner", contract.owner), ("severity", str(contract.severity))):
+                ET.SubElement(props, "property", name=key, value=value)
+            if not r.passed:
+                failures += 1
+                node = ET.SubElement(
+                    case, "failure",
+                    message=f"expected {r.case.expect.upper()}, got {r.actual.upper()}"[:500])
+                node.text = "\n".join(r.problems)
+        suite.set("tests", str(len(report.results)))
+        suite.set("failures", str(failures))
+        totals["tests"] += len(report.results)
+        totals["failures"] += failures
+    for key, count in totals.items():
+        root.set(key, str(count))
+    ET.indent(root)
+    return '<?xml version="1.0" encoding="utf-8"?>\n' + ET.tostring(root, encoding="unicode") + "\n"

@@ -39,6 +39,12 @@ crosslayer test-contracts path/to/contract_tests.yaml --require-coverage
 Add `--json` for one JSON document (`passed`, `failed_cases`, per-file `cases`
 and `coverage`) instead of text. Exit codes are unchanged.
 
+`--junit PATH` also writes one JUnit XML file: a `<testsuite>` per contract test
+file and a test case per contract test, named `contract_id::test name`, with the
+contract's `owner` and `severity` as properties. A case that missed its expected
+verdict (or violation count) is a `<failure>` with `expected X, got Y`. A
+directory or unwritable `PATH` exits 4 before any test runs.
+
 A contract is **covered** when it has a passing `pass` case and a passing
 `fail` case. The reference adapter has 27 cases covering all 9 contracts, and
 a test confirms they catch deliberately weakened contracts.
@@ -52,6 +58,21 @@ crosslayer lint contracts.yaml --adapter sensor_pipeline   # contract file + ada
 
 `--json` prints `passed` and per-target `findings` (`code`, `level`,
 `contract_id`, `message`) instead of text.
+
+`--fix-suggestions` adds a `fix:` line under findings with an obvious remedy
+and a `suggestion` field in `--json` (files are never edited):
+
+| Code | Suggestion |
+|---|---|
+| CL001 | the declared subsystem the name is closest to |
+| CL002 | set `on_fail: fail`, or lower `severity` |
+| CL006 | add `within_ms`, or an `evidence` selector for an end-of-run event |
+| CL008 | remove the state from `final`, or add a transition into it |
+| CL010 | the catalog event type a misspelled pattern is closest to |
+| CL011 | the attribute or correlation id the key is closest to |
+
+Name suggestions need a close, unambiguous match (similarity of at least 0.8
+and clearly better than the runner-up); otherwise there is none.
 
 | Code | Level | Finding |
 |---|---|---|
@@ -133,14 +154,80 @@ crosslayer suite experiments/reference/suite.yaml --out runs
   finished. Reports keep the sequential order, so output does not depend on
   `-j`. With `--fail-fast`, nothing new starts after a miss; runs already
   going finish.
+* `--fail-on SEVERITY` (`critical`, `major`, `minor`): an experiment that
+  expects PASS and got FAIL still counts as met if every failing contract is
+  below that severity (see `run --fail-on` below). Experiments that expect a
+  fault are judged as before. The summary shows the adjusted verdict; the bundle keeps the real one.
 * `--fail-fast` stops after the first experiment that misses its expectation.
   The rest are marked `skipped` (not run) in the summary, report and JUnit.
+* `--retries N` (0 to 20, default 0) re-runs an experiment that misses its
+  expectation up to N more times, stopping at the first run that meets it.
+  One that meets it only on a retry has status `flaky`: it counts as passed,
+  does not block what depends on it, and does not trigger `--fail-fast`;
+  `unmet` means every attempt missed. Every attempt keeps its own bundle;
+  the entry's bundle is the last one, and `summary.json` lists all of them
+  under `attempts`. `--fail-on` is applied to each attempt. Retries hide
+  nothing: `flaky` is counted in the summary, report and JUnit properties
+  (`attempts`), so a flaky experiment is visible and should be fixed.
 * `--only ID[,ID...]` (repeatable) runs the named experiments and everything
   they depend on, transitively. A sweep's id selects every seed; `id@3` one
   seed. The rest are `skipped` (reason `not selected`) and do not fail the
   suite; an unknown id is a configuration error (exit 4) listing the valid
   ones. Only the selected experiments are validated before the run;
   `summary.json` records `only`, and each entry a `skip_reason`.
+* `--since-ref GIT_REF` runs only the experiments a change since that ref can
+  affect, plus what they depend on; the rest are `skipped` (reason
+  `not selected`) and do not fail the suite. The change is the working tree
+  against `GIT_REF` (`git diff`, including deletions) plus untracked files.
+  An experiment is affected when it changes its own file, a `contracts` file,
+  an `inputs` file, or anything in the directory of its adapter's source; a
+  change to the suite file or to `crosslayer/core` affects all. Files opened
+  through `parameters` are not tracked, so list them under `inputs`; an adapter
+  whose source cannot be located is always run. Not combinable with `--only`.
+  A missing `git`, a directory outside a repository, or an unknown ref is a
+  configuration error (exit 4). `summary.json` records `since_ref`.
+* `--list` prints the plan and runs nothing (no output directory is created):
+  each experiment in execution order, sweeps expanded to `id@seed`, with its
+  adapter, expected verdict, and dependencies. With `--only` or `--since-ref`
+  it marks each entry `run` or `skip` and counts what would run, so the
+  selection can be previewed. `--json` (only with `--list`) prints the same
+  data: `suite`, `total`, `selected`, `only`, `since_ref`, and `experiments`
+  (`id`, `sweep`, `seed`, `experiment`, `adapter`, `expect`, `depends_on`,
+  `selected`). Experiments are not planned, so adapter or contract errors are
+  found by `lint` or a real run. `--list` with `--junit` is a configuration
+  error (exit 4).
+* `--junit PATH` also writes one JUnit file for the whole suite: a
+  `<testsuite>` per experiment holding its contract cases (from the bundle's
+  `junit.xml`) and an `expectation` case that fails when the verdict missed
+  `expect`. When an experiment met a non-PASS expectation, its failing
+  contract cases become skips, so a fault experiment does not turn the report
+  red. Blocked and skipped experiments are one `<skipped>` case. Parent
+  directories are created; a directory path is a configuration error (exit 4).
+* `--summary-json PATH` also writes the suite summary as JSON for CI jobs that
+  post results elsewhere. `experiments` has one row per entry in execution
+  order (sweeps as `id@seed`): `id`, `verdict` (null if it never ran),
+  `expect`, `status`, `bundle` (path, or null), and `seconds` (wall clock over
+  every attempt; 0 if it never ran). `status` is `ok` (met), `failed` (missed
+  or blocked by one that did), `flaky` (met on a retry), or `skipped`
+  (`--only`, `--since-ref`, `--fail-fast`). `totals` counts each status and
+  gives the suite's wall-clock `seconds`; `passed`, `only`, and `since_ref`
+  mirror the run. Parent directories are created; a directory or an
+  unwritable path is a configuration error (exit 4) raised before anything
+  runs, and `--list` with `--summary-json` is one too.
+* `--summary-md PATH` also writes the summary as a Markdown table for CI step
+  summaries and pull request comments: one row per entry (sweeps as
+  `id@seed`) with status (as in `--summary-json`), verdict, expected verdict,
+  failing contract ids and the top localization hypothesis
+  (`subsystem / interface (probability)`), then a totals line. Entries that
+  never ran show `-`; pipes in cell text are escaped. It follows `--only`,
+  `--since-ref`, `--fail-fast` and `--retries`. Path errors and `--list` are
+  configuration errors (exit 4), as for `--summary-json`. In GitHub Actions:
+
+  ```yaml
+  - run: crosslayer suite experiments/suite.yaml --out runs --summary-md summary.md
+  - if: always()
+    run: cat summary.md >> "$GITHUB_STEP_SUMMARY"
+  ```
 * Output: `runs/suite-<name>-<time>/` with `summary.json`, `report.md`,
   `junit.xml`, and each run's bundle. Exit 0 only if every experiment met its
   expectation.
@@ -162,7 +249,7 @@ jobs:
           python-version: "3.11"
       - run: python -m pip install git+https://github.com/Pranav-s79/Cross-Layer-Systems-Test-Platform
       - run: crosslayer lint experiments/suite.yaml --strict
-      - run: crosslayer suite experiments/suite.yaml --out runs
+      - run: crosslayer suite experiments/suite.yaml --out runs --junit runs/junit.xml
       - if: always()
         uses: actions/upload-artifact@v4
         with:
@@ -170,8 +257,12 @@ jobs:
           path: runs/
 ```
 
-`runs/suite-<name>-<time>/junit.xml` holds the per-contract results. Point a
-test-report action at `runs/*/junit.xml` to show them in the pull request.
+`runs/junit.xml` (from `--junit`) holds every experiment's contract results in
+one report. Point a test-report action at it to show them in the pull request.
+(`runs/suite-<name>-<time>/junit.xml` has only one case per experiment.)
+
+To check that no bundle was altered before upload, add `crosslayer verify runs`: one
+line per bundle and a total, exit 1 on a tampered bundle (see [run bundles](run-bundle.md)).
 
 ## Fault localization
 
@@ -200,12 +291,76 @@ run below them and reports top-1 accuracy before and after, and how many
 follow-up runs it took against running every action; `--min-top1` exits 1
 below a rate. See [guided-experiments.md](guided-experiments.md).
 
+## Metrics export
+
+```sh
+crosslayer metrics runs/<bundle> [--out FILE]
+crosslayer metrics --index [DB] [--out FILE]
+```
+
+Prints a bundle as Prometheus text exposition, or writes it to `FILE`
+(atomically, so a collector never reads half a file). Point node-exporter's
+textfile collector at the directory, for example `--out /var/lib/node_exporter/crosslayer.prom`.
+Nothing is re-run; the numbers come from the bundle's files.
+
+| Metric | Extra labels | Value |
+|---|---|---|
+| `crosslayer_run_pass` | | 1 if the run verdict is pass, else 0 |
+| `crosslayer_contract_pass` | `contract`, `severity`, `owner` | 1 if the contract passed, else 0 (fail, inconclusive, error, skipped) |
+| `crosslayer_contract_violations` | `contract`, `severity`, `owner` | violation findings the contract reported |
+| `crosslayer_events` | | normalized events |
+| `crosslayer_stage_seconds` | `stage` | seconds per runner stage (from `timings.json`; absent in older bundles) |
+| `crosslayer_localization_top_probability` | | probability of the top hypothesis (failing runs with `localization.json`) |
+| `crosslayer_flaky_contracts` | | `--index` only: contracts whose verdict differs between repeats of the run's configuration |
+
+Every sample also carries `experiment`, `seed` and `config_hash` (an absent
+seed is the empty string). Label values are escaped; a bundle that is missing
+or unreadable exits 4.
+
+`--index [DB]` (default `runs/index.sqlite`) exports the newest run of every
+experiment and seed in the [run index](run-index.md) instead of one bundle,
+with the same families and labels, so one scrape covers a whole suite. Give
+either a bundle or `--index`. An empty index prints (or writes) nothing and
+exits 0; a missing index exits 4. Violation counts are read from each run's
+bundle and left out when the bundle has moved or is unreadable (see
+`crosslayer index verify`); everything else comes from the index.
+
 ## Dry runs
 
 `crosslayer run EXPERIMENT --dry-run` validates the experiment (adapter,
 parameters, faults, contracts) and prints the adapter, mode, faults, and
 contract ids without executing anything or writing a bundle. It exits 0, or 4
 on a configuration error.
+
+`crosslayer run EXPERIMENT --json` prints one JSON document on stdout instead
+of the text summary (progress and errors stay on stderr; exit codes and
+`--fail-on` are unchanged):
+
+| Key | Value |
+|---|---|
+| `run_id`, `experiment`, `seed`, `config_hash`, `fingerprint`, `bundle` | identity of the run and its bundle |
+| `verdict`, `exit_verdict` | the real verdict, and the one the exit code reflects (differs only under `--fail-on`) |
+| `faults`, `errors` | injected fault names; stage errors from the manifest |
+| `contracts` | per contract `id`, `verdict`, `severity`, `violations` |
+| `top_hypothesis` | the first localization hypothesis, or `null` |
+
+With `--dry-run` it prints the plan instead (`dry_run`, `experiment`,
+`adapter`, `mode`, `faults`, `overrides`, `contracts`). A configuration error
+still exits 4 with the message on stderr and nothing on stdout.
+
+## Watch mode
+
+`crosslayer run EXPERIMENT --watch` runs once, then polls every second the
+experiment file, its contract files, and its `inputs` (directories are
+walked). A change of a file's modification time or size, or a file appearing or
+vanishing, starts a new run into a new bundle. Each run prints one line (run
+id, verdict, counts per verdict, bundle) and then the contracts whose verdict
+differs from the previous run. A configuration error mid-watch is printed and
+watching continues (the first run's error is printed the same way). Ctrl-C
+exits with the last run's code (4 if the last attempt was a configuration
+error). `--seed`, `--set` and `--fail-on` apply to every run; `--json` and
+`--dry-run` are rejected (exit 4). Edits made while a run is in progress are
+picked up by the next poll only if they change the files again afterwards.
 
 ## Parameter overrides
 
@@ -220,6 +375,29 @@ hash, so `crosslayer replay` reproduces it. It combines with `--seed` and
 ```
 crosslayer run experiments/reference/baseline.yaml --set packets=800 --dry-run
 ```
+
+`crosslayer run EXPERIMENT --fail-on SEVERITY` (`critical`, `major`, `minor`)
+sets the exit code from failing contracts at or above that severity only.
+A FAIL whose failing contracts are all lower prints `verdict FAIL` as usual
+plus a `fail-on` line, and exits 0. ERROR and INCONCLUSIVE are unchanged, as
+are the bundle, report and manifest. An unknown severity exits 2 (argument error).
+
+```
+crosslayer run experiments/reference/fault_reorder.yaml --fail-on critical   # exit 0: only a major contract fails
+```
+
+## Unused contracts
+
+A contract whose selectors match no event passes without checking anything. After
+a run, gate on it:
+
+```bash
+crosslayer run experiment.yaml --out runs
+crosslayer contracts unused runs/<bundle> contracts.yaml   # exit 1 lists the vacuous ones
+```
+
+Pass the same contract files the experiment uses. Details:
+[contract language](contract-language.md).
 
 ## Contract versioning
 
@@ -240,6 +418,18 @@ Problems: a semantic change without a bump, or a version going backwards.
 `crosslayer compare` marks contracts that changed between two bundles
 (`[contract changed: v1 -> v2]`), so a tightened contract isn't mistaken for a
 regression. The event fingerprint shows whether the system itself changed.
+
+By default `compare` exits 1 only on a regression (pass to fail, error, or
+inconclusive). To gate CI on "the candidate behaves like the baseline", add
+`--fail-on-change`:
+
+| Mode | Exit 1 when |
+|---|---|
+| `--fail-on-change` or `=verdict` | any contract's verdict differs, including a fix or a contract on one side only |
+| `--fail-on-change=any` | also the run verdict, any contract's violation count, or the event fingerprint differs |
+
+With the flag, text output ends with `changed (MODE): yes|no` and `--json`
+gains a `changed` boolean. Without it, output and exit codes are unchanged.
 
 ## Scaffolding an adapter
 

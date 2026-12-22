@@ -16,7 +16,9 @@ integration module by name.
 from __future__ import annotations
 
 import importlib
+import inspect
 from importlib.metadata import entry_points
+from pathlib import Path
 
 from crosslayer.core.adapters.base import SystemAdapter
 from crosslayer.core.errors import ConfigError
@@ -58,3 +60,23 @@ def load_adapter(reference: str) -> SystemAdapter:
     if not isinstance(cls, type) or not issubclass(cls, SystemAdapter):
         raise ConfigError(f"{target!r} is not a SystemAdapter subclass")
     return cls()
+
+
+def adapter_source_dir(reference: str) -> Path | None:
+    """The directory holding the adapter class's source, or None if it cannot be found.
+
+    Everything in it (the package) counts as the adapter's code when deciding
+    whether an experiment is affected by a change.
+    """
+    if ":" in reference:
+        target = reference
+    else:
+        target = available_adapters().get(reference, "")
+    if not target:
+        return None
+    try:
+        cls = _load_target(target)
+        source = inspect.getsourcefile(cls)  # type: ignore[arg-type]
+    except (ConfigError, TypeError, OSError):
+        return None
+    return Path(source).resolve().parent if source else None

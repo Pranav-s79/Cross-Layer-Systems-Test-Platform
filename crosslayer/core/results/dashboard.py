@@ -19,8 +19,8 @@ from collections import defaultdict
 from html import escape
 from typing import Any, Mapping, Sequence
 
-from crosslayer.core.results.flaky import RUN_SUBJECT, FlakyFinding, find_flaky, repeated_series
-from crosslayer.core.results.regressions import SeriesReport, analyze
+from crosslayer.core.results.flaky import RUN_SUBJECT, find_flaky, repeated_series
+from crosslayer.core.results.regressions import analyze
 
 VERDICTS = ("pass", "fail", "error", "inconclusive")
 BAD = ("fail", "error")
@@ -73,7 +73,7 @@ def _bars(days: Sequence[str], series: Mapping[str, Sequence[int]], label: str,
     """Stacked bars, one per day; each bar carries a <title> with its numbers."""
     names = names or {}
     totals = [sum(series[k][i] for k in series) for i in range(len(days))]
-    peak = max(totals) or 1
+    peak = max(totals, default=0) or 1
     width, height, left, bottom = 640, 200, 30, 22
     slot = (width - left) / max(len(days), 1)
     bar = min(slot * 0.7, 40)
@@ -153,22 +153,22 @@ def localization_by_day(runs: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
     return [days[d] for d in sorted(days)]
 
 
-def _health_section(runs: Sequence[dict[str, Any]]) -> str:
-    days, counts = health_by_day(runs)
-    rows = [[escape(d)] + [str(counts[k][i]) for k in VERDICTS] + [_pct(counts["pass"][i], sum(counts[k][i] for k in VERDICTS))]
-            for i, d in enumerate(days)]
+def _health_section(health: Sequence[dict[str, Any]]) -> str:
+    days = [h["day"] for h in health]
+    counts = {k: [h[k] for h in health] for k in VERDICTS}
+    rows = [[escape(h["day"])] + [str(h[k]) for k in VERDICTS] + [_pct(h["pass"], sum(h[k] for k in VERDICTS))]
+            for h in health]
     return ("<h2>Suite health</h2><p class=\"muted\">Runs started per day (UTC) by verdict.</p>"
             + _bars(days, counts, "Runs per day by verdict")
             + _table(["Day", *VERDICTS, "Pass rate"], rows, "No runs."))
 
 
-def _owners_section(latest: Sequence[dict[str, Any]]) -> str:
-    owners = failing_by_owner(latest)
+def _owners_section(owners: Sequence[dict[str, Any]]) -> str:
     rows = []
-    for owner, items in owners.items():
-        for c in items:
+    for entry in owners:
+        for c in entry["contracts"]:
             seed = "" if c["seed"] is None else f" seed {c['seed']}"
-            rows.append([escape(owner), f"<code>{escape(c['contract_id'])}</code>", _verdict(c["verdict"]),
+            rows.append([escape(entry["owner"]), f"<code>{escape(c['contract_id'])}</code>", _verdict(c["verdict"]),
                          escape(c["experiment"] + seed), escape(str(c.get("severity") or "-")),
                          escape(c.get("summary") or "")])
     return ("<h2>Failing contracts by owner</h2><p class=\"muted\">From the latest run of each experiment and seed.</p>"
@@ -176,40 +176,39 @@ def _owners_section(latest: Sequence[dict[str, Any]]) -> str:
                      "No failing contracts in the latest runs."))
 
 
-def _regressions_section(reports: Sequence[SeriesReport]) -> str:
+def _regressions_section(regressions: Sequence[dict[str, Any]]) -> str:
     rows = []
-    for r in reports:
-        for f in r.findings:
-            if f.severity != "regression":
-                continue
-            seed = "" if r.seed is None else f" seed {r.seed}"
-            rows.append([escape(r.experiment + seed), f"<code>{escape(f.subject)}</code>", escape(f.summary),
-                         f"<code>{escape(f.first_seen_run)}</code>", escape(f.first_seen_at or "-"), str(f.runs_since)])
+    for r in regressions:
+        seed = "" if r["seed"] is None else f" seed {r['seed']}"
+        rows.append([escape(r["experiment"] + seed), f"<code>{escape(r['subject'])}</code>", escape(r["summary"]),
+                     f"<code>{escape(r['first_seen_run'])}</code>", escape(r["first_seen_at"] or "-"),
+                     str(r["runs_since"])])
     return ("<h2>Regressions</h2><p class=\"muted\">The latest run got worse than the last different one; "
             "linked to the first run where it appeared.</p>"
             + _table(["Experiment", "Subject", "Change", "First seen in", "At", "Runs since"], rows, "No regressions."))
 
 
-def _flaky_section(findings: Sequence[FlakyFinding], checked: int) -> str:
+def _flaky_section(flaky: Mapping[str, Any]) -> str:
+    findings = flaky["findings"]
     rows = []
     for f in findings:
-        seed = "" if f.seed is None else f" seed {f.seed}"
-        counts = ", ".join(f"{n} {v}" for v, n in f.counts.items())
-        rows.append([escape(f.experiment + seed), "run verdict" if f.subject == RUN_SUBJECT else f"<code>{escape(f.subject)}</code>",
-                     escape(counts), str(f.flips), f"<code>{escape(f.first_flip_run)}</code>"])
-    note = f"{checked} repeated configuration(s) checked, {len(findings)} flaky."
+        seed = "" if f["seed"] is None else f" seed {f['seed']}"
+        counts = ", ".join(f"{n} {v}" for v, n in f["counts"].items())
+        rows.append([escape(f["experiment"] + seed),
+                     "run verdict" if f["subject"] == RUN_SUBJECT else f"<code>{escape(f['subject'])}</code>",
+                     escape(counts), str(f["flips"]), f"<code>{escape(f['first_flip_run'])}</code>"])
+    note = f"{flaky['checked']} repeated configuration(s) checked, {len(findings)} flaky."
     return ("<h2>Flaky contracts</h2><p class=\"muted\">Verdicts that differ between runs with the same experiment, seed, "
             f"and config hash. {escape(note)}</p>"
             + _table(["Experiment", "Subject", "Verdicts", "Flips", "First differed in"], rows, "Nothing flaky."))
 
 
-def _localization_section(runs: Sequence[dict[str, Any]]) -> str:
-    rows_data = localization_by_day(runs)
+def _localization_section(loc: Mapping[str, Any]) -> str:
+    rows_data = loc["days"]
     rows = [[escape(r["day"]), str(r["scored"]), f"{r['top1']} ({_pct(r['top1'], r['scored'])})",
              f"{r['top3']} ({_pct(r['top3'], r['scored'])})"] for r in rows_data]
-    scored = sum(r["scored"] for r in rows_data)
-    total = (f"Overall: {sum(r['top1'] for r in rows_data)}/{scored} top-1, {sum(r['top3'] for r in rows_data)}/{scored} top-3."
-             if scored else "")
+    total = (f"Overall: {loc['top1']}/{loc['scored']} top-1, {loc['top3']}/{loc['scored']} top-3."
+             if loc["scored"] else "")
     chart = ""
     if rows_data:
         days = [r["day"] for r in rows_data]
@@ -223,21 +222,53 @@ def _localization_section(runs: Sequence[dict[str, Any]]) -> str:
             + _table(["Day", "Scored", "Top-1", "Top-3"], rows, "No indexed run has both a labeled fault and a localization."))
 
 
-def render_dashboard(runs: Sequence[dict[str, Any]], *, title: str = "CrossLayer dashboard") -> str:
-    """The dashboard page for ``runs`` (dicts as ``RunIndex.runs()`` returns them, any order)."""
+def dashboard_data(runs: Sequence[dict[str, Any]], *, title: str = "CrossLayer dashboard") -> dict[str, Any]:
+    """Everything the dashboard shows, as plain JSON-serializable data.
+
+    The HTML page is rendered from this structure alone, so the two cannot disagree. ``runs`` are dicts as
+    ``RunIndex.runs()`` returns them, in any order; an empty list gives empty sections, not an error.
+    """
     latest = latest_per_series(runs)
     reports = analyze(runs)
     flaky = find_flaky(runs)
-    failing_series = sum(r["verdict"] in BAD for r in latest)
-    regressions = sum(f.severity == "regression" for r in reports for f in r.findings)
-    through = max((r["started_at"] or "" for r in runs), default="") or "-"
-    cards = [("Runs indexed", len(runs)), ("Experiment series", len(latest)),
-             ("Series failing now", failing_series), ("Regressions", regressions), ("Flaky", len(flaky))]
+    days, counts = health_by_day(runs)
+    regressions = [{"experiment": r.experiment, "seed": r.seed, "subject": f.subject, "summary": f.summary,
+                    "first_seen_run": f.first_seen_run, "first_seen_at": f.first_seen_at, "runs_since": f.runs_since}
+                   for r in reports for f in r.findings if f.severity == "regression"]
+    loc_days = localization_by_day(runs)
+    return {
+        "title": title,
+        "summary": {"runs": len(runs), "series": len(latest),
+                    "failing_series": sum(r["verdict"] in BAD for r in latest),
+                    "regressions": len(regressions), "flaky": len(flaky),
+                    "data_through": max((r["started_at"] or "" for r in runs), default="") or None},
+        "health": [{"day": d, **{k: counts[k][i] for k in VERDICTS}} for i, d in enumerate(days)],
+        "failing_by_owner": [{"owner": owner, "contracts": items}
+                             for owner, items in failing_by_owner(latest).items()],
+        "regressions": regressions,
+        "flaky": {"checked": repeated_series(runs), "findings": [f.to_dict() for f in flaky]},
+        "localization": {"scored": sum(r["scored"] for r in loc_days), "top1": sum(r["top1"] for r in loc_days),
+                         "top3": sum(r["top3"] for r in loc_days), "days": loc_days},
+    }
+
+
+def render_dashboard(runs: Sequence[dict[str, Any]], *, title: str = "CrossLayer dashboard") -> str:
+    """The dashboard page for ``runs`` (dicts as ``RunIndex.runs()`` returns them, any order)."""
+    return render_dashboard_data(dashboard_data(runs, title=title))
+
+
+def render_dashboard_data(data: Mapping[str, Any]) -> str:
+    """The HTML page for the document :func:`dashboard_data` returns."""
+    title, summary = data["title"], data["summary"]
+    cards = [("Runs indexed", summary["runs"]), ("Experiment series", summary["series"]),
+             ("Series failing now", summary["failing_series"]), ("Regressions", summary["regressions"]),
+             ("Flaky", summary["flaky"])]
     card_html = "".join(f'<div class="card">{escape(k)}<strong>{v}</strong></div>' for k, v in cards)
-    body = "".join([_health_section(runs), _owners_section(latest), _regressions_section(reports),
-                    _flaky_section(flaky, repeated_series(runs)), _localization_section(runs)])
+    body = "".join([_health_section(data["health"]), _owners_section(data["failing_by_owner"]),
+                    _regressions_section(data["regressions"]), _flaky_section(data["flaky"]),
+                    _localization_section(data["localization"])])
     return (f'<!doctype html><html lang="en"><head><meta charset="utf-8">'
             f'<meta name="viewport" content="width=device-width,initial-scale=1"><title>{escape(title)}</title>'
             f"<style>{_STYLE}</style></head><body><main><h1>{escape(title)}</h1>"
-            f'<p class="muted">Data through {escape(through)}. Built from the run index only.</p>'
+            f'<p class="muted">Data through {escape(summary["data_through"] or "-")}. Built from the run index only.</p>'
             f'<div class="cards">{card_html}</div>{body}</main></body></html>\n')

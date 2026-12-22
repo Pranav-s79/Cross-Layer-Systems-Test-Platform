@@ -1,33 +1,49 @@
 """Command-line entry point.
 
-    crosslayer run EXPERIMENT [--out DIR] [--seed N]
-    crosslayer suite SUITE [--out DIR] [--fail-fast] [--only ID[,ID...]] [-j N] experiments in dependency order, with expected verdicts
+    crosslayer run EXPERIMENT [--out DIR] [--seed N] [--fail-on SEVERITY] [--json | --watch]
+    crosslayer suite SUITE [--out DIR] [--fail-fast] [--retries N] [--fail-on SEVERITY] [--only ID[,ID...] | --since-ref REF] [--junit PATH] [--summary-json PATH] [--summary-md PATH] [-j N]
+                                      experiments in dependency order, with expected verdicts
+    crosslayer suite SUITE --list [--only ID[,ID...] | --since-ref REF] [--json]   print the plan, run nothing
     crosslayer replay BUNDLE [--out DIR] [--json]   re-run a bundle's configuration and compare hashes
-    crosslayer show BUNDLE [--limit N] [--json]   summarize an existing bundle without re-running it
+    crosslayer show BUNDLE [--contract ID] [--diagnosis] [--limit N] [--json]   summarize an existing bundle without re-running it
     crosslayer localize BUNDLE|DIR... [--score] [--min-top1 R] [--min-top3 R] [--json]
                                       ranked fault hypotheses; --score: accuracy against fault labels
     crosslayer diagnose BUNDLE|DIR... [--budget N] [--threshold P] [--all] [--min-top1 R] [--json]
                                       run the follow-up experiments that best separate the suspects
     crosslayer mutate CAMPAIGN [-j N] [--sample N] [--seed S] [--only ID,...] [--min-score R] [--list] [--json]
                                       inject many small faults; how many does the battery catch?
-    crosslayer compare BASELINE_BUNDLE CANDIDATE_BUNDLE [--json]
+    crosslayer metrics BUNDLE | --index [DB] [--out FILE]   verdicts and numbers as Prometheus text exposition
+    crosslayer compare BASELINE_BUNDLE CANDIDATE_BUNDLE [--json] [--explain] [--fail-on-change[=verdict|any]]
     crosslayer adapters [--json] [--check]
-    crosslayer check FILE...          validate contract or experiment files
-    crosslayer test-contracts FILE... run contract tests (known-good / known-bad traces); --json
+    crosslayer check FILE... [--json] validate contract or experiment files
+    crosslayer contracts show ID FILE... [--json]   one contract's resolved definition, file and line
+    crosslayer contracts unused BUNDLE FILE... [--json]  contracts that selected no event (exit 1 if any)
+    crosslayer test-contracts FILE... run contract tests (known-good / known-bad traces); --json, --junit PATH
     crosslayer lint FILE...           static checks; --adapter for catalog checks, --strict, --json
     crosslayer schema [NAME]          JSON Schemas for editors (--write DIR)
     crosslayer diff-contracts OLD NEW [--json] per-owner changelog; fails on unversioned semantic changes
     crosslayer new adapter NAME       scaffold a working adapter project (--dir DIR)
-    crosslayer verify BUNDLE [--json]  check bundle files against manifest hashes
+    crosslayer verify BUNDLE|ZIP|DIR... [--json]  check bundle files against manifest hashes
+    crosslayer export BUNDLE [--out FILE|DIR] [--no-verify] [--json]  pack a verified bundle and a README into one .zip
     crosslayer index add PATH... [--db FILE] [--json]   record bundles in a SQLite run index
+    crosslayer index import-suite DIR [--db FILE] [--json]   index a suite's bundles; unreadable ones are listed
+    crosslayer index export --csv DIR [--db FILE] [--json]   write the index tables as CSV files
+    crosslayer index query SQL|--named NAME|--list [--db FILE] [--json|--csv]   run one read-only SELECT (or a preset)
+    crosslayer index prune --keep-last N [--db FILE] [--experiment N] [--dry-run] [--json]
+                                      forget all but the newest N runs per experiment and seed
+    crosslayer index verify [--db FILE] [--forget] [--json]
+                                      check indexed bundles still exist and match their manifests
+    crosslayer index summary [--db FILE] [--json]
+                                      run counts, date range, verdicts, vanished bundles, most-failing contracts
     crosslayer index runs [--db FILE] [--experiment N] [--verdict V] [--since D] [--limit N] [--json]
-    crosslayer history CONTRACT_ID [--experiment N] [--db FILE] [--limit N] [--json]
+    crosslayer history CONTRACT_ID [--experiment N] [--verdict V] [--since D] [--db FILE] [--limit N] [--json]
                                       one contract's verdicts over time, from the index
     crosslayer regressions [--db FILE] [--experiment N] [--timing-tolerance R] [--min-seconds S]
-                           [--violation-tolerance R] [--json]   latest run vs earlier runs, per experiment and seed
+                           [--violation-tolerance R] [--kind K[,K]] [--json]
+                                      latest run vs earlier runs, per experiment and seed
     crosslayer flaky [--db FILE] [--experiment N] [--min-runs N] [--fail-on-flaky] [--json]
                                       contracts whose verdict differs between runs of one configuration
-    crosslayer dashboard [--db FILE] [--out FILE] [--experiment N] [--title T]
+    crosslayer dashboard [--db FILE] [--out FILE] [--experiment N] [--title T] [--json]
                                       one self-contained HTML page from the index
 
 Exit codes: 0 pass, 1 fail/regression, 2 inconclusive, 3 error, 4 config/usage error.
@@ -36,52 +52,175 @@ Exit codes: 0 pass, 1 fail/regression, 2 inconclusive, 3 error, 4 config/usage e
 from __future__ import annotations
 
 import argparse
+import csv
 import json
 import os
 import sys
+import time
 from pathlib import Path
 from typing import Any, Callable, Sequence
 
 from crosslayer.core.adapters.conformance import check_adapter_conformance
 from crosslayer.core.adapters.registry import available_adapters, load_adapter
+from crosslayer.core.artifacts.export import ArchiveVerificationError, export_bundle, verify_archive
 from crosslayer.core.artifacts.bundle import MANIFEST, load_json, load_manifest, verify_bundle
+from crosslayer.core.artifacts.contract_detail import contract_detail, render_contract_detail
+from crosslayer.core.artifacts.diagnosis_trail import diagnosis_trail, render_diagnosis_trail
+from crosslayer.core.artifacts.metrics import render_index_metrics, render_metrics, write_metrics
 from crosslayer.core.artifacts.first_failure import first_failure, render_first_failure
-from crosslayer.core.contracts.loader import load_contracts_file, read_document
+from crosslayer.core.contracts.evaluator import verdict_at_threshold
+from crosslayer.core.contracts.loader import contract_lines, load_contracts_file, read_document
+from crosslayer.core.contracts.model import Criticality, FindingKind
 from crosslayer.core.contracts.lint import LintLevel
-from crosslayer.core.contracts.testing import load_contract_tests, run_contract_tests
+from crosslayer.core.contracts.usage import contract_usage
+from crosslayer.core.telemetry.store import read_events_jsonl
+from crosslayer.core.contracts.testing import (
+    load_contract_tests,
+    render_contract_tests_junit,
+    run_contract_tests,
+)
 from crosslayer.core.contracts.versioning import diff_contracts, render_changelog
 from crosslayer.core.orchestrator.lint import lint_contract_file, lint_experiment
 from crosslayer.core.errors import ConfigError
-from crosslayer.core.orchestrator.compare import compare_bundles, render_comparison
-from crosslayer.core.orchestrator.experiment import load_experiment, parse_overrides
-from crosslayer.core.orchestrator.runner import ExperimentRunner
-from crosslayer.core.orchestrator.suite import SuiteEntryResult, SuiteRunner, load_suite
+from crosslayer.core.orchestrator.compare import CHANGE_MODES, compare_bundles, explain_comparison, render_comparison
+from crosslayer.core.orchestrator.experiment import ExperimentConfig, load_experiment, parse_overrides
+from crosslayer.core.orchestrator.runner import ExperimentRunner, RunResult
+from crosslayer.core.orchestrator.changes import changed_files, select_changed
+from crosslayer.core.orchestrator.suite import (
+    MAX_RETRIES,
+    ChangeSelection,
+    Suite,
+    SuiteEntryResult,
+    SuiteRunner,
+    load_suite,
+    plan_entries,
+    render_suite_junit,
+    render_suite_summary,
+    render_suite_summary_md,
+    select_entries,
+)
 from crosslayer.core.diagnosis.scoring import score_paths, summarize
+from crosslayer.core.results.presets import PRESETS, get_preset
 from crosslayer.core.results import (
     DEFAULT_DB,
     RunIndex,
     Tolerances,
+    KINDS as REGRESSION_KINDS,
     analyze,
+    dashboard_data,
+    failing_findings,
     find_flaky,
     has_regression,
+    parse_kinds as parse_regression_kinds,
     parse_since,
     render,
-    render_dashboard,
+    render_dashboard_data,
     render_flaky,
     repeated_series,
 )
+from crosslayer.core.orchestrator.watch import POLL_SECONDS, WatchRun, watch
 from crosslayer.core.schemas import SCHEMAS
 from crosslayer.scaffold import create_adapter_project
-from crosslayer.core.verdict import EXIT_CODES, EXIT_CONFIG_ERROR
+from crosslayer.core.verdict import EXIT_CODES, EXIT_CONFIG_ERROR, Verdict
+
+
+def _run_document(result: RunResult, exit_verdict: Verdict) -> dict[str, Any]:
+    """The ``run --json`` document: identity, verdict, per-contract results, top hypothesis."""
+    m = result.manifest
+    contracts = []
+    for r in result.results:
+        violations = r.stats.get("violations")
+        if not isinstance(violations, int):
+            violations = sum(1 for f in r.findings if f.kind is FindingKind.VIOLATION)
+        contracts.append({
+            "id": r.contract.id,
+            "verdict": str(r.verdict),
+            "severity": str(r.contract.severity),
+            "violations": violations,
+        })
+    top = (m.get("localization") or {}).get("top") or []
+    return {
+        "run_id": result.run_id,
+        "experiment": m["experiment"]["name"],
+        "seed": m["experiment"]["seed"],
+        "config_hash": m["config_hash"],
+        "fingerprint": m["events"]["fingerprint"],
+        "bundle": str(result.bundle_dir),
+        "verdict": str(result.verdict),
+        "exit_verdict": str(exit_verdict),
+        "faults": [f["name"] for f in m["faults"]],
+        "errors": list(m["errors"]),
+        "contracts": contracts,
+        "top_hypothesis": top[0] if top else None,
+    }
+
+
+def _watched_files(experiment: ExperimentConfig | None, path: Path) -> list[Path]:
+    files = [path.resolve()]
+    if experiment is not None:
+        files += [Path(f).resolve() for f in (*experiment.contract_files, *experiment.inputs)]
+    return files
+
+
+def _poll_wait() -> bool:
+    """Block for one watch poll interval; False would stop watching (tests replace this)."""
+    time.sleep(POLL_SECONDS)
+    return True
+
+
+def _cmd_run_watch(args: argparse.Namespace) -> int:
+    if args.json or args.dry_run:
+        flag = "--json" if args.json else "--dry-run"
+        raise ConfigError(f"--watch cannot be combined with {flag}", location=str(args.experiment))
+    loaded: ExperimentConfig | None = None
+
+    def run_once() -> WatchRun:
+        nonlocal loaded
+        loaded = None
+        experiment = load_experiment(args.experiment)
+        loaded = experiment
+        if args.seed is not None:
+            experiment = experiment.with_seed(args.seed)
+        if args.set:
+            experiment = experiment.with_parameters(parse_overrides(args.set))
+        result = ExperimentRunner(args.out).run(experiment)
+        verdict = result.verdict
+        if args.fail_on is not None and verdict is Verdict.FAIL:
+            verdict = verdict_at_threshold(
+                ((r.contract.severity, r.contract.on_fail, r.verdict) for r in result.results), args.fail_on)
+        counts: dict[str, int] = {}
+        for r in result.results:
+            counts[str(r.verdict)] = counts.get(str(r.verdict), 0) + 1
+        tally = ", ".join(f"{n} {v}" for v, n in sorted(counts.items())) or "no contracts"
+        summary = f"run {result.run_id}  {result.verdict.upper()}  ({tally})  {result.bundle_dir}"
+        return WatchRun(EXIT_CODES[verdict], summary, {r.contract.id: str(r.verdict) for r in result.results})
+
+    print(f"watching {args.experiment}; Ctrl-C to stop")
+    return watch(run_once, lambda: _watched_files(loaded, args.experiment), wait=_poll_wait,
+                 config_error_code=EXIT_CONFIG_ERROR)
 
 
 def _cmd_run(args: argparse.Namespace) -> int:
+    if args.watch:
+        return _cmd_run_watch(args)
     experiment = load_experiment(args.experiment)
     if args.seed is not None:
         experiment = experiment.with_seed(args.seed)
     if args.set:
         experiment = experiment.with_parameters(parse_overrides(args.set))
     runner = ExperimentRunner(args.out)
+    if args.dry_run and args.json:
+        plan = runner.plan(experiment)
+        print(json.dumps({
+            "dry_run": True,
+            "experiment": experiment.name,
+            "adapter": experiment.adapter,
+            "mode": plan.mode,
+            "faults": [f["name"] for f in plan.fault_labels],
+            "overrides": list(args.set),
+            "contracts": [c.id for c in plan.contracts],
+        }, indent=2))
+        return 0
     if args.dry_run:
         plan = runner.plan(experiment)
         print(f"experiment {experiment.name}")
@@ -98,6 +237,14 @@ def _cmd_run(args: argparse.Namespace) -> int:
         return 0
     result = runner.run(experiment)
     m = result.manifest
+    verdict = result.verdict
+    if args.fail_on is not None and verdict is Verdict.FAIL:
+        verdict = verdict_at_threshold(
+            ((r.contract.severity, r.contract.on_fail, r.verdict) for r in result.results), args.fail_on)
+
+    if args.json:
+        print(json.dumps(_run_document(result, verdict), indent=2))
+        return EXIT_CODES[verdict]
 
     print(f"run       {result.run_id}")
     print(f"verdict   {result.verdict.upper()}")
@@ -113,7 +260,9 @@ def _cmd_run(args: argparse.Namespace) -> int:
             print(f"  {r.verdict.upper():<12} {r.contract.id:<{width}}  {r.summary}")
         print()
     print(f"bundle    {result.bundle_dir}")
-    return EXIT_CODES[result.verdict]
+    if verdict is not result.verdict:
+        print(f"fail-on   no failing contract is {args.fail_on} or worse; exiting as {verdict.upper()}")
+    return EXIT_CODES[verdict]
 
 
 def _cmd_replay(args: argparse.Namespace) -> int:
@@ -152,6 +301,14 @@ def _rate(text: str) -> float:
     return value
 
 
+def _verdict_name(text: str) -> str:
+    value = text.strip().lower()
+    if value not in {v.value for v in Verdict}:
+        raise argparse.ArgumentTypeError(
+            f"unknown verdict {text!r}; expected one of: {', '.join(v.value for v in Verdict)}")
+    return value
+
+
 def _positive(text: str) -> int:
     try:
         value = int(text)
@@ -160,6 +317,13 @@ def _positive(text: str) -> int:
     if value < 1:
         raise argparse.ArgumentTypeError(f"expected a positive integer, got {text!r}")
     return value
+
+
+def _regression_kinds(text: str) -> tuple[str, ...]:
+    try:
+        return parse_regression_kinds(text)
+    except ConfigError as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from exc
 
 
 def _non_negative(text: str) -> float:
@@ -263,14 +427,14 @@ def _cmd_diagnose(args: argparse.Namespace) -> int:
                      "before": scored.top[0]["subsystem"], "after": diag.top, "status": diag.status,
                      "experiments_run": len(diag.steps), "actions": len(diag.actions)})
     n = len(rows)
-    before = sum(r["before"] == r["truth"] for r in rows)
-    after = sum(r["after"] == r["truth"] for r in rows)
+    hits_before = sum(r["before"] == r["truth"] for r in rows)
+    hits_after = sum(r["after"] == r["truth"] for r in rows)
     with_actions = [r for r in rows if r["actions"]]
-    summary = {"diagnosed": n, "top1_before": before, "top1_after": after,
+    summary = {"diagnosed": n, "top1_before": hits_before, "top1_after": hits_after,
                "with_actions": len(with_actions),
                "experiments_run": sum(r["experiments_run"] for r in rows),
                "experiments_if_every_action": sum(r["actions"] for r in rows),
-               "top1_after_rate": after / n}
+               "top1_after_rate": hits_after / n}
     failed = args.min_top1 is not None and summary["top1_after_rate"] < args.min_top1
     if args.json:
         print(json.dumps({"summary": summary, "runs": rows}, indent=2))
@@ -280,7 +444,7 @@ def _cmd_diagnose(args: argparse.Namespace) -> int:
             print(f"  {mark} {r['experiment']:<44} truth {r['truth']:<12} {r['before']:<12} -> {r['after'] or '-':<12} "
                   f"{r['experiments_run']}/{r['actions']} runs  {r['status']}")
         print(f"diagnosed {n} failing labeled runs ({len(with_actions)} with diagnostic actions)")
-        print(f"top-1     {before}/{n} before -> {after}/{n} after")
+        print(f"top-1     {hits_before}/{n} before -> {hits_after}/{n} after")
         print(f"runs      {summary['experiments_run']} follow-up experiments "
               f"(every action everywhere: {summary['experiments_if_every_action']})")
         if failed:
@@ -290,9 +454,14 @@ def _cmd_diagnose(args: argparse.Namespace) -> int:
 
 def _cmd_show(args: argparse.Namespace) -> int:
     manifest = load_manifest(args.bundle)
+    if args.contract:
+        detail = contract_detail(args.bundle, args.contract, args.limit)
+        print(json.dumps(detail, indent=2) if args.json else render_contract_detail(detail))
+        return 0
+    trail = diagnosis_trail(args.bundle) if args.diagnosis else None
     doc = load_json(args.bundle, "contracts.json")
     if args.json:
-        return _show_json(args.bundle, manifest, doc, args.limit)
+        return _show_json(args.bundle, manifest, doc, args.limit, trail, args.diagnosis)
     print(f"run       {manifest['run_id']}")
     print(f"verdict   {manifest['verdict'].upper()}")
     print(f"events    {manifest['events']['count']} (fingerprint {manifest['events']['fingerprint'][:16]})")
@@ -323,6 +492,9 @@ def _cmd_show(args: argparse.Namespace) -> int:
     if failure:
         print()
         print(render_first_failure(failure))
+    if args.diagnosis:
+        print()
+        print(render_diagnosis_trail(trail))
     return 0
 
 
@@ -345,7 +517,7 @@ def _localization_top(loc: dict | None) -> dict | None:
             "top": [{k: h[k] for k in ("subsystem", "interface", "probability")} for h in loc["hypotheses"][:3]]}
 
 
-def _show_json(bundle: Path, manifest: dict, doc: dict, limit: int) -> int:
+def _show_json(bundle: Path, manifest: dict, doc: dict, limit: int, trail: dict | None = None, with_trail: bool = False) -> int:
     results = [item["result"] for item in doc["contracts"]]
     violations = [
         {"contract_id": r["contract_id"], "timestamp_ns": f.get("timestamp_ns"), "message": f["message"]}
@@ -369,17 +541,38 @@ def _show_json(bundle: Path, manifest: dict, doc: dict, limit: int) -> int:
         "first_failure": first_failure(bundle),
         "localization": _localization_top(_read_localization(bundle)),
     }
+    if with_trail:  # only with --diagnosis; null when diagnose never ran on the bundle
+        payload["diagnosis"] = trail
     print(json.dumps(payload, indent=2))
+    return 0
+
+
+def _cmd_metrics(args: argparse.Namespace) -> int:
+    if (args.bundle is None) == (args.index is None):
+        raise ConfigError("give either a bundle or --index [DB], not both and not neither")
+    text = render_metrics(args.bundle) if args.bundle is not None else render_index_metrics(args.index)
+    if args.out:
+        write_metrics(text, args.out)
+        print(f"wrote {args.out}")
+    else:
+        print(text, end="")
     return 0
 
 
 def _cmd_compare(args: argparse.Namespace) -> int:
     comparison = compare_bundles(args.baseline, args.candidate)
+    if args.explain:
+        explain_comparison(comparison, args.baseline, args.candidate)
+    mode = args.fail_on_change
     if args.json:
-        print(json.dumps(comparison.to_dict(), indent=2))
+        print(json.dumps(comparison.to_dict(mode), indent=2))
     else:
         print(render_comparison(comparison))
-    return 1 if comparison.regressions else 0
+        if mode is not None:
+            print(f"changed ({mode}): {'yes' if comparison.changed(mode) else 'no'}")
+    if comparison.regressions:
+        return 1
+    return 1 if mode is not None and comparison.changed(mode) else 0
 
 
 def _cmd_adapters(args: argparse.Namespace) -> int:
@@ -441,7 +634,9 @@ def _file_kind(doc: object) -> str:
 
 def _cmd_check(args: argparse.Namespace) -> int:
     status = 0
+    files_out: list[dict] = []
     for path in args.files:
+        kind = None
         try:
             kind = _file_kind(read_document(path))
             if kind == "suite":
@@ -457,19 +652,171 @@ def _cmd_check(args: argparse.Namespace) -> int:
                 detail = "experiment"
             else:
                 detail = f"{len(load_contracts_file(path))} contracts"
-            print(f"ok  {path} ({detail})")
+            files_out.append({"file": str(path), "kind": kind, "ok": True, "detail": detail, "error": None})
+            if not args.json:
+                print(f"ok  {path} ({detail})")
         except (ConfigError, OSError, ValueError) as exc:
-            print(f"bad {exc}")
+            files_out.append({"file": str(path), "kind": kind, "ok": False, "detail": None, "error": str(exc)})
+            if not args.json:
+                print(f"bad {exc}")
             status = EXIT_CONFIG_ERROR
+    if args.json:
+        print(json.dumps({"ok": status == 0, "files": files_out}, indent=2))
     return status
 
 
+def _cmd_contracts(args: argparse.Namespace) -> int:
+    """``contracts list``: one row per contract, from one or more files."""
+    rows: list[dict] = []
+    for path in args.files:
+        for contract in load_contracts_file(path):
+            rows.append({
+                "file": str(path),
+                "id": contract.id,
+                "kind": contract.rule.kind,
+                "severity": str(contract.severity),
+                "owner": contract.owner,
+                "boundary": f"{contract.source} -> {contract.destination}",
+                "version": contract.version,
+            })
+    if args.owner is not None:
+        rows = [r for r in rows if r["owner"] == args.owner]
+    if args.severity is not None:
+        rows = [r for r in rows if r["severity"] == args.severity]
+    rows.sort(key=lambda r: (r["file"], r["id"]))
+    if args.json:
+        print(json.dumps({"contracts": rows}, indent=2))
+        return 0
+    if not rows:
+        print("no contracts match")
+        return 0
+    headers = ["id", "kind", "severity", "owner", "boundary", "version"]
+    table = [[str(r[h]) for h in headers] for r in rows]
+    widths = [max(len(h), *(len(t[i]) for t in table)) for i, h in enumerate(headers)]
+    current_file = None
+    for row, rec in zip(table, rows):
+        if rec["file"] != current_file:
+            if current_file is not None:
+                print()
+            current_file = rec["file"]
+            print(current_file)
+            print("  " + "  ".join(h.ljust(w) for h, w in zip(headers, widths)).rstrip())
+        print("  " + "  ".join(c.ljust(w) for c, w in zip(row, widths)).rstrip())
+    return 0
+
+
+def _cmd_contracts_show(args: argparse.Namespace) -> int:
+    """``contracts show ID FILE...``: one contract's resolved definition."""
+    found: list[tuple[str, int | None, Any]] = []
+    all_ids: set[str] = set()
+    for path in args.files:
+        lines = contract_lines(path)
+        for i, contract in enumerate(load_contracts_file(path)):
+            all_ids.add(contract.id)
+            if contract.id == args.id:
+                found.append((str(path), lines[i] if i < len(lines) else None, contract))
+    if not found:
+        raise ConfigError(f"no contract with id {args.id!r}; ids found: {', '.join(sorted(all_ids)) or '(none)'}")
+    if len(found) > 1:
+        where = ", ".join(f"{f}:{ln}" if ln else f for f, ln, _ in found)
+        raise ConfigError(f"contract id {args.id!r} is defined more than once: {where}")
+    file, line, contract = found[0]
+    definition = contract.definition
+    rule = definition["rule"]
+    doc = {
+        "id": contract.id,
+        "file": file,
+        "line": line,
+        "title": contract.title,
+        "description": contract.description,
+        "owner": contract.owner,
+        "boundary": {"source": contract.source, "destination": contract.destination},
+        "severity": str(contract.severity),
+        "on_fail": str(contract.on_fail),
+        "version": contract.version,
+        "tags": list(contract.tags),
+        "rule": dict(rule),
+        "precondition": definition.get("precondition"),
+        "evidence": [dict(s) for s in ([definition["evidence"]] if isinstance(definition.get("evidence"), dict) else definition.get("evidence", []))],
+    }
+    if args.json:
+        print(json.dumps(doc, indent=2))
+        return 0
+
+    def compact(value: Any) -> str:
+        return json.dumps(value, separators=(", ", ": "))
+
+    print(f"{doc['id']}  ({file}{f':{line}' if line else ''})")
+    print(f"  title        {doc['title']}")
+    if doc["description"]:
+        print(f"  description  {' '.join(doc['description'].split())}")
+    print(f"  owner        {doc['owner']}")
+    print(f"  boundary     {contract.source} -> {contract.destination}")
+    print(f"  severity     {doc['severity']}")
+    print(f"  on_fail      {doc['on_fail']}")
+    print(f"  version      {doc['version']}")
+    if doc["tags"]:
+        print(f"  tags         {', '.join(doc['tags'])}")
+    print(f"  rule         {rule.get('kind')}")
+    for key, value in rule.items():
+        if key != "kind":
+            print(f"    {key}: {compact(value)}")
+    print(f"  precondition {compact(doc['precondition']) if doc['precondition'] is not None else '-'}")
+    if doc["evidence"]:
+        print("  evidence")
+        for selector in doc["evidence"]:
+            print(f"    {compact(selector)}")
+    else:
+        print("  evidence     -")
+    return 0
+
+
+def _cmd_contracts_unused(args: argparse.Namespace) -> int:
+    """``contracts unused BUNDLE FILE...``: contracts whose rule selected no event in the bundle."""
+    load_manifest(args.bundle)
+    events_path = args.bundle / "normalized_events.jsonl"
+    try:
+        events = read_events_jsonl(events_path)
+    except (OSError, ValueError) as exc:
+        raise ConfigError(f"unreadable events: {exc}", location=str(events_path)) from exc
+    entries: list[dict[str, Any]] = []
+    for path in args.files:
+        lines = contract_lines(path)
+        contracts = load_contracts_file(path)
+        for i, usage in enumerate(contract_usage(contracts, events)):
+            entries.append({
+                "id": usage.contract.id,
+                "owner": usage.contract.owner,
+                "file": str(path),
+                "line": lines[i] if i < len(lines) else None,
+                "selected": usage.selected,
+                "total": usage.total,
+                "unused": usage.unused,
+            })
+    unused = [e for e in entries if e["unused"]]
+    if args.json:
+        print(json.dumps({"bundle": str(args.bundle), "events": len(events), "checked": len(entries),
+                          "unused": unused, "contracts": entries}, indent=2))
+    elif not unused:
+        print(f"all {len(entries)} contracts selected events ({len(events)} in the bundle)")
+    else:
+        print(f"{len(unused)} of {len(entries)} contracts selected no event ({len(events)} in the bundle)")
+        for e in unused:
+            where = f"{e['file']}:{e['line']}" if e["line"] else e["file"]
+            print(f"  {e['id']}  owner {e['owner']}  {where}")
+    return 1 if unused else 0
+
+
 def _cmd_test_contracts(args: argparse.Namespace) -> int:
+    if args.junit is not None:
+        _check_writable(args.junit, "--junit")
     failed = 0
+    reports = []
     uncovered_total: list[str] = []
     files_out: list[dict] = []
     for path in args.files:
         report = run_contract_tests(path)
+        reports.append(report)
         uncovered = report.uncovered()
         if args.json:
             files_out.append({
@@ -503,6 +850,8 @@ def _cmd_test_contracts(args: argparse.Namespace) -> int:
         failed += sum(not r.passed for r in report.results)
         uncovered_total += uncovered
     status = 1 if failed or (args.require_coverage and uncovered_total) else 0
+    if args.junit is not None:
+        args.junit.write_text(render_contract_tests_junit(reports), encoding="utf-8", newline="\n")
     if args.json:
         print(json.dumps({"passed": status == 0, "failed_cases": failed, "files": files_out}, indent=2))
     else:
@@ -530,7 +879,8 @@ def _cmd_lint(args: argparse.Namespace) -> int:
         if not args.json:
             print(f"{label}: {len(findings)} finding(s)")
             for finding in findings:
-                print(f"  {finding}")
+                print("  " + (finding.with_suggestion_text().replace("\n", "\n  ") if args.fix_suggestions
+                               else str(finding)))
         if any(f.level is LintLevel.ERROR for f in findings):
             worst = 1
         elif args.strict and any(f.level is LintLevel.WARNING for f in findings):
@@ -539,7 +889,8 @@ def _cmd_lint(args: argparse.Namespace) -> int:
         doc = {"passed": worst == 0, "targets": [{
             "target": label,
             "findings": [{"code": f.code, "level": f.level.value, "contract_id": f.contract_id,
-                          "message": f.message} for f in findings],
+                          "message": f.message, **({"suggestion": f.suggestion} if args.fix_suggestions else {})}
+                         for f in findings],
         } for label, findings in targets]}
         print(json.dumps(doc, indent=2))
     return worst
@@ -563,6 +914,24 @@ def _count(text: str) -> int:
     return int(text)
 
 
+def _severity(text: str) -> Criticality:
+    try:
+        return Criticality(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(
+            f"unknown severity {text!r}; use one of {', '.join(c.value for c in Criticality)}") from None
+
+
+def _retries(text: str) -> int:
+    try:
+        retries = int(text)
+    except ValueError:
+        retries = -1
+    if not 0 <= retries <= MAX_RETRIES:
+        raise argparse.ArgumentTypeError(f"expected an integer from 0 to {MAX_RETRIES}, got {text!r}")
+    return retries
+
+
 def _id_list(text: str) -> list[str]:
     names = [part.strip() for part in text.split(",")]
     if not all(names):
@@ -570,22 +939,105 @@ def _id_list(text: str) -> list[str]:
     return names
 
 
+def _select_changed(suite: Suite, ref: str) -> ChangeSelection:
+    where = suite.source_path.parent if suite.source_path else Path.cwd()
+    return ChangeSelection(ref, frozenset(select_changed(suite, changed_files(ref, where))))
+
+
+def _list_suite(suite: Suite, args: argparse.Namespace) -> int:
+    """``suite --list``: the plan in execution order, marking what --only/--since-ref would run."""
+    selected: set[str] | None = None
+    if args.only:
+        selected = select_entries(suite, [n for group in args.only for n in group])
+    elif args.since_ref is not None:
+        selected = set(_select_changed(suite, args.since_ref).ids)
+    entries = plan_entries(suite, selected)
+    count = sum(1 for e in entries if e["selected"])
+    if args.json:
+        print(json.dumps({"suite": suite.name, "total": len(entries), "selected": count,
+                          "only": [n for group in args.only for n in group] if args.only else None,
+                          "since_ref": args.since_ref, "experiments": entries}, indent=2))
+        return 0
+    print(f"suite     {suite.name} ({len(entries)} experiments, {count} would run)")
+    width = max((len(e["id"]) for e in entries), default=0)
+    adapter_width = max((len(e["adapter"]) for e in entries), default=0)
+    for e in entries:
+        after = f"  after {', '.join(e['depends_on'])}" if e["depends_on"] else ""
+        print(f"  {'run ' if e['selected'] else 'skip'} {e['id']:<{width}}  {e['adapter']:<{adapter_width}}  "
+              f"expect {e['expect'].upper()}{after}")
+    return 0
+
+
+def _check_writable(path: Path, flag: str) -> None:
+    """Fail with a config error before anything runs if ``path`` cannot be written."""
+    if path.is_dir():
+        raise ConfigError(f"{flag}: {path} is a directory; give a file path")
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a", encoding="utf-8"):
+            pass
+    except OSError as exc:
+        raise ConfigError(f"{flag}: cannot write {path}: {exc.strerror or exc}") from None
+
+
 def _cmd_suite(args: argparse.Namespace) -> int:
     suite = load_suite(args.suite)
+    if args.since_ref is not None and args.only:
+        raise ConfigError("--since-ref and --only cannot be combined")
+    if args.junit is not None and args.junit.is_dir():
+        raise ConfigError(f"--junit: {args.junit} is a directory; give a file path")
+    if args.json and not args.list:
+        raise ConfigError("--json is only valid with --list")
+    if args.list and args.junit is not None:
+        raise ConfigError("--list runs nothing, so it writes no --junit file")
+    if args.summary_json is not None:
+        if args.list:
+            raise ConfigError("--list runs nothing, so it writes no --summary-json file")
+        _check_writable(args.summary_json, "--summary-json")
+    if args.summary_md is not None:
+        if args.list:
+            raise ConfigError("--list runs nothing, so it writes no --summary-md file")
+        _check_writable(args.summary_md, "--summary-md")
+    if args.list:
+        return _list_suite(suite, args)
     print(f"suite     {suite.name} ({len(suite.entries)} experiments)")
 
     def show(r: SuiteEntryResult) -> None:
         verdict = r.verdict.upper() if r.verdict else "-"
         detail = f"blocked by {', '.join(r.blocked_by)}" if r.blocked_by else (r.run_id or "")
+        if r.status == "flaky":
+            detail += f" (met on attempt {len(r.attempts)})"
+        elif r.status == "unmet" and len(r.attempts) > 1:
+            detail += f" (after {len(r.attempts)} attempts)"
         if r.status == "skipped":
             detail = r.skip_reason or ""
         print(f"  {r.status.upper():<8} {r.entry.id:<24} expect {r.entry.expect.upper():<12} got {verdict:<12} {detail}")
 
-    outcome = SuiteRunner(args.out, jobs=args.jobs).run(
+    since = None
+    if args.since_ref is not None:
+        since = _select_changed(suite, args.since_ref)
+        print(f"since     {args.since_ref}: {len(since.ids)} of {len(suite.entries)} experiments affected")
+    started = time.monotonic()
+    outcome = SuiteRunner(args.out, jobs=args.jobs, fail_on=args.fail_on, retries=args.retries).run(
         suite, on_result=show, fail_fast=args.fail_fast,
-        only=[n for group in args.only for n in group] if args.only else None)
+        only=[n for group in args.only for n in group] if args.only else None, since=since)
+    if args.summary_json is not None:
+        args.summary_json.write_text(render_suite_summary(outcome, time.monotonic() - started),
+                                     encoding="utf-8", newline="\n")
+    if args.summary_md is not None:
+        args.summary_md.write_text(render_suite_summary_md(outcome, time.monotonic() - started),
+                                   encoding="utf-8", newline="\n")
+    if args.junit is not None:
+        args.junit.parent.mkdir(parents=True, exist_ok=True)
+        args.junit.write_text(render_suite_junit(outcome), encoding="utf-8", newline="\n")
     print(f"result    {'PASSED' if outcome.passed else 'FAILED'}")
     print(f"output    {outcome.suite_dir}")
+    if args.junit is not None:
+        print(f"junit     {args.junit}")
+    if args.summary_json is not None:
+        print(f"summary   {args.summary_json}")
+    if args.summary_md is not None:
+        print(f"summary   {args.summary_md}")
     return 0 if outcome.passed else 1
 
 
@@ -704,8 +1156,60 @@ def _cmd_schema(args: argparse.Namespace) -> int:
     return 0
 
 
+def _verify_one(path: Path) -> list[str]:
+    return verify_archive(path) if path.is_file() else verify_bundle(path)
+
+
+def _verify_targets(paths: list[Path]) -> list[Path]:
+    """Bundles, zip archives and every bundle under a directory, in argument order, without repeats."""
+    from crosslayer.core.results.index import find_bundles
+
+    targets: list[Path] = []
+    for path in paths:
+        if path.is_file():
+            found = [path]
+        else:
+            found = find_bundles(path)
+            if not found:
+                raise ConfigError(f"no run bundles found (no {MANIFEST} under it)", location=str(path))
+        targets += [t for t in found if t not in targets]
+    return targets
+
+
+def _cmd_verify_many(args: argparse.Namespace) -> int:
+    results: list[dict[str, Any]] = []
+    for target in _verify_targets(args.bundle):
+        try:
+            results.append({"bundle": str(target), "intact": False, "problems": _verify_one(target), "error": None})
+        except ConfigError as exc:
+            results.append({"bundle": str(target), "intact": False, "problems": [], "error": str(exc)})
+        entry = results[-1]
+        entry["intact"] = not entry["problems"] and entry["error"] is None
+    failed = sum(1 for r in results if r["problems"])
+    errors = sum(1 for r in results if r["error"] is not None)
+    code = 4 if errors else 1 if failed else 0
+    if args.json:
+        print(json.dumps({"ok": code == 0, "bundles": results}, indent=2))
+        return code
+    for entry in results:
+        if entry["error"] is not None:
+            print(f"error   {entry['bundle']}: {entry['error']}")
+        elif entry["problems"]:
+            print(f"FAIL    {entry['bundle']}")
+            for problem in entry["problems"]:
+                print(f"          {problem}")
+        else:
+            print(f"ok      {entry['bundle']}")
+    print(f"{len(results)} bundle(s): {len(results) - failed - errors} intact, {failed} failed, {errors} unreadable")
+    return code
+
+
 def _cmd_verify(args: argparse.Namespace) -> int:
-    problems = verify_bundle(args.bundle)
+    single = len(args.bundle) == 1 and (args.bundle[0].is_file() or (args.bundle[0] / MANIFEST).is_file()
+                                        or not args.bundle[0].is_dir())
+    if not single:
+        return _cmd_verify_many(args)
+    problems = _verify_one(args.bundle[0])
     if args.json:
         print(json.dumps({"intact": not problems, "problems": problems}, indent=2))
         return 1 if problems else 0
@@ -713,6 +1217,24 @@ def _cmd_verify(args: argparse.Namespace) -> int:
         print(problem)
     print("bundle intact" if not problems else f"{len(problems)} problem(s)")
     return 1 if problems else 0
+
+
+def _cmd_export(args: argparse.Namespace) -> int:
+    try:
+        archive = export_bundle(args.bundle, args.out, verify=not args.no_verify)
+    except ArchiveVerificationError as exc:
+        if args.json:
+            print(json.dumps({"archive": None, "problems": exc.problems}, indent=2))
+        else:
+            print(f"error: {exc}", file=sys.stderr)
+            for problem in exc.problems:
+                print(f"  {problem}", file=sys.stderr)
+        return 1
+    if args.json:
+        print(json.dumps({"archive": str(archive), "bytes": archive.stat().st_size}, indent=2))
+    else:
+        print(f"wrote {archive} ({archive.stat().st_size} bytes); check it with: crosslayer verify {archive}")
+    return 0
 
 
 def _cmd_index(args: argparse.Namespace) -> int:
@@ -729,6 +1251,115 @@ def _cmd_index(args: argparse.Namespace) -> int:
                 print(f"{'added    ' if o.added else 'unchanged'} {o.run_id}")
             print(f"index     {args.db}: {added} added, {len(outcomes) - added} already indexed")
         return 0
+    if args.index_command == "import-suite":
+        with RunIndex(args.db, create=True) as index:
+            report = index.import_suite(args.directory)
+        if args.json:
+            print(json.dumps({
+                "db": str(args.db), "added": len(report.added), "skipped": len(report.skipped),
+                "unreadable": len(report.unreadable),
+                "bundles": [{"bundle": str(o.bundle), "run_id": o.run_id, "status": "added" if o.added else "skipped"}
+                            for o in sorted(report.added + report.skipped, key=lambda o: str(o.bundle))],
+                "problems": [{"bundle": str(b), "reason": why} for b, why in report.unreadable]}, indent=2))
+        else:
+            for o in report.added:
+                print(f"added      {o.run_id}")
+            for bundle, why in report.unreadable:
+                print(f"unreadable {bundle}: {why}")
+            print(f"index     {args.db}: {len(report.added)} added, {len(report.skipped)} skipped (already indexed), "
+                  f"{len(report.unreadable)} unreadable")
+        return 0
+    if args.index_command == "export":
+        with RunIndex(args.db) as index:
+            counts = index.export_csv(args.csv)
+        if args.json:
+            print(json.dumps({"db": str(args.db), "directory": str(args.csv),
+                              "files": {f"{table}.csv": rows for table, rows in counts.items()}}, indent=2))
+        else:
+            for table, rows in counts.items():
+                print(f"wrote {args.csv / (table + '.csv')} ({rows} row(s))")
+        return 0
+    if args.index_command == "query":
+        if args.list and (args.sql is not None or args.named is not None):
+            raise ConfigError("--list cannot be combined with SQL or --named", location="index query")
+        if args.list:
+            if args.json:
+                print(json.dumps({"presets": [{"name": p.name, "description": p.description, "columns": list(p.columns)}
+                                              for p in PRESETS.values()]}, indent=2))
+            else:
+                for p in PRESETS.values():
+                    print(f"{p.name:<22} {p.description}\n{'':<22} columns: {', '.join(p.columns)}")
+            return 0
+        if (args.sql is None) == (args.named is None):
+            raise ConfigError("give exactly one of SQL, --named NAME, or --list", location="index query")
+        sql = args.sql if args.named is None else get_preset(args.named).sql
+        with RunIndex(args.db) as index:
+            q_cols, q_rows = index.query(sql)
+        if args.json:
+            print(json.dumps({"db": str(args.db), "columns": q_cols, "rows": [dict(zip(q_cols, qr)) for qr in q_rows]},
+                             indent=2))
+        elif args.csv:
+            writer = csv.writer(sys.stdout, lineterminator="\n")
+            writer.writerow(q_cols)
+            writer.writerows(["" if v is None else v for v in qr] for qr in q_rows)
+        else:
+            cells = [["" if v is None else str(v) for v in qr] for qr in q_rows]
+            widths = [max([len(c)] + [len(cell[i]) for cell in cells]) for i, c in enumerate(q_cols)]
+            print("  ".join(c.ljust(w) for c, w in zip(q_cols, widths)).rstrip())
+            for cell in cells:
+                print("  ".join(v.ljust(w) for v, w in zip(cell, widths)).rstrip())
+            print(f"({len(q_rows)} row(s))")
+        return 0
+    if args.index_command == "prune":
+        with RunIndex(args.db) as index:
+            pruned, kept = index.prune(keep_last=args.keep_last, experiment=args.experiment, dry_run=args.dry_run)
+        if args.json:
+            print(json.dumps({"db": str(args.db), "dry_run": args.dry_run, "kept": kept, "pruned": [
+                {"run_id": d.run_id, "bundle_path": d.bundle_path, "experiment": d.experiment, "seed": d.seed,
+                 "started_at": d.started_at} for d in pruned]}, indent=2))
+        else:
+            verb = "would remove" if args.dry_run else "removed"
+            for d in pruned:
+                print(f"{verb:<12} {d.started_at or '-':<25} {d.experiment:<44} seed {d.seed!s:<6} {d.run_id}")
+            print(f"index     {args.db}: {verb} {len(pruned)} run(s), kept {kept}; bundles on disk are untouched")
+        return 0
+    if args.index_command == "verify":
+        with RunIndex(args.db) as index:
+            checked = index.verify(forget=args.forget)
+        bad = [v for v in checked if v.status != "ok"]
+        if args.json:
+            print(json.dumps({"db": str(args.db), "checked": len(checked), "ok": len(checked) - len(bad),
+                              "forgotten": len(bad) if args.forget else 0, "problems": [
+                {"run_id": v.run_id, "experiment": v.experiment, "bundle_path": v.bundle_path,
+                 "status": v.status, "details": v.problems} for v in bad]}, indent=2))
+        else:
+            for v in bad:
+                print(f"{v.status:<10} {v.run_id}  {v.bundle_path}")
+                for detail in v.problems:
+                    print(f"           {detail}")
+            tail = f", forgot {len(bad)} run(s)" if args.forget else ""
+            print(f"index     {args.db}: {len(checked)} run(s) checked, {len(checked) - len(bad)} ok, "
+                  f"{len(bad)} missing or changed{tail}")
+        return 1 if bad and not args.forget else 0
+    if args.index_command == "summary":
+        with RunIndex(args.db) as index:
+            doc = index.summary()
+        if args.json:
+            print(json.dumps(doc, indent=2))
+        else:
+            print(f"index     {doc['db']}")
+            print(f"runs      {doc['runs']} across {doc['experiments']} experiment(s)")
+            print(f"range     {doc['first_started_at'] or '-'} .. {doc['last_started_at'] or '-'}")
+            print("verdicts  " + (", ".join(f"{k} {v}" for k, v in doc["verdicts"].items()) or "none"))
+            print(f"missing   {len(doc['missing_bundles'])} bundle(s) no longer on disk")
+            for m in doc["missing_bundles"]:
+                print(f"            {m['run_id']}  {m['bundle_path']}")
+            print("most failing contracts")
+            for c in doc["top_failing_contracts"]:
+                print(f"  {c['failures']:>4} fail / {c['runs']:<4} runs  {c['contract_id']}")
+            if not doc["top_failing_contracts"]:
+                print("  none")
+        return 0
     since = parse_since(args.since) if args.since else None
     with RunIndex(args.db) as index:
         runs = index.runs(experiment=args.experiment, verdict=args.verdict, since=since, limit=args.limit)
@@ -744,8 +1375,10 @@ def _cmd_index(args: argparse.Namespace) -> int:
 
 
 def _cmd_history(args: argparse.Namespace) -> int:
+    since = parse_since(args.since) if args.since else None
     with RunIndex(args.db) as index:
-        rows = index.history(args.contract_id, experiment=args.experiment, limit=args.limit)
+        rows = index.history(args.contract_id, experiment=args.experiment, verdict=args.verdict, since=since,
+                             limit=args.limit)
         if not rows and args.contract_id not in index.known_contracts():
             raise ConfigError(f"no contract {args.contract_id!r} in the index", location=str(args.db))
     if args.json:
@@ -766,9 +1399,11 @@ def _cmd_regressions(args: argparse.Namespace) -> int:
         raise ConfigError("no runs in the index" + (f" for experiment {args.experiment!r}" if args.experiment else ""),
                           location=str(args.db))
     reports = analyze(runs, Tolerances(args.timing_tolerance, args.min_seconds, args.violation_tolerance))
-    regressed = has_regression(reports)
+    regressed = has_regression(reports, args.kind)
     if args.json:
-        print(json.dumps({"regression": regressed, "series": [r.to_dict() for r in reports]}, indent=2))
+        print(json.dumps({"regression": regressed, "kinds": list(args.kind) if args.kind else None,
+                          "failing": len(failing_findings(reports, args.kind)),
+                          "series": [r.to_dict() for r in reports]}, indent=2))
     else:
         print(render(reports))
     return 1 if regressed else 0
@@ -777,16 +1412,20 @@ def _cmd_regressions(args: argparse.Namespace) -> int:
 def _cmd_dashboard(args: argparse.Namespace) -> int:
     with RunIndex(args.db) as index:
         runs = index.runs(experiment=args.experiment)
-    if not runs:
+    if not runs and not args.json:  # --json reports an empty index as empty sections
         raise ConfigError("no runs in the index" + (f" for experiment {args.experiment!r}" if args.experiment else ""),
                           location=str(args.db))
-    page = render_dashboard(runs, title=args.title)
+    data = dashboard_data(runs, title=args.title)
+    page = render_dashboard_data(data)
     try:
         args.out.parent.mkdir(parents=True, exist_ok=True)
         args.out.write_text(page, encoding="utf-8")
     except OSError as exc:
         raise ConfigError(f"cannot write the dashboard: {exc}", location=str(args.out)) from exc
-    print(f"dashboard {args.out} ({len(runs)} run(s))")
+    if args.json:  # stdout carries only the document; the page is still written
+        print(json.dumps(data, indent=2))
+    else:
+        print(f"dashboard {args.out} ({len(runs)} run(s))")
     return 0
 
 
@@ -827,7 +1466,15 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--set", action="append", default=[], metavar="KEY=VALUE",
                      help="override an experiment parameter (repeatable; YAML value, dotted keys for nesting)")
     run.add_argument("--dry-run", action="store_true", help="validate and print the plan without running")
+    run.add_argument("--fail-on", type=_severity, metavar="SEVERITY",
+                     help="exit non-zero for a FAIL only if a failing contract has this severity or worse "
+                          "(minor, major, critical); lower failures still appear in the report")
+    run.add_argument("--watch", action="store_true",
+                     help="re-run into a new bundle whenever the experiment, its contract files or its inputs "
+                          "change; Ctrl-C exits with the last run's code")
     run.add_argument("--quiet", action="store_true", help="do not list per-contract results")
+    run.add_argument("--json", action="store_true",
+                     help="print one JSON document on stdout (with --dry-run: the plan) instead of the text summary")
     run.set_defaults(func=_cmd_run)
 
     suite_p = sub.add_parser("suite", help="run a suite of experiments in dependency order")
@@ -835,9 +1482,30 @@ def build_parser() -> argparse.ArgumentParser:
     suite_p.add_argument("--out", type=Path, default=Path("runs"), help="output directory (default: runs/)")
     suite_p.add_argument("--fail-fast", action="store_true",
                          help="stop after the first experiment that misses its expectation; skip the rest")
+    suite_p.add_argument("--retries", type=_retries, default=0, metavar="N",
+                         help="re-run an experiment that misses its expectation up to N more times; one that "
+                              "matches on a retry is reported as flaky, not failed (default 0)")
+    suite_p.add_argument("--since-ref", metavar="GIT_REF",
+                         help="run only the experiments whose files changed since this git ref (and what they "
+                              "depend on); the rest are reported as skipped. Not combinable with --only")
+    suite_p.add_argument("--fail-on", type=_severity, metavar="SEVERITY",
+                         help="an experiment expected to PASS counts as met if every failing contract is "
+                              "below this severity (minor, major, critical); fault experiments are unchanged")
     suite_p.add_argument("--only", action="append", type=_id_list, metavar="ID[,ID...]",
                          help="run only these experiments and what they depend on (repeatable); a sweep id "
                               "selects every seed, 'id@3' one seed; the rest are reported as skipped")
+    suite_p.add_argument("--list", action="store_true",
+                         help="print the plan (execution order, adapter, dependencies, expected verdict) "
+                              "without running anything; with --only or --since-ref, mark what would run")
+    suite_p.add_argument("--json", action="store_true", help="with --list: machine-readable output")
+    suite_p.add_argument("--junit", type=Path, metavar="PATH",
+                         help="also write one JUnit file for the whole suite: a test suite per experiment")
+    suite_p.add_argument("--summary-json", type=Path, metavar="PATH",
+                         help="also write the suite summary as JSON: per experiment (sweeps as id@seed) the "
+                              "verdict, expected verdict, status, bundle path and seconds, plus totals")
+    suite_p.add_argument("--summary-md", type=Path, metavar="PATH",
+                         help="also write the suite summary as a Markdown table (for CI step summaries): per "
+                              "experiment the status, verdicts, failing contract ids and top hypothesis")
     suite_p.add_argument("-j", "--jobs", type=_jobs, default=1, metavar="N",
                          help="run up to N experiments at once once their dependencies are done; "
                               "'auto' uses every CPU (default: 1)")
@@ -865,9 +1533,19 @@ def build_parser() -> argparse.ArgumentParser:
 
     show = sub.add_parser("show", help="summarize an existing run bundle without re-running it")
     show.add_argument("bundle", type=Path)
-    show.add_argument("--limit", type=int, default=5, help="violations to list (default: 5)")
+    show.add_argument("--limit", type=int, default=5, help="violations (or, with --contract, findings) to list (default: 5)")
+    show.add_argument("--contract", metavar="ID", help="print one contract's full result with evidence resolved to raw lines")
+    show.add_argument("--diagnosis", action="store_true",
+                      help="add the trail written by `crosslayer diagnose` (actions run, probabilities, final suspect)")
     show.add_argument("--json", action="store_true", help="print one JSON document")
     show.set_defaults(func=_cmd_show)
+
+    metrics = sub.add_parser("metrics", help="print a bundle's verdicts and numbers as Prometheus text")
+    metrics.add_argument("bundle", type=Path, nargs="?", help="a run bundle (or use --index)")
+    metrics.add_argument("--index", type=Path, nargs="?", const=DEFAULT_DB, default=None, metavar="DB",
+                         help=f"export the latest run of every experiment and seed in the run index (default: {DEFAULT_DB})")
+    metrics.add_argument("--out", type=Path, metavar="FILE", help="write the text to FILE (atomically) instead of stdout")
+    metrics.set_defaults(func=_cmd_metrics)
 
     loc_p = sub.add_parser("localize", help="ranked fault hypotheses of a bundle, or accuracy over many (--score)")
     loc_p.add_argument("paths", type=Path, nargs="+", metavar="BUNDLE_OR_DIR")
@@ -898,6 +1576,12 @@ def build_parser() -> argparse.ArgumentParser:
     compare.add_argument("baseline", type=Path)
     compare.add_argument("candidate", type=Path)
     compare.add_argument("--json", action="store_true")
+    compare.add_argument("--explain", action="store_true",
+                         help="for each contract whose verdict changed, print each side's first finding with its evidence lines")
+    compare.add_argument("--fail-on-change", nargs="?", const="verdict", default=None, choices=CHANGE_MODES,
+                         metavar="{verdict,any}",
+                         help="exit 1 when the candidate differs: a contract verdict (default), or with 'any' "
+                              "also the run verdict, a violation count, or the event fingerprint")
     compare.set_defaults(func=_cmd_compare)
 
     adapters = sub.add_parser("adapters", help="list registered adapters")
@@ -907,13 +1591,36 @@ def build_parser() -> argparse.ArgumentParser:
 
     check = sub.add_parser("check", help="validate contract or experiment files")
     check.add_argument("files", type=Path, nargs="+")
+    check.add_argument("--json", action="store_true", help="print one JSON document instead of text lines")
     check.set_defaults(func=_cmd_check)
+
+    contracts_p = sub.add_parser("contracts", help="inspect contract files")
+    contracts_sub = contracts_p.add_subparsers(dest="contracts_command", required=True)
+    clist = contracts_sub.add_parser("list", help="table of id, kind, severity, owner, boundary and version")
+    clist.add_argument("files", type=Path, nargs="+")
+    clist.add_argument("--owner", help="only contracts owned by this name")
+    clist.add_argument("--severity", choices=[str(c) for c in Criticality], help="only contracts of this severity")
+    clist.add_argument("--json", action="store_true", help="print one JSON document instead of a table")
+    clist.set_defaults(func=_cmd_contracts)
+    cshow = contracts_sub.add_parser("show", help="one contract's resolved definition, with its file and line")
+    cshow.add_argument("id", help="contract id, e.g. pipeline.rx_accounted")
+    cshow.add_argument("files", type=Path, nargs="+")
+    cshow.add_argument("--json", action="store_true", help="print one JSON document instead of text")
+    cshow.set_defaults(func=_cmd_contracts_show)
+    cunused = contracts_sub.add_parser(
+        "unused", help="contracts whose rule selected no event in a bundle (they pass vacuously); exit 1 if any")
+    cunused.add_argument("bundle", type=Path)
+    cunused.add_argument("files", type=Path, nargs="+")
+    cunused.add_argument("--json", action="store_true", help="print one JSON document instead of text")
+    cunused.set_defaults(func=_cmd_contracts_unused)
 
     tests = sub.add_parser("test-contracts", help="run contract tests (known-good / known-bad traces)")
     tests.add_argument("files", type=Path, nargs="+")
     tests.add_argument("--require-coverage", action="store_true",
                        help="fail unless every contract has a passing known-good and known-bad case")
     tests.add_argument("--json", action="store_true", help="print one JSON document instead of text")
+    tests.add_argument("--junit", type=Path, metavar="PATH",
+                       help="also write a JUnit XML file with one test case per contract test")
     tests.set_defaults(func=_cmd_test_contracts)
 
     lint = sub.add_parser("lint", help="statically check contract or experiment files")
@@ -921,6 +1628,8 @@ def build_parser() -> argparse.ArgumentParser:
     lint.add_argument("--adapter", help="check contract files against this adapter's catalog and subsystems")
     lint.add_argument("--strict", action="store_true", help="treat warnings as failures")
     lint.add_argument("--json", action="store_true", help="print one JSON document instead of text")
+    lint.add_argument("--fix-suggestions", action="store_true",
+                      help="print a suggested change under findings that have an obvious remedy (files are not edited)")
     lint.set_defaults(func=_cmd_lint)
 
     diff = sub.add_parser("diff-contracts", help="changelog between two contract files, per owner")
@@ -942,9 +1651,18 @@ def build_parser() -> argparse.ArgumentParser:
     schema.set_defaults(func=_cmd_schema)
 
     verify = sub.add_parser("verify", help="verify a bundle against its manifest hashes")
-    verify.add_argument("bundle", type=Path)
+    verify.add_argument("bundle", type=Path, nargs="+",
+                        help="a bundle directory, an exported .zip, or several (a directory is searched for bundles)")
     verify.add_argument("--json", action="store_true", help="print one JSON document")
     verify.set_defaults(func=_cmd_verify)
+
+    export = sub.add_parser("export", help="pack a verified bundle into one .zip with a README")
+    export.add_argument("bundle", type=Path)
+    export.add_argument("--out", type=Path, help="archive file or directory (default: <run_id>.zip beside the bundle)")
+    export.add_argument("--no-verify", action="store_true",
+                        help="skip re-verifying the written archive (for very large bundles)")
+    export.add_argument("--json", action="store_true", help="print one JSON document")
+    export.set_defaults(func=_cmd_export)
 
     index = sub.add_parser("index", help="record run bundles in a SQLite index and list them")
     index_sub = index.add_subparsers(dest="index_command", required=True)
@@ -953,6 +1671,42 @@ def build_parser() -> argparse.ArgumentParser:
     add.add_argument("--db", type=Path, default=DEFAULT_DB, help=f"index file (default: {DEFAULT_DB})")
     add.add_argument("--json", action="store_true", help="print one JSON document")
     add.set_defaults(func=_cmd_index)
+    imp = index_sub.add_parser("import-suite", help="index every bundle of a suite output directory; bad bundles are listed, not fatal")
+    imp.add_argument("directory", type=Path, metavar="SUITE_OUT_DIR")
+    imp.add_argument("--db", type=Path, default=DEFAULT_DB, help=f"index file (default: {DEFAULT_DB})")
+    imp.add_argument("--json", action="store_true", help="print one JSON document")
+    imp.set_defaults(func=_cmd_index)
+    exp = index_sub.add_parser("export", help="write the index tables as CSV files (runs, contract_results, hypotheses)")
+    exp.add_argument("--csv", type=Path, required=True, metavar="DIR", help="directory for the CSV files (created if missing)")
+    exp.add_argument("--db", type=Path, default=DEFAULT_DB, help=f"index file (default: {DEFAULT_DB})")
+    exp.add_argument("--json", action="store_true", help="print one JSON document")
+    exp.set_defaults(func=_cmd_index)
+    query = index_sub.add_parser("query", help="run one read-only SELECT/WITH statement against the index")
+    query.add_argument("sql", metavar="SQL", nargs="?", help="a single SELECT or WITH statement (tables: runs, contract_results, hypotheses)")
+    query.add_argument("--named", metavar="NAME", help="run a vetted preset instead of SQL (see --list)")
+    query.add_argument("--list", action="store_true", help="list the presets and their columns; needs no index")
+    query.add_argument("--db", type=Path, default=DEFAULT_DB, help=f"index file (default: {DEFAULT_DB})")
+    fmt = query.add_mutually_exclusive_group()
+    fmt.add_argument("--json", action="store_true", help="print one JSON document")
+    fmt.add_argument("--csv", action="store_true", help="print the rows as CSV with a header row")
+    query.set_defaults(func=_cmd_index)
+    prune = index_sub.add_parser("prune", help="forget all but the newest N runs per experiment and seed (bundles stay)")
+    prune.add_argument("--db", type=Path, default=DEFAULT_DB, help=f"index file (default: {DEFAULT_DB})")
+    prune.add_argument("--keep-last", type=_positive, required=True, metavar="N",
+                       help="runs to keep for each experiment and seed")
+    prune.add_argument("--experiment", help="only prune this experiment name")
+    prune.add_argument("--dry-run", action="store_true", help="list what would be removed and change nothing")
+    prune.add_argument("--json", action="store_true", help="print one JSON document")
+    prune.set_defaults(func=_cmd_index)
+    vfy = index_sub.add_parser("verify", help="check each indexed bundle still exists and matches its manifest hashes")
+    vfy.add_argument("--db", type=Path, default=DEFAULT_DB, help=f"index file (default: {DEFAULT_DB})")
+    vfy.add_argument("--forget", action="store_true", help="remove missing or changed runs from the index (bundles stay)")
+    vfy.add_argument("--json", action="store_true", help="print one JSON document")
+    vfy.set_defaults(func=_cmd_index)
+    summ = index_sub.add_parser("summary", help="index health: counts, date range, vanished bundles, most-failing contracts")
+    summ.add_argument("--db", type=Path, default=DEFAULT_DB, help=f"index file (default: {DEFAULT_DB})")
+    summ.add_argument("--json", action="store_true", help="print one JSON document")
+    summ.set_defaults(func=_cmd_index)
     runs = index_sub.add_parser("runs", help="list indexed runs, newest first")
     runs.add_argument("--db", type=Path, default=DEFAULT_DB, help=f"index file (default: {DEFAULT_DB})")
     runs.add_argument("--experiment", help="only this experiment name")
@@ -966,6 +1720,10 @@ def build_parser() -> argparse.ArgumentParser:
     history.add_argument("contract_id")
     history.add_argument("--db", type=Path, default=DEFAULT_DB, help=f"index file (default: {DEFAULT_DB})")
     history.add_argument("--experiment", help="only this experiment name")
+    history.add_argument("--verdict", type=_verdict_name, metavar="V",
+                         help="only results where the contract's verdict is V (" + "|".join(v.value for v in Verdict) + ")")
+    history.add_argument("--since", metavar="DATE",
+                         help="only runs started at or after YYYY-MM-DD or an ISO date-time (UTC)")
     history.add_argument("--limit", type=_positive, default=None, metavar="N", help="at most N results")
     history.add_argument("--json", action="store_true", help="print one JSON document")
     history.set_defaults(func=_cmd_history)
@@ -980,6 +1738,9 @@ def build_parser() -> argparse.ArgumentParser:
                              help="and by at least this many seconds (default 0.05)")
     regressions.add_argument("--violation-tolerance", type=_non_negative, default=0.1, metavar="R",
                              help="report a first-violation time that moved by more than this fraction (default 0.1)")
+    regressions.add_argument("--kind", type=_regression_kinds, default=None, metavar="KIND[,KIND...]",
+                             help=f"fail only on findings of these kinds ({', '.join(REGRESSION_KINDS)}); "
+                                  "timing and first_violation opt those changes in")
     regressions.add_argument("--json", action="store_true", help="print one JSON document")
     regressions.set_defaults(func=_cmd_regressions)
 
@@ -999,6 +1760,8 @@ def build_parser() -> argparse.ArgumentParser:
                            help="output file (default: runs/dashboard.html)")
     dashboard.add_argument("--experiment", help="only this experiment name")
     dashboard.add_argument("--title", default="CrossLayer dashboard", help="page title")
+    dashboard.add_argument("--json", action="store_true",
+                           help="also print the dashboard's data as JSON to stdout (the page is still written)")
     dashboard.set_defaults(func=_cmd_dashboard)
     return parser
 

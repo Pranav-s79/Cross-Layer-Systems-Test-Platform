@@ -35,10 +35,27 @@ Every run writes `<output>/<run_id>/`, where
   fingerprint with the original. Exit 0 if both match, 1 otherwise. `--json` prints
   `config_hash_match` and `fingerprint_match`.
 * **Summary:** `crosslayer show <bundle> [--limit N] [--json]` prints the verdict, per-contract table, first violations, and the first failing event (raw line, plus observed vs reference values for attribute pairs named `<p>.ref_<n>` / `<n>_ref`) from `manifest.json`, `contracts.json` and `normalized_events.jsonl`. `--json` adds it as `first_failure`. It runs nothing.
+* **One contract:** `crosslayer show <bundle> --contract ID [--limit N] [--json]` prints that contract's severity, owner, boundary, stats and findings (`--limit` caps the findings, default 5). Each evidence reference is resolved to the raw line it points at, or to the event's attributes when the raw file is missing. An unknown id exits 4 and lists the bundle's contract ids.
+* **Diagnosis trail:** `crosslayer show <bundle> --diagnosis [--json]` adds the trail `crosslayer diagnose` wrote to `<bundle>.diagnosis/diagnosis.json`: each action run with its verdict and outcome, the probability of the suspect it left on top before and after (the first step starts from the localization), and the final suspect. A bundle never diagnosed prints `diagnosis none`; with `--json`, `diagnosis` is `null`. An unreadable trail exits 4 naming the file. Without the flag the output is unchanged.
+* **Why verdicts differ:** `crosslayer compare BASE CAND --explain [--json]` adds, under each contract whose verdict changed, both sides' summary and first finding with its evidence resolved like `show --contract` (raw line, or event attributes). A contract missing from one bundle shows `(contract not in this bundle)`. With `--json` each changed delta gains an `explanation` with `baseline` and `candidate` objects (`null` when absent). Exit codes are unchanged: 1 on a regression, 4 for an unreadable bundle.
 * **File index:** `crosslayer verify <bundle> [--json]` reports missing, modified, or
   unexpected files, each as `missing: PATH`, `modified: PATH` or `unexpected: PATH`.
   `--json` prints `intact` and `problems`. Exit 0 if intact, 1 if any problem, 4 if the
-  bundle or its manifest cannot be read.
+  bundle or its manifest cannot be read. It also accepts an exported `.zip` (below).
+* **Many bundles:** `crosslayer verify PATH... [--json]` takes several bundles, zips or directories (a directory
+  is searched for bundles as `index add` does; diagnosis follow-ups are skipped). It prints `ok`, `FAIL` (with the
+  problems) or `error` per bundle and a total. `--json` prints `{"ok", "bundles": [{"bundle", "intact", "problems",
+  "error"}]}`. Exit 1 if any bundle has problems; 4 if any path or archive is unreadable, or a directory holds no
+  bundle (4 wins over 1). A single bundle or zip prints the output above.
+* **Export:** `crosslayer export <bundle> [--out FILE|DIR] [--no-verify] [--json]` writes `<run_id>.zip` beside the
+  bundle: a `README.md` (verdict, config hash, top hypotheses, verify and replay commands) and the
+  bundle under `<run_id>/`, without `work/`. It refuses a bundle that fails `verify`. Entries are
+  sorted with a fixed timestamp, so exporting twice gives identical bytes. Export then re-verifies the
+  file it wrote; on any problem it deletes the archive, lists the problems and exits 1 (`--no-verify`
+  skips this for very large bundles). `crosslayer verify X.zip`
+  unpacks to a temporary directory and checks it like a bundle directory; it exits 4 for an unsafe
+  path (absolute or `..`), a missing or second bundle, or a file that is not a zip, and reports
+  other files in the archive as `unexpected:`.
 
 Across many bundles: [`crosslayer index`](run-index.md) records them in SQLite.
 

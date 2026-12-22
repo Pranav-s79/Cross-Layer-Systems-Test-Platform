@@ -117,3 +117,57 @@ def test_errors_sort_before_warnings_and_info():
             "aggregate": "p99", "op": "<", "value": 1}
     findings = lint_contracts([contract(rule, severity="critical", on_fail="warn")], catalog=CATALOG)
     assert [f.level for f in findings] == [LintLevel.ERROR, LintLevel.WARNING, LintLevel.INFO]
+
+
+def _only(findings):
+    [finding] = findings
+    return finding
+
+
+def test_suggestion_for_misspelled_event_type():
+    rule = {**RESPONSE, "trigger": {"event_type": "reqq"}}
+    finding = _only(lint_contracts([contract(rule)], catalog=CATALOG))
+    assert finding.suggestion == "change event_type 'reqq' to 'req'"
+    assert "fix: change event_type 'reqq' to 'req'" in finding.with_suggestion_text()
+
+
+def test_suggestion_for_misspelled_attribute_and_correlation_id():
+    rule = {"kind": "invariant", "select": {"event_type": "ack"}, "expect": 'e.attributes["net.latncy_us"] < 5'}
+    assert _only(lint_contracts([contract(rule)], catalog=CATALOG)).suggestion == (
+        "change attribute 'net.latncy_us' to 'net.latency_us'")
+    findings = lint_contracts([contract({**RESPONSE, "correlate_by": "txnn"})], catalog=CATALOG)
+    assert {f.suggestion for f in findings} == {"change correlation id 'txnn' to 'txn'"}
+
+
+def test_suggestion_for_misspelled_subsystem():
+    finding = _only(lint_contracts([contract(RESPONSE, source="cliant")], subsystems=["client", "server"]))
+    assert finding.code == "CL001" and finding.suggestion == "change 'cliant' to 'client'"
+
+
+def test_suggestions_for_policy_and_state_findings():
+    critical = _only(lint_contracts([contract(RESPONSE, severity="critical", on_fail="warn")]))
+    assert critical.code == "CL002" and "on_fail: fail" in critical.suggestion
+    no_evidence = {**RESPONSE}
+    del no_evidence["within_ms"]
+    assert "evidence" in _only(lint_contracts([contract(no_evidence)])).suggestion
+    transitions = {"kind": "transitions", "select": {"event_type": "*"}, "state": "event_type", "group_by": "txn",
+                   "initial": ["req"], "final": ["ack", "lost"], "allowed": {"req": ["ack"], "ack": [], "lost": []}}
+    findings = {f.code: f for f in lint_contracts([contract(transitions)])}
+    assert findings["CL008"].suggestion == "remove ['lost'] from 'final', or add an 'allowed' transition into it"
+
+
+def test_no_suggestion_without_a_confident_remedy():
+    # nothing in the catalog resembles the name
+    rule = {**RESPONSE, "trigger": {"event_type": "completely.unrelated"}}
+    assert _only(lint_contracts([contract(rule)], catalog=CATALOG)).suggestion is None
+    # a subsystem filter, not the event type, is why nothing matches
+    c = contract(RESPONSE, evidence={"subsystem": "nowhere"})
+    assert _only(lint_contracts([c], catalog=CATALOG)).suggestion is None
+    # findings with no mechanical fix carry none
+    assert _only(lint_contracts([contract({**RESPONSE, "within_ms": 60_000})], timeout_s=60)).suggestion is None
+
+
+def test_ambiguous_misspelling_gets_no_suggestion():
+    catalog = [EventSpec("pkt.rxa", ("client",)), EventSpec("pkt.rxb", ("client",))]
+    rule = {"kind": "count", "select": {"event_type": "pkt.rx"}, "min": 1}
+    assert _only(lint_contracts([contract(rule)], catalog=catalog)).suggestion is None

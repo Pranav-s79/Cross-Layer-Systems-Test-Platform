@@ -12,6 +12,7 @@ python -m pytest                     # all automated tests
 python -m pytest --cov=crosslayer/core --cov-report=term-missing   # same, with a coverage report
 crosslayer lint experiments/reference/suite.yaml --strict
 crosslayer test-contracts crosslayer/integrations/sensor_pipeline/contract_tests.yaml --require-coverage
+# add --junit runs/contract-tests.xml to feed a CI test report
 crosslayer suite experiments/reference/suite.yaml --out runs
 # With Icarus Verilog (iverilog and vvp) installed:
 crosslayer test-contracts crosslayer/integrations/rv32i/contract_tests.yaml --require-coverage
@@ -29,13 +30,15 @@ CI runs all of them on every push: ruff and mypy in the lint job, a coverage rep
 | Expressions | `test_expressions.py` | Unsafe code is rejected at load; missing data is "unresolved", not a crash; seeded random expressions raise only the documented errors |
 | Rules | `test_rules.py` | Each rule kind gives PASS and FAIL on hand-built traces, including edge cases |
 | Contracts | `test_contracts.py`, `test_loader_errors.py` | Loader errors name the field (one parametrized table); preconditions, evidence gating, verdict rules |
+| Experiment config | `test_experiment_config_errors.py` | Every `parse_experiment` error names its key (one parametrized table) |
 | Adapters | `test_adapters.py`, `test_registry.py` | Declared capabilities match the code; plugin discovery works; unknown names, duplicate entry points and bad references fail clearly |
 | Processes | `test_process.py` | Timeouts kill the whole process tree |
 | Environment | `test_environment.py` | Captured version, Python and platform fields; git revision and dirty flag, only at the repository root |
 | Runner and bundles | `test_runner.py` | Complete bundles, tamper detection, exact replay, config errors leave no bundle |
 | Flaky contracts | `test_flaky.py` | Disagreeing repeats, counts and flips, config-hash and per-seed grouping, `--min-runs`, `--fail-on-flaky` |
-| Dashboard | `test_dashboard.py` | Per-day health, latest-run owner grouping, localization scoring, escaping, no scripts or URLs, byte-for-byte determinism, CLI errors |
+| Dashboard | `test_dashboard.py` | Per-day health, latest-run owner grouping, localization scoring, escaping, no scripts or URLs, byte-for-byte determinism, the JSON document matching the page, empty index, CLI errors |
 | Regressions | `test_regressions.py` | Flips, newly failing contracts, timing and first-violation shifts against tolerances, first-appearance links, per-seed series, CLI exit codes |
+| Watch mode | `test_watch.py` (loop, injected clock), `tests/test_run_watch.py` (real runs, scripted edits) | An edit triggers one re-run, none triggers none; a broken edit then a fix recovers; Ctrl-C returns the last code |
 | Run index | `test_run_index.py` | Rows match the bundles; re-adding is a no-op; filters and ordering; a bad bundle adds nothing; foreign or newer databases are refused |
 | Tooling | `test_contract_testing.py`, `test_lint.py`, `test_schemas.py`, `test_suite.py`, `test_versioning.py` | Each Phase 2 tool; schemas never stricter than the loaders |
 | Architecture | `test_import_boundary.py` | The core never imports an integration or a non-approved library |

@@ -111,6 +111,7 @@ timestamp:
 clock: {source: server host wall clock, sync: none, resolution_ms: 1}
 derived_correlation: [ngap_ue]        # optional ids produced by parameters.joins
 skip: ['^#']                        # lines dropped silently (counted)
+continuation: '^\s'                 # optional: matching lines extend the previous record
 unmatched: diagnostic               # or: ignore
 rules:                              # first match wins
   - name: replied
@@ -130,6 +131,25 @@ rules:                              # first match wins
 * `hex` and `int` correlation ids are stored in decimal, so `0x1F` and `31` join.
 * An optional group that does not take part in a match leaves its attribute out.
 * Unknown keys, bad regexes, bad names and bad types are config errors that name the field.
+
+## Multi-line records
+
+With `continuation: <regex>` in the profile, every line that matches it belongs
+to the record before it (a stack trace, a wrapped message). Rules still match
+the first line only. The record becomes one event numbered by its first line,
+with two extra attributes when it has continuation lines:
+
+| Attribute | Value |
+|---|---|
+| `log.lines` | Lines the record spans, first line included |
+| `log.continuation` | The continuation lines, without line endings, joined by `\n` |
+
+A continuation line is tested after `skip` and before the rules, so write the
+regex narrowly. A blank line, a skipped line, or a line that is not UTF-8 ends
+the record. A continuation line with no open record is unmatched (a diagnostic,
+or silent with `unmatched: ignore`). The continuation lines of a record that
+failed to convert are counted under `continuation` in the source's stats and
+add no further diagnostic.
 
 ## Events
 
@@ -152,6 +172,7 @@ Nothing crashes. `normalization.json` counts each case per source.
 | Line | Result |
 |---|---|
 | Blank | Counted as `blank` |
+| Matches `continuation` | Folded into the previous record, counted as `continuation` |
 | Matches a `skip` regex | Counted as `skipped` |
 | No rule matches | Diagnostic, or counted as `unmatched` with `unmatched: ignore` |
 | A value or timestamp does not convert | Diagnostic naming the rule and field |
@@ -169,7 +190,7 @@ last check runs at `collect`.
 
 ## Limits
 
-* One event per line; no multi-line records.
+* A rule matches one line; a multi-line record is folded in by `continuation`, not matched as a whole.
 * Microsecond resolution (`%f`).
 * Fixed UTC offsets: a capture that crosses a daylight-saving change must be split.
 * Clock offsets are constant per source; no drift correction.

@@ -187,8 +187,43 @@ def analyze(runs: Sequence[dict[str, Any]], tolerances: Tolerances | None = None
     return reports
 
 
-def has_regression(reports: Sequence[SeriesReport]) -> bool:
-    return any(f.severity == "regression" for r in reports for f in r.findings)
+KINDS = ("verdict", "contract", "timing", "first_violation")
+
+
+def parse_kinds(text: str) -> tuple[str, ...]:
+    """``KIND[,KIND...]`` as a tuple of valid, distinct kinds; a bad name is a ConfigError listing the valid ones."""
+    kinds: list[str] = []
+    for part in text.split(","):
+        kind = part.strip()
+        if kind not in KINDS:
+            raise ConfigError(f"unknown regression kind {kind!r}; valid kinds: {', '.join(KINDS)}")
+        if kind not in kinds:
+            kinds.append(kind)
+    return tuple(kinds)
+
+
+def failing_findings(reports: Sequence[SeriesReport], kinds: Sequence[str] | None = None) -> list[Finding]:
+    """The findings that fail the command.
+
+    Without ``kinds``: every ``regression`` finding. With ``kinds``: only
+    findings of those kinds; ``verdict`` and ``contract`` still need the
+    ``regression`` class (a recovery never fails), while naming ``timing`` or
+    ``first_violation`` opts those ``change`` findings in.
+    """
+    out: list[Finding] = []
+    for r in reports:
+        for f in r.findings:
+            if kinds is None:
+                counts = f.severity == "regression"
+            else:
+                counts = f.kind in kinds and (f.severity == "regression" or f.kind in ("timing", "first_violation"))
+            if counts:
+                out.append(f)
+    return out
+
+
+def has_regression(reports: Sequence[SeriesReport], kinds: Sequence[str] | None = None) -> bool:
+    return bool(failing_findings(reports, kinds))
 
 
 def render(reports: Sequence[SeriesReport]) -> str:
