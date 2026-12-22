@@ -230,4 +230,4 @@ def test_a_run_whose_contract_differs_from_the_approved_one_says_so(live, bundle
             live.api("POST", f"/proposals/{made.json['id']}/approve", leads[team])
         run = live.api("GET", f"/runs/{bundles['pass'].name}", "vera").json
         assert [c["contract_id"] for c in run["contracts"] if c["differs_from_approved"]] == differs
-        assert ("not the approved ones" in live.browser("vera").get(f"/runs/{bundles['pass'].name}").text) == bool(differs)
+        assert ("Differs from the approved contract" in live.browser("vera").get(f"/runs/{bundles['pass'].name}").text) == bool(differs)

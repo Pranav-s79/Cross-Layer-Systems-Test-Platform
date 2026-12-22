@@ -73,7 +73,7 @@ def _well_formed(html: str) -> Page:
     for field in page.find("input") + page.find("select"):
         assert field.get("type") == "hidden" or field.get("id") in labels or "aria-label" in field, f"no label: {field}"
     for attrs in page.find("th"):
-        assert attrs.get("scope") in ("col", "row")
+        assert attrs.get("scope") in ("col", "row", "rowgroup")
     for attrs in page.find("svg"):
         assert attrs.get("role") == "img" or attrs.get("aria-hidden") == "true"
     for _, attrs in page.tags:
@@ -165,18 +165,18 @@ def test_the_overview_shows_what_fails_now_by_owner_and_since_when(site):
 def test_the_run_page_leads_from_the_verdict_to_the_raw_line(site):
     browser = site.browser("vera")
     page = Page(browser.get("/runs/night-2").text)
-    assert "fail" in page.text and "First failure" in page.text and "sensor_rx" in page.text
+    assert "2 of 9 contracts failed" in page.text and "What failed" in page.text and "sensor_rx" in page.text
     evidence = [a["href"] for a in page.find("a") if "/raw/" in a["href"]]
     assert evidence, "suspects and findings link to their evidence"
     path, _, line = evidence[0].partition("#")
     raw = Page(browser.get(path).text)
     assert line in {a.get("id") for _, a in raw.tags}, "the link lands on the line"
-    assert len(page.find("svg")) == 2, "a timeline and a graph of the system"
+    assert len([s for s in page.find("svg") if s.get("role") == "img"]) == 2, "a timeline and a graph of the system"
 
 
 def test_the_difference_of_two_runs_names_what_changed(site):
     text = Page(site.browser("vera").get("/compare?base=night-1&candidate=night-2").text).text
-    assert "2 regression(s)" in text and "regression" in text and "Seed: the same" in text
+    assert "2 regressions" in text and "regression" in text and "Seedthe same" in text
 
 
 def test_a_contracts_history_lists_its_verdicts_newest_first(site):

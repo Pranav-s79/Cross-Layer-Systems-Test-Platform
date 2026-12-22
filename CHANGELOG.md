@@ -5,6 +5,11 @@ All notable changes are recorded here, in the
 
 ## [Unreleased]
 
+- Add `crosslayer serve`: one place for the runs of several teams, with web pages and an API, tokens with roles and teams, and an audit log (`docs/service.md`). It uses only the standard library.
+- Add `crosslayer push`, `crosslayer token` and `crosslayer audit verify` for that service.
+- Add a contract registry: `crosslayer contracts propose` and `contracts pull`; a proposal becomes active when every affected owner approves it, never its author.
+- The service tells a contract's owner once by signed webhook when it starts to fail, and once when it recovers.
+- Refuse references to raw evidence that point outside the bundle.
 - Add `crosslayer kpi`: compares the measured values (latencies, rates, counts) of an experiment's newest build with an older one by a rank test, corrected for the number of KPIs; exit 1 on a regression, 2 when there are too few runs to judge. It names the first build that got worse.
 - Add `crosslayer triage`: groups failing runs that started to fail the same way, with the reason, owner, first and last run. A group is a shared symptom, not a proven common fault; error rates are in `docs/triage.md`.
 - Add `CROSSLAYER_BUILD`: names the build under test. It is recorded in the bundle and the run index; `crosslayer history --owner TEAM` lists the failures of one team's contracts.
