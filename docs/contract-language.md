@@ -136,8 +136,13 @@ attribute: pipeline.latency_us
 aggregate: p99          # max min mean sum count p50 p90 p95 p99
 op: "<="                # < <= > >= == !=
 value: 3000
-min_samples: 20
+min_samples: 20         # default 1, except for count
 ```
+With `aggregate: count`, `min_samples` applies only when it is given: zero
+matching events can be the goal (`op: "=="`, `value: 0`), so without it a count
+of zero is judged like any other. Given, fewer events are INCONCLUSIVE, unless
+the count already breaks an upper bound.
+
 Percentiles use **nearest rank**, so the result is a real sample. If some
 events lack the attribute, a pass becomes INCONCLUSIVE; a fail stands only
 when missing samples couldn't change it (`max` vs an upper bound, `min` vs a

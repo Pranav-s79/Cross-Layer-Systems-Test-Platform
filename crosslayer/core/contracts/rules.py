@@ -6,6 +6,7 @@
 | response      | every trigger is followed by a response (optionally in time)  |
 | transitions   | per-entity state changes follow an allowed state machine      |
 | threshold     | an aggregate (max, mean, p99...) of an attribute is in bounds |
+| coverage      | every listed value of an attribute is observed                |
 | invariant     | an expression holds for every matching event                  |
 | successive    | an expression holds between consecutive matching events       |
 
@@ -13,10 +14,12 @@ A rule is a state machine: ``start()`` returns a state that is fed the trace one
 event at a time, so a trace of any length needs only what the rule must remember
 (docs/streaming.md lists what that is per kind).
 
-Every rule except ``count`` has a minimum-observations knob (``min_triggers``,
-``min_events``, ``min_samples``, ``min_matches``, ``min_pairs``) defaulting to
-1. With zero observations a rule is INCONCLUSIVE, never a vacuous PASS. A
-violation that is already certain stays a FAIL below the minimum.
+Every rule except ``count`` and ``coverage`` has a minimum-observations knob
+(``min_triggers``, ``min_events``, ``min_samples``, ``min_matches``,
+``min_pairs``) defaulting to 1. With zero observations a rule is INCONCLUSIVE,
+never a vacuous PASS; only ``count``, and ``threshold`` over ``count`` without
+``min_samples``, judge an observed zero. A violation that is already certain
+stays a FAIL below the minimum.
 """
 
 from __future__ import annotations
@@ -766,7 +769,8 @@ class ThresholdRule(Rule):
             aggregate=aggregate,
             op=op,
             value=value,
-            min_samples=_int(raw, "min_samples", location, 1) or 0,
+            # A count of zero can be the goal ("no errors"), so only an explicit minimum applies.
+            min_samples=_int(raw, "min_samples", location, 0 if aggregate == "count" else 1) or 0,
         )
 
     def start(self) -> RuleState:
@@ -811,12 +815,15 @@ class _TallyState(RuleState):
         return f
 
     def finish(self, end_ns: int | None) -> RuleOutcome:
+        stats = {"observed": self.n, "samples": self.n}
+        if self.n < self.rule.min_samples and not self.found.violations:
+            return _insufficient(self.n, self.rule.min_samples, "matching events", stats)
         self.found = self._judge()
         return RuleOutcome(
             verdict=self.found.verdict(),
             summary=f"count = {self.n:g} (expected {self.rule.expected})",
             findings=self.found.findings,
-            stats={"observed": self.n, "samples": self.n},
+            stats=stats,
         )
 
 

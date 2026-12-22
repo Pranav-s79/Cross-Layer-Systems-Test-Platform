@@ -490,3 +490,20 @@ def test_too_few_observations_hide_no_violation_and_prove_no_pass(kind):
     assert [f.kind for f in out.findings] == [FindingKind.VIOLATION] and out.findings[0].evidence
     out = rule(**raw).evaluate(healthy)
     assert out.verdict is Verdict.INCONCLUSIVE and "need >= 10" in out.summary
+
+
+def test_a_count_threshold_honours_an_explicit_min_samples():
+    raw = dict(kind="threshold", select={"event_type": "x.y"}, aggregate="count", op="<=", value=3)
+    few, many = [ev("x.y", t) for t in range(2)], [ev("x.y", t) for t in range(4)]
+    out = rule(**raw, min_samples=3).evaluate(few)
+    assert out.verdict is Verdict.INCONCLUSIVE and "only 2 matching events" in out.summary
+    assert rule(**raw, min_samples=1).evaluate([]).verdict is Verdict.INCONCLUSIVE
+    assert rule(**raw, min_samples=2).evaluate(few).verdict is Verdict.PASS
+    out = rule(**raw, min_samples=9).evaluate(many)  # no further event can undo a broken maximum
+    assert out.verdict is Verdict.FAIL and out.findings
+
+
+def test_a_count_threshold_without_min_samples_accepts_zero_events():
+    raw = dict(kind="threshold", select={"event_type": "x.error"}, aggregate="count", op="==", value=0)
+    assert rule(**raw).evaluate([ev("x.y", 0)]).verdict is Verdict.PASS
+    assert rule(**raw).evaluate([ev("x.error", 0)]).verdict is Verdict.FAIL
