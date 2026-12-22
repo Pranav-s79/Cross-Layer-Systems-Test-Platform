@@ -87,7 +87,10 @@ def zipped(bundle: Path, extra: dict[str, bytes] | None = None) -> bytes:
             if file.is_file() and "work" not in file.relative_to(bundle).parts:
                 zf.write(file, f"{bundle.name}/{file.relative_to(bundle).as_posix()}")
         for name, data in (extra or {}).items():
-            zf.writestr(name, data)
+            info = zipfile.ZipInfo("placeholder")
+            info.filename = name  # set afterwards: on Windows the constructor would turn a backslash into a slash
+            info.compress_type = zipfile.ZIP_DEFLATED
+            zf.writestr(info, data)
     return path.read_bytes()
 
 
