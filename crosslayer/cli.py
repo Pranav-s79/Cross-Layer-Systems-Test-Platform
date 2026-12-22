@@ -60,6 +60,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Sequence
 
+from crosslayer.commands import register_all
 from crosslayer.core.adapters.conformance import check_adapter_conformance
 from crosslayer.core.adapters.registry import available_adapters, load_adapter
 from crosslayer.core.artifacts.export import ArchiveVerificationError, export_bundle, verify_archive
@@ -1763,6 +1764,7 @@ def build_parser() -> argparse.ArgumentParser:
     dashboard.add_argument("--json", action="store_true",
                            help="also print the dashboard's data as JSON to stdout (the page is still written)")
     dashboard.set_defaults(func=_cmd_dashboard)
+    register_all(sub)
     return parser
 
 
