@@ -250,7 +250,7 @@ def lint_contracts(
         if c.severity is Criticality.CRITICAL and c.on_fail is FailurePolicy.WARN:
             findings.append(LintFinding("CL002", LintLevel.WARNING, c.id,
                                         "severity is critical but on_fail is warn, so a failure cannot fail the run",
-                                        "set 'on_fail: fail', or lower 'severity' if it should only warn"))
+                                        "set 'on_fail: fail_run', or lower 'severity' if it should only warn"))
         findings += _lint_rule(c, timeout_s)
         if catalog is not None:
             findings += _lint_catalog(c, catalog)

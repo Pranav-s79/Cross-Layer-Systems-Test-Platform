@@ -66,7 +66,10 @@ precondition, and required evidence. Evaluation order:
 3. Required evidence missing → **INCONCLUSIVE** (the rule's opinion is kept as `rule_verdict`)
 4. Otherwise the rule's verdict
 
-With zero observations, rules give INCONCLUSIVE, never a vacuous PASS. See
+With zero observations, rules give INCONCLUSIVE, not PASS. Two exceptions are
+written into the contract: `count` with only a `max`, which says that something
+never happens, and `min_triggers: 0`. Give these an `evidence` selector, or they
+also pass on an empty log. See
 [contract-language.md](contract-language.md).
 
 **Diagnosis (planned).** The inputs exist: contracts name their boundary,

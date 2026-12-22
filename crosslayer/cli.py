@@ -17,7 +17,7 @@
     crosslayer adapters [--json] [--check]
     crosslayer check FILE... [--json] validate contract or experiment files
     crosslayer contracts show ID FILE... [--json]   one contract's resolved definition, file and line
-    crosslayer contracts unused BUNDLE FILE... [--json]  contracts that selected no event (exit 1 if any)
+    crosslayer contracts unused BUNDLE FILE... [--json]  contracts with nothing to check (exit 1 if any)
     crosslayer test-contracts FILE... run contract tests (known-good / known-bad traces); --json, --junit PATH
     crosslayer lint FILE...           static checks; --adapter for catalog checks, --strict, --json
     crosslayer schema [NAME]          JSON Schemas for editors (--write DIR)
@@ -65,7 +65,7 @@ import os
 import sys
 import time
 from pathlib import Path
-from typing import Any, Callable, Sequence
+from typing import Any, Callable, NoReturn, Sequence
 
 from crosslayer.commands import register_all
 from crosslayer.commands.kpi import owner_history
@@ -781,7 +781,7 @@ def _cmd_contracts_show(args: argparse.Namespace) -> int:
 
 
 def _cmd_contracts_unused(args: argparse.Namespace) -> int:
-    """``contracts unused BUNDLE FILE...``: contracts whose rule selected no event in the bundle."""
+    """``contracts unused BUNDLE FILE...``: contracts that had nothing to check in the bundle."""
     load_manifest(args.bundle)
     events_path = args.bundle / "normalized_events.jsonl"
     try:
@@ -807,9 +807,9 @@ def _cmd_contracts_unused(args: argparse.Namespace) -> int:
         print(json.dumps({"bundle": str(args.bundle), "events": len(events), "checked": len(entries),
                           "unused": unused, "contracts": entries}, indent=2))
     elif not unused:
-        print(f"all {len(entries)} contracts selected events ({len(events)} in the bundle)")
+        print(f"all {len(entries)} contracts had something to check ({len(events)} events in the bundle)")
     else:
-        print(f"{len(unused)} of {len(entries)} contracts selected no event ({len(events)} in the bundle)")
+        print(f"{len(unused)} of {len(entries)} contracts had nothing to check ({len(events)} events in the bundle)")
         for e in unused:
             where = f"{e['file']}:{e['line']}" if e["line"] else e["file"]
             print(f"  {e['id']}  owner {e['owner']}  {where}")
@@ -1467,8 +1467,16 @@ def _installed_version() -> str:
         return "unknown"
 
 
+class _Parser(argparse.ArgumentParser):
+    """A mistyped option is a config error. argparse's own exit code, 2, would tell CI that a run was inconclusive."""
+
+    def error(self, message: str) -> NoReturn:
+        self.print_usage(sys.stderr)
+        self.exit(EXIT_CONFIG_ERROR, f"{self.prog}: error: {message}\n")
+
+
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="crosslayer", description="Cross-stack verification platform")
+    parser: argparse.ArgumentParser = _Parser(prog="crosslayer", description="Cross-stack verification platform")
     parser.add_argument("--version", action="version", version=f"crosslayer {_installed_version()}")
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -1621,7 +1629,7 @@ def build_parser() -> argparse.ArgumentParser:
     cshow.add_argument("--json", action="store_true", help="print one JSON document instead of text")
     cshow.set_defaults(func=_cmd_contracts_show)
     cunused = contracts_sub.add_parser(
-        "unused", help="contracts whose rule selected no event in a bundle (they pass vacuously); exit 1 if any")
+        "unused", help="contracts that had nothing to check in a bundle; exit 1 if any")
     cunused.add_argument("bundle", type=Path)
     cunused.add_argument("files", type=Path, nargs="+")
     cunused.add_argument("--json", action="store_true", help="print one JSON document instead of text")

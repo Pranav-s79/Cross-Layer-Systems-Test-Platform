@@ -105,13 +105,20 @@ class Comparison:
         }
 
 
+def _violations(result: dict[str, Any]) -> int:
+    """All violations. A bundle stores the first 50 findings of each kind, but the rule counted every one."""
+    stored = sum(1 for f in result.get("findings", []) if f.get("kind") == "violation")
+    counted = result.get("stats", {}).get("violations")
+    return counted if isinstance(counted, int) else stored
+
+
 def _contracts(bundle_dir: Path) -> dict[str, dict[str, Any]]:
     doc = load_json(bundle_dir, "contracts.json")
     return {
         item["result"]["contract_id"]: {
             "verdict": item["result"]["verdict"],
             "version": item["result"].get("version"),
-            "violations": sum(1 for f in item["result"].get("findings", []) if f.get("kind") == "violation"),
+            "violations": _violations(item["result"]),
             "definition": canonical_json(item.get("definition")),
         }
         for item in doc["contracts"]

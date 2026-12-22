@@ -23,7 +23,7 @@ plugs in from outside, and `test_import_boundary.py` keeps it that way.
 ## Rules for any extension
 
 - Validate early: bad config fails at load or `plan()`, before anything runs.
-- No vacuous passes: a rule with nothing to check is INCONCLUSIVE.
+- A rule with nothing to check is INCONCLUSIVE, unless the contract says that nothing is what it expects.
 - Every finding links to evidence (events and raw log lines).
 - No new runtime dependencies (the core uses only the standard library and PyYAML).
 

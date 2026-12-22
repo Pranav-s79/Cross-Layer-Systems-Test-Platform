@@ -1,4 +1,4 @@
-"""``crosslayer contracts unused``: contracts whose rule selected no event in a bundle."""
+"""``crosslayer contracts unused``: contracts that had nothing to check in a bundle."""
 
 from __future__ import annotations
 
@@ -51,7 +51,7 @@ def bundle(tmp_path_factory) -> Path:
 def test_exercised_contracts_exit_zero(bundle, capsys):
     capsys.readouterr()
     assert main(["contracts", "unused", str(bundle), str(PIPELINE_CONTRACTS)]) == 0
-    assert "all 9 contracts selected events" in capsys.readouterr().out
+    assert "all 9 contracts had something to check" in capsys.readouterr().out
 
 
 def test_unseen_event_type_is_listed(bundle, tmp_path, capsys):
@@ -60,7 +60,7 @@ def test_unseen_event_type_is_listed(bundle, tmp_path, capsys):
     capsys.readouterr()
     assert main(["contracts", "unused", str(bundle), str(ghost), str(PIPELINE_CONTRACTS)]) == 1
     out = capsys.readouterr().out
-    assert "2 of 11 contracts selected no event" in out
+    assert "2 of 11 contracts had nothing to check" in out
     assert f"demo.ghost_events  owner ghost-team  {ghost}:3" in out
     assert "demo.ghost_reply" in out and "pipeline.rx_accounted" not in out
 
@@ -97,6 +97,14 @@ def test_corrupt_events_file_exits_4(bundle, tmp_path, capsys):
     (broken / "normalized_events.jsonl").write_text("{not json\n", encoding="utf-8")
     assert main(["contracts", "unused", str(broken), str(PIPELINE_CONTRACTS)]) == 4
     assert "unreadable events" in capsys.readouterr().err
+
+
+def test_a_never_happens_contract_is_used_once_its_evidence_is_present(tmp_path):
+    doc = GHOST.split("  - id: demo.ghost_reply")[0].replace("    rule:\n", "    evidence: [{event_type: heartbeat}]\n    rule:\n")
+    path = tmp_path / "ghost.yaml"
+    path.write_text(doc, encoding="utf-8")
+    contracts = load_contracts_file(path)
+    assert [contract_usage(contracts, events)[0].unused for events in ([ev("heartbeat", 1)], [ev("other", 1)])] == [False, True]
 
 
 def test_contract_usage_counts_each_selector():
