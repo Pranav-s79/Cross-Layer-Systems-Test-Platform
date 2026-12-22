@@ -402,7 +402,7 @@ with a one-line reason and take the next one.
   modes, a fingerprint-only difference exits 0 under `verdict` and 1 under
   `any`, `--json` gains a `changed` boolean; document in `docs/tooling.md`.
 - ~~**`crosslayer run --set KEY=VALUE`.**~~ Already done (see the ticked `run --set key=value` item above).
-- [ ] **`crosslayer verify` on many bundles.** `verify` takes exactly one
+- [x] **`crosslayer verify` on many bundles.** `verify` takes exactly one
   bundle, so checking a suite output (100+ bundles in CI) needs a shell loop
   and loses the per-bundle result. Accept several bundle paths and
   directories (every bundle found under a directory, as `index add` does),

@@ -42,6 +42,11 @@ Every run writes `<output>/<run_id>/`, where
   unexpected files, each as `missing: PATH`, `modified: PATH` or `unexpected: PATH`.
   `--json` prints `intact` and `problems`. Exit 0 if intact, 1 if any problem, 4 if the
   bundle or its manifest cannot be read. It also accepts an exported `.zip` (below).
+* **Many bundles:** `crosslayer verify PATH... [--json]` takes several bundles, zips or directories (a directory
+  is searched for bundles as `index add` does; diagnosis follow-ups are skipped). It prints `ok`, `FAIL` (with the
+  problems) or `error` per bundle and a total. `--json` prints `{"ok", "bundles": [{"bundle", "intact", "problems",
+  "error"}]}`. Exit 1 if any bundle has problems; 4 if any path or archive is unreadable, or a directory holds no
+  bundle (4 wins over 1). A single bundle or zip prints the output above.
 * **Export:** `crosslayer export <bundle> [--out FILE|DIR] [--no-verify] [--json]` writes `<run_id>.zip` beside the
   bundle: a `README.md` (verdict, config hash, top hypotheses, verify and replay commands) and the
   bundle under `<run_id>/`, without `work/`. It refuses a bundle that fails `verify`. Entries are

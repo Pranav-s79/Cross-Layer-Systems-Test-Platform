@@ -255,6 +255,9 @@ jobs:
 one report. Point a test-report action at it to show them in the pull request.
 (`runs/suite-<name>-<time>/junit.xml` has only one case per experiment.)
 
+To check that no bundle was altered before upload, add `crosslayer verify runs`: one
+line per bundle and a total, exit 1 on a tampered bundle (see [run bundles](run-bundle.md)).
+
 ## Fault localization
 
 ```sh
