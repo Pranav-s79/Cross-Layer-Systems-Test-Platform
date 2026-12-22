@@ -94,3 +94,99 @@ jobs:
 
 Make `merge` the required check. This workflow has not been run on GitHub; the
 commands in it have been run locally.
+
+## Job queue
+
+```sh
+crosslayer submit experiments/suite.yaml                  # queue it: .crosslayer/queue.sqlite
+crosslayer worker --resource bench --label iverilog       # start as many as you like; Ctrl+C to stop
+crosslayer jobs 1                                         # what is queued, running, done
+crosslayer jobs 1 --collect --out runs                    # a normal suite output, and its exit code
+```
+
+In CI, `crosslayer worker --drain` returns when nothing is left that it could run,
+so a script can submit, start workers, wait for them, and collect.
+
+| State | Meaning |
+|---|---|
+| `queued` | waiting for a worker, a dependency, or a resource |
+| `leased` | a worker has it, and the resources it needs |
+| `done` | it ran and its result was accepted, whatever the verdict |
+| `failed` | workers reported `--attempts` times that they could not run it |
+| `dead` | the last of `--attempts` workers vanished while running it |
+| `blocked` | something it depends on missed its expectation |
+| `skipped` | not run; the reason is given, for example a spent budget |
+
+`--collect` needs every job in one of the last five states (exit 2 before that).
+A `failed` or `dead` job is an ERROR in the output, and a job that a budget left
+out fails the suite, so an incomplete run is never green. The output works with
+`localize`, `index add`, `verify` and `merge`; `submit --shard I/N` and `merge`
+combine queues on several machines.
+
+### Leases
+
+* A worker renews its lease while the experiment runs. If it dies, another worker
+  gets the job when the lease ends: `--ttl` seconds (default 30) after the last sign
+  of life. `--attempts` (default 3) limits how often.
+* A result counts only if the lease is still valid. A late one is refused, its bundle
+  deleted, and the refusal recorded with the old lease (`jobs ID --json`). So a job is
+  never counted twice.
+* A worker is two processes. When the one you see is gone, the other kills its
+  simulator and exits, so a dead worker does not go on using a bench.
+* Ctrl+C finishes the current job and stops. A second one, or SIGTERM, hands the
+  job back at once, which does not use up an attempt.
+* A job still running after `(1 + retries) * (4 * timeout_s + 120)` seconds is taken
+  to hang: it is killed and counts as failed.
+
+### Resources and labels
+
+Two optional keys of a suite entry:
+
+```yaml
+  - id: over_the_air
+    path: over_the_air.yaml
+    resources: {bench: 1}      # occupied while it runs
+    labels: [linux]            # a worker must offer all of these
+```
+
+* `crosslayer worker --resource bench=2` says that this worker can use benches, and
+  that there are two **for all workers together**. Another number for the same
+  resource is an error; `crosslayer jobs --capacity bench=3` changes it.
+* A resource is taken with the lease and free when the lease ends, however it ends.
+* `labels` are only matched by the queue. Label an experiment that needs a tool not
+  every worker has: a worker without the tool would run it and report an ERROR.
+* `suite -j N` honours `resources` too: entries that share one take turns.
+
+### Budgets and priorities
+
+| Option of `submit` | Effect |
+|---|---|
+| `--priority N` | higher goes first, across all submissions; running jobs are not interrupted |
+| `--max-jobs N` | starts at most N experiments; retries of those are free |
+| `--max-seconds S` | starts nothing more once S seconds of worker time are used, so running jobs may exceed it |
+
+### Files
+
+Contracts and parameters are copied into the queue at submission. Other files
+(designs, firmware) are read when the job runs. If an `inputs` file or an adapter's
+contracts changed in between, the job fails instead of testing something else; other
+files are not compared. `submit --pack DIR` stores a copy of `DIR` in the queue and
+runs from that, so you can go on editing.
+
+Bundles wait in `<queue file>.store` until you collect them, and packed files are
+unpacked there. Nothing deletes the store or the queue; remove both together when you
+are done. `replay` of a run from a pack needs the store.
+
+### Limits
+
+* **One machine per queue file.** SQLite's WAL mode does not work on a network drive.
+  Use shards between machines. `JobQueue` takes and returns plain JSON and checks its
+  arguments, so that a server can offer the same calls over HTTP; there is none yet.
+* **Submitting is running code.** An experiment names an adapter to import and
+  programs to start. Let only people into the queue who may do that on the workers.
+* The queue cannot tell a suspended worker from a dead one. If it wakes after its
+  lease ended, it and the next worker can both use the bench until its next
+  heartbeat, a third of `--ttl` later.
+* Leases use the system clock. Setting it forward ends them early.
+* A job that needs several of a resource can wait long behind jobs that need one.
+* Mutation campaigns use shards, not the queue.

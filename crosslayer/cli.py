@@ -14,6 +14,12 @@
                                       inject many small faults; how many does the battery catch?
     crosslayer merge DIR... [--out DIR] [--min-score R] [--junit PATH] [--summary-json PATH] [--summary-md PATH] [--json]
                                       one result from the outputs of every --shard; a missing one is an error
+    crosslayer submit SUITE [--queue FILE] [--priority N] [--attempts N] [--max-jobs N] [--max-seconds S] [--pack DIR] [--json]
+                                      queue a suite for workers; also --only, --since-ref, --shard, --retries, --fail-on, --waivers
+    crosslayer worker [--queue FILE] [--name NAME] [--label L]... [--resource NAME[=N]]... [--ttl S] [--drain]
+                                      run queued experiments until Ctrl+C; --drain stops when nothing is left
+    crosslayer jobs [ID [--collect [--out DIR]]] [--queue FILE] [--capacity NAME=N] [--json]
+                                      what is queued, running and done; --collect writes a normal suite output
     crosslayer metrics BUNDLE | --index [DB] [--out FILE]   verdicts and numbers as Prometheus text exposition
     crosslayer compare BASELINE_BUNDLE CANDIDATE_BUNDLE [--json] [--explain] [--fail-on-change[=verdict|any]]
     crosslayer adapters [--json] [--check]
