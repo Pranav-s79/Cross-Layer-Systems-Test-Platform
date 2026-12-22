@@ -48,6 +48,8 @@ from crosslayer.core.verdict import Verdict
 
 RULE_TYPES: dict[str, type[Rule]] = {}
 _T = TypeVar("_T")
+_EVIDENCE = operator.attrgetter(*EvidenceRef.__annotations__)
+"""The fields of an ``EvidenceRef`` of an event, in its argument order."""
 
 
 def register_rule(cls: type[Rule]) -> type[Rule]:
@@ -617,14 +619,15 @@ class TransitionsRule(Rule):
 
 
 class _TransitionsState(RuleState):
-    """Holds the last event of every entity. An entity in a final state stays
-    too: any later event of it is a transition to judge against that state."""
+    """Holds the last state of every entity and the evidence for it. An entity in
+    a final state stays too: any later event of it is judged against that state."""
 
     def __init__(self, rule: TransitionsRule) -> None:
         super().__init__()
         self.rule = rule
         self.matches = rule.select.matches
-        self.last: dict[str, tuple[NormalizedEvent, str]] = {}
+        # Evidence as a bare tuple: a third of the memory of the event, times every entity.
+        self.last: dict[str, tuple[tuple[Any, ...], str]] = {}
         self.events = self.transitions = 0
 
     def _label(self, group: str) -> str:
@@ -646,15 +649,15 @@ class _TransitionsState(RuleState):
             return
 
         previous = self.last.get(group)
-        self.last[group] = (event, state)
+        self.last[group] = (_EVIDENCE(event), state)
         if previous is not None and state in rule.known_states:
             self.transitions += 1
-            prev_event, prev_state = previous
+            evidence, prev_state = previous
             repeat_ok = rule.allow_repeat and state == prev_state
             if not repeat_ok and state not in rule.allowed.get(prev_state, frozenset()):
                 self.found.violation(
                     f"{self._label(group)}: illegal transition '{prev_state}' -> '{state}'",
-                    [prev_event, event],
+                    [EvidenceRef(*evidence), event],
                     from_state=prev_state,
                     to_state=state,
                 )
@@ -670,11 +673,11 @@ class _TransitionsState(RuleState):
     def finish(self, end_ns: int | None) -> RuleOutcome:
         rule, f = self.rule, self.found
         if rule.final is not None:
-            for group, (last_event, last_state) in self.last.items():
+            for group, (evidence, last_state) in self.last.items():
                 if last_state not in rule.final:
                     f.violation(
                         f"{self._label(group)}: ends in '{last_state}', expected one of {sorted(rule.final)}",
-                        [last_event],
+                        [EvidenceRef(*evidence)],
                         state=last_state,
                     )
 

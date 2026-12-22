@@ -41,7 +41,7 @@ class FindingKind(StrEnum):
     """Could not decide: data missing or observation ended too early."""
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class EvidenceRef:
     """A pointer from a finding back to the event (and raw log line) behind it."""
 

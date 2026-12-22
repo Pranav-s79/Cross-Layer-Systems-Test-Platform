@@ -46,6 +46,9 @@ class Selector:
     attributes: tuple[tuple[str, Any], ...] = ()
     where: Expression | None = None
 
+    def accepts_type(self, event_type: str) -> bool:
+        return not self.event_types or _any_pattern(self.event_types, event_type)
+
     def matches(self, event: NormalizedEvent) -> bool:
         if self.event_types and not _any_pattern(self.event_types, event.event_type):
             return False
