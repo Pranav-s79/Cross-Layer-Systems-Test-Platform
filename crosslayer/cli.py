@@ -1,7 +1,7 @@
 """Command-line entry point.
 
-    crosslayer run EXPERIMENT [--out DIR] [--seed N] [--fail-on SEVERITY] [--json | --watch]
-    crosslayer suite SUITE [--out DIR] [--fail-fast] [--retries N] [--fail-on SEVERITY] [--only ID[,ID...] | --since-ref REF] [--junit PATH] [--summary-json PATH] [--summary-md PATH] [-j N]
+    crosslayer run EXPERIMENT [--out DIR] [--seed N] [--fail-on SEVERITY] [--waivers FILE] [--json | --watch]
+    crosslayer suite SUITE [--out DIR] [--fail-fast] [--retries N] [--fail-on SEVERITY] [--waivers FILE] [--only ID[,ID...] | --since-ref REF] [--junit PATH] [--summary-json PATH] [--summary-md PATH] [-j N]
                                       experiments in dependency order, with expected verdicts
     crosslayer suite SUITE --list [--only ID[,ID...] | --since-ref REF] [--json]   print the plan, run nothing
     crosslayer replay BUNDLE [--out DIR] [--json]   re-run a bundle's configuration and compare hashes
@@ -41,7 +41,7 @@
     crosslayer regressions [--db FILE] [--experiment N] [--timing-tolerance R] [--min-seconds S]
                            [--violation-tolerance R] [--kind K[,K]] [--json]
                                       latest run vs earlier runs, per experiment and seed
-    crosslayer flaky [--db FILE] [--experiment N] [--min-runs N] [--fail-on-flaky] [--json]
+    crosslayer flaky [--db FILE] [--experiment N] [--min-runs N] [--fail-on-flaky] [--json | --suggest-waivers]
                                       contracts whose verdict differs between runs of one configuration
     crosslayer dashboard [--db FILE] [--out FILE] [--experiment N] [--title T] [--json]
                                       one self-contained HTML page from the index
@@ -53,10 +53,12 @@ from __future__ import annotations
 
 import argparse
 import csv
+import datetime as dt
 import json
 import os
 import sys
 import time
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Sequence
 
@@ -69,7 +71,14 @@ from crosslayer.core.artifacts.contract_detail import contract_detail, render_co
 from crosslayer.core.artifacts.diagnosis_trail import diagnosis_trail, render_diagnosis_trail
 from crosslayer.core.artifacts.metrics import render_index_metrics, render_metrics, write_metrics
 from crosslayer.core.artifacts.first_failure import first_failure, render_first_failure
-from crosslayer.core.contracts.evaluator import verdict_at_threshold
+from crosslayer.core.contracts.waivers import (
+    Judgement,
+    Waiver,
+    judge,
+    load_waivers,
+    waiver_messages,
+    waiver_state,
+)
 from crosslayer.core.contracts.loader import contract_lines, load_contracts_file, read_document
 from crosslayer.core.contracts.model import Criticality, FindingKind
 from crosslayer.core.contracts.lint import LintLevel
@@ -118,6 +127,7 @@ from crosslayer.core.results import (
     render_dashboard_data,
     render_flaky,
     repeated_series,
+    suggest_waivers,
 )
 from crosslayer.core.orchestrator.watch import POLL_SECONDS, WatchRun, watch
 from crosslayer.core.schemas import SCHEMAS
@@ -125,7 +135,31 @@ from crosslayer.scaffold import create_adapter_project
 from crosslayer.core.verdict import EXIT_CODES, EXIT_CONFIG_ERROR, Verdict
 
 
-def _run_document(result: RunResult, exit_verdict: Verdict) -> dict[str, Any]:
+@dataclass(frozen=True)
+class _Exit:
+    """How a run is judged for its exit code: ``--fail-on`` and ``--waivers`` change it, never the bundle."""
+    judgement: Judgement
+    waivers: list[tuple[Waiver, str]]
+
+    @property
+    def code(self) -> int:
+        code = EXIT_CODES[self.judgement.verdict]
+        return code or int(any(state == "expired" for _, state in self.waivers))
+
+
+def _judge_run(result: RunResult, args: argparse.Namespace) -> _Exit:
+    given = load_waivers(args.waivers) if args.waivers else ()
+    today = dt.datetime.now(dt.timezone.utc).date()
+    name = result.manifest["experiment"]["name"]
+    judgement = judge([r.to_dict() for r in result.results], result.verdict, name,
+                      [w for w in given if not w.expired(today)], args.fail_on)
+    judged = [(r.contract.id, name) for r in result.results]
+    return _Exit(judgement, [(w, waiver_state(
+        w, expired=w.expired(today), uses=judgement.applied, over=judgement.exceeded, judged=judged, partial=True))
+        for w in given])
+
+
+def _run_document(result: RunResult, exit_: _Exit) -> dict[str, Any]:
     """The ``run --json`` document: identity, verdict, per-contract results, top hypothesis."""
     m = result.manifest
     contracts = []
@@ -148,7 +182,8 @@ def _run_document(result: RunResult, exit_verdict: Verdict) -> dict[str, Any]:
         "fingerprint": m["events"]["fingerprint"],
         "bundle": str(result.bundle_dir),
         "verdict": str(result.verdict),
-        "exit_verdict": str(exit_verdict),
+        "exit_verdict": str(exit_.judgement.verdict),
+        "waivers": [{**w.to_dict(), "state": state} for w, state in exit_.waivers],
         "faults": [f["name"] for f in m["faults"]],
         "errors": list(m["errors"]),
         "contracts": contracts,
@@ -185,16 +220,17 @@ def _cmd_run_watch(args: argparse.Namespace) -> int:
         if args.set:
             experiment = experiment.with_parameters(parse_overrides(args.set))
         result = ExperimentRunner(args.out).run(experiment)
-        verdict = result.verdict
-        if args.fail_on is not None and verdict is Verdict.FAIL:
-            verdict = verdict_at_threshold(
-                ((r.contract.severity, r.contract.on_fail, r.verdict) for r in result.results), args.fail_on)
+        exit_ = _judge_run(result, args)
         counts: dict[str, int] = {}
         for r in result.results:
             counts[str(r.verdict)] = counts.get(str(r.verdict), 0) + 1
         tally = ", ".join(f"{n} {v}" for v, n in sorted(counts.items())) or "no contracts"
         summary = f"run {result.run_id}  {result.verdict.upper()}  ({tally})  {result.bundle_dir}"
-        return WatchRun(EXIT_CODES[verdict], summary, {r.contract.id: str(r.verdict) for r in result.results})
+        for use in exit_.judgement.applied:
+            summary += f"\n  waived {use.waiver.describe()}"
+        for message in waiver_messages(exit_.waivers):
+            summary += f"\n  {message}"
+        return WatchRun(exit_.code, summary, {r.contract.id: str(r.verdict) for r in result.results})
 
     print(f"watching {args.experiment}; Ctrl-C to stop")
     return watch(run_once, lambda: _watched_files(loaded, args.experiment), wait=_poll_wait,
@@ -209,6 +245,8 @@ def _cmd_run(args: argparse.Namespace) -> int:
         experiment = experiment.with_seed(args.seed)
     if args.set:
         experiment = experiment.with_parameters(parse_overrides(args.set))
+    if args.waivers:
+        load_waivers(args.waivers)  # a mistake in it must not cost a run
     runner = ExperimentRunner(args.out)
     if args.dry_run and args.json:
         plan = runner.plan(experiment)
@@ -238,14 +276,12 @@ def _cmd_run(args: argparse.Namespace) -> int:
         return 0
     result = runner.run(experiment)
     m = result.manifest
-    verdict = result.verdict
-    if args.fail_on is not None and verdict is Verdict.FAIL:
-        verdict = verdict_at_threshold(
-            ((r.contract.severity, r.contract.on_fail, r.verdict) for r in result.results), args.fail_on)
+    exit_ = _judge_run(result, args)
+    verdict = exit_.judgement.verdict
 
     if args.json:
-        print(json.dumps(_run_document(result, verdict), indent=2))
-        return EXIT_CODES[verdict]
+        print(json.dumps(_run_document(result, exit_), indent=2))
+        return exit_.code
 
     print(f"run       {result.run_id}")
     print(f"verdict   {result.verdict.upper()}")
@@ -261,9 +297,16 @@ def _cmd_run(args: argparse.Namespace) -> int:
             print(f"  {r.verdict.upper():<12} {r.contract.id:<{width}}  {r.summary}")
         print()
     print(f"bundle    {result.bundle_dir}")
-    if verdict is not result.verdict:
-        print(f"fail-on   no failing contract is {args.fail_on} or worse; exiting as {verdict.upper()}")
-    return EXIT_CODES[verdict]
+    for use in exit_.judgement.applied:
+        print(f"waived    {use.waiver.describe()}: {use.violations} violations")
+    for message in waiver_messages(exit_.waivers):
+        print(message)
+    if verdict is not result.verdict and args.fail_on is not None:
+        print(f"fail-on   no {'other ' if exit_.judgement.applied else ''}failing contract is {args.fail_on} or worse; "
+              f"exiting as {verdict.upper()}")
+    elif verdict is not result.verdict:
+        print(f"waivers   every failing contract is waived; exiting as {verdict.upper()}")
+    return exit_.code
 
 
 def _cmd_replay(args: argparse.Namespace) -> int:
@@ -628,6 +671,8 @@ def _file_kind(doc: object) -> str:
             return "contract-tests"
         if "battery" in doc:
             return "mutation"
+        if "waivers" in doc:
+            return "waivers"
         if "seed" in doc or "adapter" in doc:
             return "experiment"
     return "contracts"
@@ -646,6 +691,8 @@ def _cmd_check(args: argparse.Namespace) -> int:
                 from crosslayer.core.mutation.campaign import load_campaign
 
                 detail = f"mutation campaign, {len(load_campaign(path).battery)} battery experiments"
+            elif kind == "waivers":
+                detail = f"{len(load_waivers(path))} waivers"
             elif kind == "contract-tests":
                 detail = f"contract tests, {len(load_contract_tests(path)[1])} cases"
             elif kind == "experiment":
@@ -1012,6 +1059,7 @@ def _cmd_suite(args: argparse.Namespace) -> int:
             detail += f" (after {len(r.attempts)} attempts)"
         if r.status == "skipped":
             detail = r.skip_reason or ""
+        detail += "".join(f"; waived {u.waiver.contract}" for u in r.waived) + (f"; {r.note}" if r.note else "")
         print(f"  {r.status.upper():<8} {r.entry.id:<24} expect {r.entry.expect.upper():<12} got {verdict:<12} {detail}")
 
     since = None
@@ -1019,7 +1067,8 @@ def _cmd_suite(args: argparse.Namespace) -> int:
         since = _select_changed(suite, args.since_ref)
         print(f"since     {args.since_ref}: {len(since.ids)} of {len(suite.entries)} experiments affected")
     started = time.monotonic()
-    outcome = SuiteRunner(args.out, jobs=args.jobs, fail_on=args.fail_on, retries=args.retries).run(
+    waivers = load_waivers(args.waivers) if args.waivers else ()
+    outcome = SuiteRunner(args.out, jobs=args.jobs, fail_on=args.fail_on, retries=args.retries, waivers=waivers).run(
         suite, on_result=show, fail_fast=args.fail_fast,
         only=[n for group in args.only for n in group] if args.only else None, since=since)
     if args.summary_json is not None:
@@ -1031,6 +1080,11 @@ def _cmd_suite(args: argparse.Namespace) -> int:
     if args.junit is not None:
         args.junit.parent.mkdir(parents=True, exist_ok=True)
         args.junit.write_text(render_suite_junit(outcome), encoding="utf-8", newline="\n")
+    for r in outcome.results:
+        for use in r.waived:
+            print(f"waived    {r.entry.id}: {use.waiver.describe()}: {use.violations} violations")
+    for message in waiver_messages(outcome.waivers):
+        print(message)
     print(f"result    {'PASSED' if outcome.passed else 'FAILED'}")
     print(f"output    {outcome.suite_dir}")
     if args.junit is not None:
@@ -1437,6 +1491,11 @@ def _cmd_flaky(args: argparse.Namespace) -> int:
         raise ConfigError("no runs in the index" + (f" for experiment {args.experiment!r}" if args.experiment else ""),
                           location=str(args.db))
     findings = find_flaky(runs, min_runs=args.min_runs)
+    if args.suggest_waivers:
+        if args.json:
+            raise ConfigError("--suggest-waivers prints YAML; it cannot be combined with --json")
+        print(suggest_waivers(findings, dt.datetime.now(dt.timezone.utc).date()), end="")
+        return 1 if findings and args.fail_on_flaky else 0
     checked = repeated_series(runs, min_runs=args.min_runs)
     if args.json:
         print(json.dumps({"flaky": bool(findings), "series_checked": checked,
@@ -1470,6 +1529,8 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--fail-on", type=_severity, metavar="SEVERITY",
                      help="exit non-zero for a FAIL only if a failing contract has this severity or worse "
                           "(minor, major, critical); lower failures still appear in the report")
+    run.add_argument("--waivers", type=Path, metavar="FILE",
+                     help="known failures that do not fail the command until they expire; the bundle still says FAIL")
     run.add_argument("--watch", action="store_true",
                      help="re-run into a new bundle whenever the experiment, its contract files or its inputs "
                           "change; Ctrl-C exits with the last run's code")
@@ -1492,6 +1553,9 @@ def build_parser() -> argparse.ArgumentParser:
     suite_p.add_argument("--fail-on", type=_severity, metavar="SEVERITY",
                          help="an experiment expected to PASS counts as met if every failing contract is "
                               "below this severity (minor, major, critical); fault experiments are unchanged")
+    suite_p.add_argument("--waivers", type=Path, metavar="FILE",
+                         help="known failures that do not count against an experiment expected to PASS until they "
+                              "expire; every report lists them, and an expired one fails the suite")
     suite_p.add_argument("--only", action="append", type=_id_list, metavar="ID[,ID...]",
                          help="run only these experiments and what they depend on (repeatable); a sweep id "
                               "selects every seed, 'id@3' one seed; the rest are reported as skipped")
@@ -1752,6 +1816,8 @@ def build_parser() -> argparse.ArgumentParser:
     flaky.add_argument("--min-runs", type=int, default=2, metavar="N",
                        help="repeats a configuration needs before it is checked (default: 2)")
     flaky.add_argument("--fail-on-flaky", action="store_true", help="exit 1 when any contract is flaky")
+    flaky.add_argument("--suggest-waivers", action="store_true",
+                       help="print a waiver file for the flaky contracts, for someone to review and approve")
     flaky.add_argument("--json", action="store_true", help="print one JSON document")
     flaky.set_defaults(func=_cmd_flaky)
 

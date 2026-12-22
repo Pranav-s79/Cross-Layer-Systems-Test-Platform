@@ -291,6 +291,8 @@ def suite_schema() -> dict[str, Any]:
             "path": {**_STR, "description": "Experiment file, relative to the suite"},
             "expect": {"enum": ["pass", "fail", "inconclusive", "skipped", "error"],
                        "description": "Verdict this experiment should produce (default pass)"},
+            "expect_contracts": {"type": "array", "items": _ID,
+                                 "description": "With expect: fail, contracts that must be among the FAILs"},
             "depends_on": _STR_OR_LIST,
             "seeds": _SEEDS,
         },
@@ -308,10 +310,39 @@ def suite_schema() -> dict[str, Any]:
     })
 
 
+def waivers_schema() -> dict[str, Any]:
+    waiver = {
+        "type": "object",
+        "additionalProperties": False,
+        "required": ["contract", "reason", "approver", "expires"],
+        "properties": {
+            "contract": {**_ID, "description": "The contract whose FAIL is known"},
+            "experiment": {**_STR, "description": "Shell pattern over experiment names (default: every experiment)"},
+            "reason": {**_STR, "description": "Why it fails, ideally with a ticket"},
+            "approver": {**_STR, "description": "Who accepted the risk"},
+            "expires": {"type": "string", "pattern": r"^\d{4}-\d{2}-\d{2}$",
+                        "description": "Last day it holds (UTC); after that it fails the command"},
+            "max_violations": {"type": "integer", "minimum": 1,
+                               "description": "More violations than this are a new problem and fail"},
+            "intermittent": {"type": "boolean", "description": "A flaky contract: no warning when it passes"},
+        },
+    }
+    return _document("waivers", "CrossLayer waivers", {
+        "type": "object",
+        "additionalProperties": False,
+        "required": ["schema_version", "waivers"],
+        "properties": {
+            "schema_version": {"const": 1},
+            "waivers": {"type": "array", "items": waiver},
+        },
+    })
+
+
 SCHEMAS: dict[str, Callable[[], dict[str, Any]]] = {
     "contracts": contracts_schema,
     "experiment": experiment_schema,
     "contract-tests": contract_tests_schema,
     "suite": suite_schema,
     "mutation": mutation_schema,
+    "waivers": waivers_schema,
 }

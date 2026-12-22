@@ -137,6 +137,10 @@ crosslayer suite experiments/reference/suite.yaml --out runs
 ```
 
 * An experiment **meets** its expectation when its verdict equals `expect`.
+* `expect_contracts: [ID, ...]` on an entry with `expect: fail` names contracts
+  that must be among the FAILs. Without it, any failure counts as detecting the
+  fault; with it, failing only an unrelated contract is a miss. An id the
+  experiment does not evaluate is a configuration error.
 * If a dependency isn't met, the experiment is **blocked** (transitively). A
   fault result means nothing if the baseline already fails.
 * Order is a topological sort; ties go to file order. Cycles are rejected
@@ -231,6 +235,49 @@ crosslayer suite experiments/reference/suite.yaml --out runs
 * Output: `runs/suite-<name>-<time>/` with `summary.json`, `report.md`,
   `junit.xml`, and each run's bundle. Exit 0 only if every experiment met its
   expectation.
+
+## Waivers
+
+A waiver file lists contract failures you know about and accept for a while, a
+flaky contract included.
+
+```yaml
+schema_version: 1
+waivers:
+  - contract: pipeline.latency_p99     # exact id
+    experiment: "sensor-*"             # optional shell pattern over experiment names
+    reason: "Slow DMA on rev B boards, FW-1234"
+    approver: "j.doe"
+    expires: 2027-01-31                # required; last day it holds (UTC)
+    max_violations: 3                  # optional bound
+    intermittent: true                 # optional: a flaky contract
+```
+
+```sh
+crosslayer suite SUITE --waivers waivers.yaml
+crosslayer run EXPERIMENT --waivers waivers.yaml
+crosslayer flaky --suggest-waivers > waivers.yaml   # from the run index; approvers left for you
+```
+
+A waiver changes the exit verdict and nothing else, like `--fail-on`: the
+contract still runs, and the bundle still says FAIL. The text output,
+`summary.json`, `report.md`, `--summary-json`, `--summary-md` and JUnit list
+every waiver with its state.
+
+| State | Meaning | Effect |
+|---|---|---|
+| `applied` | it excused at least one FAIL | the experiment counts as if that contract passed |
+| `exceeded` | more violations than `max_violations` | the failure counts |
+| `expired` | today is after `expires` | it excuses nothing, and the command fails even if all is well |
+| `unused` | nothing it covers failed | warning: remove it |
+| `idle` | expected to excuse nothing: an `intermittent` contract passed, or its experiments were not selected | none |
+
+* Only a FAIL is waived, never ERROR or INCONCLUSIVE. A second failing contract
+  still fails the experiment.
+* Waivers apply to suite entries that expect PASS. A contract waived in a
+  baseline proves nothing in the fault experiments that depend on it, so there
+  its FAIL does not count as detecting the fault.
+* An expired entry anywhere in the file fails the command.
 
 ## Using the suite in another repository's CI
 

@@ -10,6 +10,7 @@
       - id: silent_drop
         path: fault_silent_drop.yaml
         expect: fail                     # a fault experiment *should* fail
+        expect_contracts: [pipeline.rx_accounted]   # optional: and for this reason
         depends_on: [baseline]
 
       - id: random_programs
@@ -23,9 +24,16 @@ baseline. Order is a topological sort (Kahn's algorithm) with file order as
 the tie-breaker, so runs are deterministic. Cycles are configuration errors
 and name the cycle.
 
+``expect_contracts`` names contracts that must be among the FAILs of an entry
+that expects FAIL. Without it any failure counts as detecting the fault, even
+one that has nothing to do with it.
+
 With ``fail_on``, an entry that expects PASS and got FAIL counts as PASS when
 every failing contract is below that severity; entries expecting a fault are
-judged as before.
+judged as before. Waivers (``core/contracts/waivers.py``) work the same way for
+the contracts they cover. A contract that is waived in a baseline proves
+nothing in the fault experiments that depend on it, so its FAIL does not count
+as a detection there.
 
 ``seeds`` turns an entry into a *sweep*: one run per seed, with ids
 ``<id>@<seed>``, each of which must meet the expectation. A dependency on a
@@ -42,15 +50,15 @@ import re
 import time
 import xml.etree.ElementTree as ET
 from concurrent.futures import FIRST_COMPLETED, Executor, Future, ProcessPoolExecutor, ThreadPoolExecutor, wait
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable, Collection, Iterable, Mapping
+from typing import Any, Callable, Collection, Iterable, Mapping, Sequence
 
 from crosslayer.core.artifacts.report import coverage_bins
-from crosslayer.core.contracts.evaluator import verdict_at_threshold
 from crosslayer.core.contracts.loader import read_document
 from crosslayer.core.contracts.model import Criticality
+from crosslayer.core.contracts.waivers import Waiver, WaiverUse, judge, waiver_messages, waiver_state
 from crosslayer.core.errors import ConfigError
 from crosslayer.core.orchestrator.experiment import ExperimentConfig, load_experiment
 from crosslayer.core.orchestrator.runner import ExperimentRunner
@@ -59,7 +67,7 @@ from crosslayer.core.verdict import Verdict
 SCHEMA_VERSION = 1
 _ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
 _DOC_KEYS = {"schema_version", "name", "description", "experiments"}
-_ENTRY_KEYS = {"id", "path", "expect", "depends_on", "seeds"}
+_ENTRY_KEYS = {"id", "path", "expect", "expect_contracts", "depends_on", "seeds"}
 MAX_SEEDS = 1000
 FAIL_FAST = "fail-fast"
 NOT_SELECTED = "not selected"
@@ -77,6 +85,17 @@ class SuiteEntry:
     depends_on: tuple[str, ...] = ()
     sweep: str | None = None
     """The declared id when this entry is one seed of a sweep."""
+    expect_contracts: tuple[str, ...] = ()
+    """Contracts that must FAIL for an ``expect: fail`` entry to be met."""
+
+
+@dataclass(frozen=True)
+class Policy:
+    """How an entry's runs are judged and repeated; the same for every entry of a suite run."""
+    fail_on: Criticality | None = None
+    retries: int = 0
+    waivers: tuple[Waiver, ...] = ()
+    """The waivers in force, so without the expired ones."""
 
 
 @dataclass(frozen=True)
@@ -89,12 +108,25 @@ class Suite:
 
 @dataclass(frozen=True)
 class Attempt:
-    """One run of an entry. ``verdict`` is the one judged against ``expect`` (after ``--fail-on``)."""
+    """One run of an entry. ``verdict`` is the one judged against ``expect`` (after ``--fail-on`` and waivers)."""
     verdict: Verdict
     run_id: str
     bundle_dir: Path
     seconds: float = 0.0
     """Wall-clock time the run took."""
+    failed: tuple[str, ...] = ()
+    """Contracts that FAILed, waived or not."""
+    waived: tuple[WaiverUse, ...] = ()
+    exceeded: tuple[WaiverUse, ...] = ()
+    """Failures a waiver covers, but with more violations than it allows."""
+
+    def matches(self, entry: SuiteEntry) -> bool:
+        return self.verdict is entry.expect and set(entry.expect_contracts) <= set(self.failed)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"run_id": self.run_id, "bundle": self.bundle_dir.name, "verdict": str(self.verdict),
+                "seconds": round(self.seconds, 3), "failed": list(self.failed),
+                "waived": [u.to_dict() for u in self.waived], "exceeded": [u.to_dict() for u in self.exceeded]}
 
 
 @dataclass
@@ -113,6 +145,18 @@ class SuiteEntryResult:
     """``fail-fast`` (after a stop) or ``not selected`` (outside ``only``)."""
     attempts: list[Attempt] = field(default_factory=list)
     """Every run of the entry, in order; the last one is the result's own bundle."""
+    note: str | None = None
+    """Why an unmet entry missed, when its verdict alone does not say."""
+
+    @property
+    def waived(self) -> tuple[WaiverUse, ...]:
+        """The waivers that excused failures in the run that counts."""
+        return self.attempts[-1].waived if self.attempts else ()
+
+    def explain(self) -> str:
+        """Expected against actual, for an entry that missed."""
+        text = f"expected {self.entry.expect.upper()}, got {self.verdict.upper() if self.verdict else 'none'}"
+        return f"{text}: {self.note}" if self.note else text
 
     @property
     def seconds(self) -> float:
@@ -125,7 +169,9 @@ class SuiteEntryResult:
             "sweep": self.entry.sweep,
             "seed": self.entry.experiment.seed,
             "experiment": self.entry.experiment.name,
+            "adapter": self.entry.experiment.adapter,
             "expect": str(self.entry.expect),
+            "expect_contracts": list(self.entry.expect_contracts),
             "verdict": str(self.verdict) if self.verdict else None,
             "status": self.status,
             "run_id": self.run_id,
@@ -133,8 +179,8 @@ class SuiteEntryResult:
             "depends_on": list(self.entry.depends_on),
             "blocked_by": self.blocked_by,
             "skip_reason": self.skip_reason,
-            "attempts": [{"run_id": a.run_id, "bundle": a.bundle_dir.name, "verdict": str(a.verdict)}
-                         for a in self.attempts],
+            "note": self.note,
+            "attempts": [a.to_dict() for a in self.attempts],
         }
 
 
@@ -154,11 +200,15 @@ class SuiteResult:
     """The ``only`` selection this run used, as given."""
     since_ref: str | None = None
     """The git ref the selection was computed against (``--since-ref``)."""
+    waivers: list[tuple[Waiver, str]] = field(default_factory=list)
+    """Every waiver given, with what became of it (``waiver_state``)."""
 
     @property
     def passed(self) -> bool:
-        """Every selected experiment met its expectation, possibly on a retry (unselected ones do not count)."""
-        return all(r.status in SATISFIED or r.skip_reason == NOT_SELECTED for r in self.results)
+        """Every selected experiment met its expectation, possibly on a retry (unselected ones do
+        not count), and no waiver has expired."""
+        return (all(r.status in SATISFIED or r.skip_reason == NOT_SELECTED for r in self.results)
+                and not any(state == "expired" for _, state in self.waivers))
 
 
 # -- loading -----------------------------------------------------------------------
@@ -235,7 +285,7 @@ def load_suite(path: Path) -> Suite:
     if not isinstance(raw_entries, list) or not raw_entries:
         raise ConfigError("'experiments' must be a non-empty list", location=source)
 
-    declared: list[tuple[str, ExperimentConfig, Verdict, tuple[str, ...], tuple[int, ...] | None]] = []
+    declared: list[tuple[SuiteEntry, tuple[int, ...] | None]] = []
     for i, raw in enumerate(raw_entries):
         where = f"{source}: experiments[{i}]"
         if not isinstance(raw, Mapping):
@@ -258,18 +308,25 @@ def load_suite(path: Path) -> Suite:
         if not isinstance(depends, list) or not all(isinstance(d, str) for d in depends):
             raise ConfigError("'depends_on' must be a list of ids", location=where)
         seeds = _parse_seeds(raw["seeds"], f"{where}.seeds") if "seeds" in raw else None
-        declared.append((entry_id, load_experiment(path.parent / raw["path"]), expect, tuple(depends), seeds))
+        named = raw.get("expect_contracts", [])
+        if not isinstance(named, list) or not all(isinstance(c, str) and c for c in named):
+            raise ConfigError("must be a list of contract ids", location=f"{where}.expect_contracts")
+        if named and expect is not Verdict.FAIL:
+            raise ConfigError("only an entry with 'expect: fail' has contracts that must fail",
+                              location=f"{where}.expect_contracts")
+        declared.append((SuiteEntry(entry_id, load_experiment(path.parent / raw["path"]), expect, tuple(depends),
+                                    expect_contracts=tuple(named)), seeds))
 
-    ids = [d[0] for d in declared]
+    ids = [e.id for e, _ in declared]
     duplicates = sorted({i for i in ids if ids.count(i) > 1})
     if duplicates:
         raise ConfigError(f"duplicate experiment ids {duplicates}", location=source)
-    for entry_id, _, _, depends, _ in declared:
-        if entry_id in depends:
-            raise ConfigError(f"'{entry_id}' depends on itself", location=source)
-        missing = sorted(set(depends) - set(ids))
+    for entry, _ in declared:
+        if entry.id in entry.depends_on:
+            raise ConfigError(f"'{entry.id}' depends on itself", location=source)
+        missing = sorted(set(entry.depends_on) - set(ids))
         if missing:
-            raise ConfigError(f"'{entry_id}' depends on unknown experiments {missing}", location=source)
+            raise ConfigError(f"'{entry.id}' depends on unknown experiments {missing}", location=source)
 
     entries = _expand_sweeps(declared)
     suite = Suite(name.strip(), tuple(entries), str(doc.get("description") or "").strip(), path)
@@ -302,11 +359,9 @@ def _parse_seeds(raw: Any, where: str) -> tuple[int, ...]:
     return seeds
 
 
-def _expand_sweeps(
-    declared: list[tuple[str, ExperimentConfig, Verdict, tuple[str, ...], tuple[int, ...] | None]],
-) -> list[SuiteEntry]:
+def _expand_sweeps(declared: list[tuple[SuiteEntry, tuple[int, ...] | None]]) -> list[SuiteEntry]:
     """One entry per (entry, seed); dependencies on a sweep fan out or pair by seed."""
-    seeds_of = {d[0]: d[4] for d in declared}
+    seeds_of = {entry.id: seeds for entry, seeds in declared}
 
     def deps_for(depends: tuple[str, ...], own_seeds: tuple[int, ...] | None, seed: int | None) -> tuple[str, ...]:
         out: list[str] = []
@@ -321,13 +376,13 @@ def _expand_sweeps(
         return tuple(out)
 
     entries: list[SuiteEntry] = []
-    for entry_id, experiment, expect, depends, seeds in declared:
+    for entry, seeds in declared:
         if seeds is None:
-            entries.append(SuiteEntry(entry_id, experiment, expect, deps_for(depends, None, None)))
+            entries.append(replace(entry, depends_on=deps_for(entry.depends_on, None, None)))
             continue
         for seed in seeds:
-            entries.append(SuiteEntry(f"{entry_id}@{seed}", experiment.with_seed(seed), expect,
-                                      deps_for(depends, seeds, seed), sweep=entry_id))
+            entries.append(replace(entry, id=f"{entry.id}@{seed}", experiment=entry.experiment.with_seed(seed),
+                                   depends_on=deps_for(entry.depends_on, seeds, seed), sweep=entry.id))
     return entries
 
 
@@ -411,13 +466,6 @@ def _coverage_of(bundle_dir: Path | None) -> dict[str, dict[str, int]] | None:
     return coverage_bins(json.loads((bundle_dir / "normalization.json").read_text(encoding="utf-8")).get("stats"))
 
 
-def _verdict_at_threshold(bundle_dir: Path, threshold: Criticality) -> Verdict:
-    """A bundle's run verdict when only contract FAILs at or above ``threshold`` count."""
-    results = json.loads((bundle_dir / "contracts.json").read_text(encoding="utf-8"))["contracts"]
-    rows = [item["result"] for item in results]
-    return verdict_at_threshold(((r["severity"], r["on_fail"], r["verdict"]) for r in rows), threshold)
-
-
 # -- running -----------------------------------------------------------------------
 
 
@@ -428,32 +476,76 @@ def _slug(text: str) -> str:
 _WORKER_RUNNERS: dict[Path, ExperimentRunner] = {}
 
 
-def _run_attempts(
-    runner: ExperimentRunner, entry: SuiteEntry, fail_on: Criticality | None, retries: int,
-) -> list[Attempt]:
-    """Run ``entry`` until its judged verdict matches ``expect``, at most ``1 + retries`` times."""
+def _run_attempts(runner: ExperimentRunner, entry: SuiteEntry, policy: Policy) -> list[Attempt]:
+    """Run ``entry`` until it matches its expectation, at most ``1 + policy.retries`` times."""
     attempts: list[Attempt] = []
-    for _ in range(1 + retries):
+    for _ in range(1 + policy.retries):
         started = time.perf_counter()
         run = runner.run(entry.experiment)
         seconds = time.perf_counter() - started
-        verdict = run.verdict
-        if fail_on is not None and entry.expect is Verdict.PASS and verdict is Verdict.FAIL:
-            verdict = _verdict_at_threshold(run.bundle_dir, fail_on)
-        attempts.append(Attempt(verdict, run.run_id, run.bundle_dir, seconds))
-        if verdict is entry.expect:
+        attempt = Attempt(run.verdict, run.run_id, run.bundle_dir, seconds,
+                          tuple(sorted(r.contract.id for r in run.results if r.verdict is Verdict.FAIL)))
+        if entry.expect is Verdict.PASS and attempt.failed:
+            judged = judge((r.to_dict() for r in run.results), run.verdict, entry.experiment.name,
+                           policy.waivers, policy.fail_on)
+            attempt = replace(attempt, verdict=judged.verdict, waived=judged.applied, exceeded=judged.exceeded)
+        attempts.append(attempt)
+        if attempt.matches(entry):
             break
     return attempts
 
 
-def _run_in_worker(
-    runs_dir: Path, entry: SuiteEntry, fail_on: Criticality | None, retries: int,
-) -> list[Attempt]:
+def _run_in_worker(runs_dir: Path, entry: SuiteEntry, policy: Policy) -> list[Attempt]:
     """Run one entry in a pool process, reusing that process's runner."""
     runner = _WORKER_RUNNERS.get(runs_dir)
     if runner is None:
         runner = _WORKER_RUNNERS[runs_dir] = ExperimentRunner(runs_dir)
-    return _run_attempts(runner, entry, fail_on, retries)
+    return _run_attempts(runner, entry, policy)
+
+
+def _waived_upstream(entry: SuiteEntry, done: Mapping[str, SuiteEntryResult]) -> set[str]:
+    """Contracts that failed under a waiver in anything ``entry`` depends on, transitively."""
+    found: set[str] = set()
+    stack, seen = list(entry.depends_on), set(entry.depends_on)
+    while stack:
+        result = done.get(stack.pop())
+        if result is None:
+            continue
+        found |= {u.waiver.contract for u in result.waived}
+        new = set(result.entry.depends_on) - seen
+        seen |= new
+        stack += new
+    return found
+
+
+def settle(entry: SuiteEntry, done: Mapping[str, SuiteEntryResult], attempts: Sequence[Attempt] = (), *,
+           skip_reason: str | None = None) -> SuiteEntryResult | None:
+    """An entry's result, from its own attempts and the results of what it depends on.
+
+    None means it is ready to run. This is the only place that decides a
+    status, so a suite gives the same answer however its runs were spread.
+    """
+    if skip_reason is not None:
+        return SuiteEntryResult(entry, "skipped", skip_reason=skip_reason)
+    blockers = [d for d in entry.depends_on if d not in done or done[d].status not in SATISFIED]
+    if blockers:
+        return SuiteEntryResult(entry, "blocked", blocked_by=blockers)
+    if not attempts:
+        return None
+    last, note = attempts[-1], None
+    met = last.matches(entry)
+    if entry.expect is Verdict.FAIL and last.verdict is Verdict.FAIL:
+        upstream = _waived_upstream(entry, done)
+        counted = [c for c in last.failed if c not in upstream]
+        missing = [c for c in entry.expect_contracts if c not in counted]
+        met = bool(counted) and not missing
+        if missing:
+            note = f"{', '.join(missing)} should have failed; failed: {', '.join(counted) or 'nothing that counts'}"
+        elif not counted:
+            note = f"only {', '.join(last.failed)} failed, which is waived in what this depends on"
+    status = "unmet" if not met else "met" if len(attempts) == 1 else "flaky"
+    return SuiteEntryResult(entry, status, last.verdict, last.run_id, last.bundle_dir,
+                            coverage=_coverage_of(last.bundle_dir), attempts=list(attempts), note=note)
 
 
 class SuiteRunner:
@@ -466,12 +558,14 @@ class SuiteRunner:
         jobs: int = 1,
         fail_on: Criticality | None = None,
         retries: int = 0,
+        waivers: Sequence[Waiver] = (),
     ) -> None:
         """``jobs`` > 1 runs experiments whose dependencies are done in parallel:
         in worker processes with the default runner, in threads with a custom
         ``runner_factory`` (which need not be picklable). ``retries`` re-runs an
         experiment that misses its expectation up to that many more times; one
-        that matches on a retry is ``flaky``, and every attempt keeps its bundle."""
+        that matches on a retry is ``flaky``, and every attempt keeps its bundle.
+        ``waivers`` that expired before today (UTC) excuse nothing and fail the suite."""
         if isinstance(retries, bool) or not isinstance(retries, int) or not 0 <= retries <= MAX_RETRIES:
             raise ConfigError(f"retries must be an integer from 0 to {MAX_RETRIES}, got {retries!r}")
         if isinstance(jobs, bool) or not isinstance(jobs, int) or jobs < 1:
@@ -480,8 +574,9 @@ class SuiteRunner:
         self._runner_factory = runner_factory
         self._clock = clock
         self.jobs = jobs
-        self.fail_on = fail_on
-        self.retries = retries
+        today = clock().date()
+        self.waivers = tuple(waivers)
+        self.policy = Policy(fail_on, retries, tuple(w for w in self.waivers if not w.expired(today)))
 
     def _suite_dir(self, suite: Suite) -> Path:
         base = f"suite-{_slug(suite.name)}-{self._clock():%Y%m%dT%H%M%SZ}"
@@ -517,7 +612,10 @@ class SuiteRunner:
             if selected is not None and entry.id not in selected:
                 continue
             try:
-                planner.plan(entry.experiment)
+                plan = planner.plan(entry.experiment)
+                unknown = sorted(set(entry.expect_contracts) - {c.id for c in plan.contracts})
+                if unknown:
+                    raise ConfigError(f"expect_contracts names contracts it does not evaluate: {unknown}")
             except ConfigError as exc:
                 raise ConfigError(f"experiment '{entry.id}': {exc}") from exc
 
@@ -528,27 +626,16 @@ class SuiteRunner:
         else:
             results = self._run_parallel(order, suite_dir / "runs", on_result, fail_fast, selected)
         outcome = SuiteResult(suite, suite_dir, results, only_names, since.ref if since else None)
+        outcome.waivers = _waiver_states(outcome, self.waivers, set(self.waivers) - set(self.policy.waivers),
+                                         partial=selected is not None)
         _write_outputs(outcome)
         return outcome
 
     @staticmethod
-    def _resolve(
-        entry: SuiteEntry, status: Mapping[str, str], stopped: bool, selected: set[str] | None,
-    ) -> SuiteEntryResult | None:
-        """The result of an entry that will not run, or None if it should run."""
+    def _skip_reason(entry: SuiteEntry, stopped: bool, selected: set[str] | None) -> str | None:
         if selected is not None and entry.id not in selected:
-            return SuiteEntryResult(entry, "skipped", skip_reason=NOT_SELECTED)
-        if stopped:
-            return SuiteEntryResult(entry, "skipped", skip_reason=FAIL_FAST)
-        blockers = [d for d in entry.depends_on if status.get(d) not in SATISFIED]
-        return SuiteEntryResult(entry, "blocked", blocked_by=blockers) if blockers else None
-
-    @staticmethod
-    def _finished(entry: SuiteEntry, attempts: list[Attempt]) -> SuiteEntryResult:
-        last = attempts[-1]
-        status = "unmet" if last.verdict is not entry.expect else "met" if len(attempts) == 1 else "flaky"
-        return SuiteEntryResult(entry, status, last.verdict, last.run_id, last.bundle_dir,
-                                coverage=_coverage_of(last.bundle_dir), attempts=attempts)
+            return NOT_SELECTED
+        return FAIL_FAST if stopped else None
 
     def _run_sequential(
         self, order: list[SuiteEntry], runs_dir: Path,
@@ -556,19 +643,18 @@ class SuiteRunner:
         selected: set[str] | None,
     ) -> list[SuiteEntryResult]:
         runner = self._runner_factory(runs_dir)
-        status: dict[str, str] = {}
-        results: list[SuiteEntryResult] = []
+        done: dict[str, SuiteEntryResult] = {}
         stopped = False
         for entry in order:
-            result = self._resolve(entry, status, stopped, selected)
+            result = settle(entry, done, skip_reason=self._skip_reason(entry, stopped, selected))
             if result is None:
-                result = self._finished(entry, _run_attempts(runner, entry, self.fail_on, self.retries))
-            status[entry.id] = result.status
+                result = settle(entry, done, _run_attempts(runner, entry, self.policy))
+                assert result is not None
+            done[entry.id] = result
             stopped = stopped or (fail_fast and result.status == "unmet")
-            results.append(result)
             if on_result:
                 on_result(result)
-        return results
+        return list(done.values())
 
     def _run_parallel(
         self, order: list[SuiteEntry], runs_dir: Path,
@@ -576,7 +662,6 @@ class SuiteRunner:
         selected: set[str] | None,
     ) -> list[SuiteEntryResult]:
         """Start each entry once every dependency has finished; report in ``order``."""
-        status: dict[str, str] = {}
         done: dict[str, SuiteEntryResult] = {}
         pending = list(order)
         running: dict[Future[list[Attempt]], SuiteEntry] = {}
@@ -585,7 +670,6 @@ class SuiteRunner:
         def record(result: SuiteEntryResult) -> None:
             nonlocal stopped
             done[result.entry.id] = result
-            status[result.entry.id] = result.status
             stopped = stopped or (fail_fast and result.status == "unmet")
             if on_result:
                 on_result(result)
@@ -594,22 +678,22 @@ class SuiteRunner:
         if self._runner_factory is ExperimentRunner:
             executor = ProcessPoolExecutor(max_workers=self.jobs)
             submit = lambda e: executor.submit(  # noqa: E731
-                _run_in_worker, runs_dir, e, self.fail_on, self.retries)
+                _run_in_worker, runs_dir, e, self.policy)
         else:
             local = self._runner_factory(runs_dir)
 
             executor = ThreadPoolExecutor(max_workers=self.jobs)
             submit = lambda e: executor.submit(  # noqa: E731
-                _run_attempts, local, e, self.fail_on, self.retries)
+                _run_attempts, local, e, self.policy)
         with executor:
             while pending or running:
                 for entry in list(pending):
-                    if any(d not in status for d in entry.depends_on):
+                    if any(d not in done for d in entry.depends_on):
                         continue  # a dependency is still pending or running
                     if not stopped and len(running) >= self.jobs:
                         break
                     pending.remove(entry)
-                    result = self._resolve(entry, status, stopped, selected)
+                    result = settle(entry, done, skip_reason=self._skip_reason(entry, stopped, selected))
                     if result is not None:
                         record(result)
                     else:
@@ -618,9 +702,24 @@ class SuiteRunner:
                     continue
                 finished, _ = wait(running, return_when=FIRST_COMPLETED)
                 for future in finished:
-                    entry = running.pop(future)
-                    record(self._finished(entry, future.result()))
+                    result = settle(running.pop(future), done, future.result())
+                    assert result is not None
+                    record(result)
         return [done[entry.id] for entry in order]
+
+
+def _waiver_states(outcome: SuiteResult, waivers: Sequence[Waiver], expired: Collection[Waiver], *,
+                   partial: bool) -> list[tuple[Waiver, str]]:
+    """What became of each waiver over the whole suite; ``partial`` if some experiments did not run."""
+    if not waivers:
+        return []
+    ran = [(r, r.bundle_dir) for r in outcome.results if r.bundle_dir and r.entry.expect is Verdict.PASS]
+    judged = {(c["result"]["contract_id"], r.entry.experiment.name) for r, bundle in ran
+              for c in json.loads((bundle / "contracts.json").read_text(encoding="utf-8"))["contracts"]}
+    uses = [u for r, _ in ran for u in r.waived]
+    over = [u for r, _ in ran for u in r.attempts[-1].exceeded]
+    return [(w, waiver_state(w, expired=w in expired, uses=uses, over=over, judged=judged, partial=partial))
+            for w in waivers]
 
 
 def _count_cases(node: ET.Element) -> dict[str, int]:
@@ -638,9 +737,11 @@ def _entry_testsuite(r: SuiteEntryResult) -> ET.Element:
 
     A run that met a non-PASS expectation (a fault experiment) has its failing
     contract cases turned into skips, so an expected failure does not turn the
-    CI report red; the expectation case carries the suite-level outcome.
+    CI report red, and so do waived contracts; the expectation case carries the
+    suite-level outcome.
     """
     node = ET.Element("testsuite", name=r.entry.id)
+    waived = {u.waiver.contract: u for u in r.waived}
     props = ET.SubElement(node, "properties")
     for key, value in (("experiment", r.entry.experiment.name), ("expect", r.entry.expect.upper()),
                        ("verdict", r.verdict.upper() if r.verdict else "none"), ("status", r.status),
@@ -649,8 +750,7 @@ def _entry_testsuite(r: SuiteEntryResult) -> ET.Element:
 
     expectation = ET.Element("testcase", classname="crosslayer.suite", name="expectation")
     if r.status == "unmet":
-        got = r.verdict.upper() if r.verdict else "none"
-        ET.SubElement(expectation, "failure", message=f"expected {r.entry.expect.upper()}, got {got}")
+        ET.SubElement(expectation, "failure", message=r.explain())
     elif r.status in ("blocked", "skipped"):
         reason = f"skipped: {r.skip_reason}" if r.status == "skipped" else f"blocked by {', '.join(r.blocked_by)}"
         ET.SubElement(expectation, "skipped", message=reason)
@@ -659,13 +759,27 @@ def _entry_testsuite(r: SuiteEntryResult) -> ET.Element:
     bundle_junit = r.bundle_dir / "junit.xml" if r.bundle_dir else None
     if bundle_junit is not None and bundle_junit.is_file():
         for case in ET.parse(bundle_junit).getroot().findall("testcase"):
-            if r.status in SATISFIED and r.entry.expect is not Verdict.PASS:
+            use = waived.get(case.get("name", ""))
+            why = f"waived {use.waiver.describe()}" if use else f"expected {r.entry.expect.upper()}"
+            if use or (r.status in SATISFIED and r.entry.expect is not Verdict.PASS):
                 for tag in ("failure", "error"):
                     for bad in case.findall(tag):
                         case.remove(bad)
-                        ET.SubElement(case, "skipped",
-                                      message=f"expected {r.entry.expect.upper()}: {bad.get('message', '')}"[:500])
+                        ET.SubElement(case, "skipped", message=f"{why}: {bad.get('message', '')}"[:500])
             node.append(case)
+    for key, count in _count_cases(node).items():
+        node.set(key, str(count))
+    return node
+
+
+def _waiver_testsuite(outcome: SuiteResult) -> ET.Element:
+    """One case per waiver: an expired one is a failure, one that excuses nothing a skip with a warning."""
+    node = ET.Element("testsuite", name="waivers")
+    for waiver, state in outcome.waivers:
+        case = ET.SubElement(node, "testcase", classname="crosslayer.waivers", name=waiver.contract)
+        message = "; ".join(waiver_messages([(waiver, state)]))
+        ET.SubElement(case, "failure" if state == "expired" else "skipped",
+                      message=message or f"{state}: {waiver.describe()}")
     for key, count in _count_cases(node).items():
         node.set(key, str(count))
     return node
@@ -680,10 +794,32 @@ def render_suite_junit(outcome: SuiteResult) -> str:
         root.append(node)
         for key in totals:
             totals[key] += int(node.get(key, "0"))
+    if outcome.waivers:
+        node = _waiver_testsuite(outcome)
+        root.append(node)
+        for key in totals:
+            totals[key] += int(node.get(key, "0"))
     for key, count in totals.items():
         root.set(key, str(count))
     ET.indent(root)
     return '<?xml version="1.0" encoding="utf-8"?>\n' + ET.tostring(root, encoding="unicode") + "\n"
+
+
+def _waiver_rows(outcome: SuiteResult) -> list[dict[str, Any]]:
+    return [{**w.to_dict(), "state": state} for w, state in outcome.waivers]
+
+
+def _waiver_md(outcome: SuiteResult, heading: str) -> list[str]:
+    """A Markdown section on every waiver given, with where it was applied."""
+    if not outcome.waivers:
+        return []
+    lines = ["", f"{heading} Waivers", "", "| Contract | State | Applied to | Expires | Approver | Reason |", "|---|---|---|---|---|---|"]
+    for w, state in outcome.waivers:
+        where = [f"`{_md_cell(r.entry.id)}` ({u.violations} violations)" for r in outcome.results
+                 for u in r.waived if u.waiver == w]
+        lines.append(f"| `{w.contract}` | {state} | {', '.join(where) or '-'} | {w.expires} "
+                     f"| {_md_cell(w.approver)} | {_md_cell(w.reason)} |")
+    return lines + ["", *(f"* {_md_cell(m)}" for m in waiver_messages(outcome.waivers))]
 
 
 def render_suite_summary(outcome: SuiteResult, wall_seconds: float) -> str:
@@ -700,13 +836,15 @@ def render_suite_summary(outcome: SuiteResult, wall_seconds: float) -> str:
         "status": names[r.status],
         "bundle": str(r.bundle_dir) if r.bundle_dir else None,
         "seconds": round(r.seconds, 3),
+        "note": r.note,
+        "waived": [u.to_dict() for u in r.waived],
     } for r in outcome.results]
     totals: dict[str, Any] = {"experiments": len(rows)}
     totals.update({name: sum(row["status"] == name for row in rows) for name in ("ok", "failed", "flaky", "skipped")})
     totals["seconds"] = round(wall_seconds, 3)
     doc = {"suite": outcome.suite.name, "passed": outcome.passed, "output": str(outcome.suite_dir),
            "only": list(outcome.only) if outcome.only is not None else None, "since_ref": outcome.since_ref,
-           "totals": totals, "experiments": rows}
+           "waivers": _waiver_rows(outcome), "totals": totals, "experiments": rows}
     return json.dumps(doc, indent=2) + "\n"
 
 
@@ -755,13 +893,14 @@ def render_suite_summary_md(outcome: SuiteResult, wall_seconds: float) -> str:
         status = names[r.status]
         counts[status] += 1
         failing, top = _bundle_findings(r.bundle_dir)
-        verdict = r.verdict.upper() if r.verdict else "-"
+        verdict = (r.verdict.upper() if r.verdict else "-") + (" (waived)" if r.waived else "")
         cells = [f"`{_md_cell(r.entry.id)}`", status, verdict, r.entry.expect.upper(),
                  ", ".join(f"`{_md_cell(c)}`" for c in failing) or "-", _md_cell(top)]
         lines.append("| " + " | ".join(cells) + " |")
     total = sum(counts.values())
     lines += ["", f"{total} experiments: " + ", ".join(f"{n} {name}" for name, n in counts.items())
               + f" in {wall_seconds:.1f} s"]
+    lines += _waiver_md(outcome, "####")
     return "\n".join(lines) + "\n"
 
 
@@ -775,6 +914,7 @@ def _write_outputs(outcome: SuiteResult) -> None:
         "only": list(outcome.only) if outcome.only is not None else None,
         "since_ref": outcome.since_ref,
         "counts": {s: sum(r.status == s for r in outcome.results) for s in STATUSES},
+        "waivers": _waiver_rows(outcome),
         "experiments": [r.to_dict() for r in outcome.results],
         "sweeps": sweeps,
     }
@@ -791,6 +931,10 @@ def _write_outputs(outcome: SuiteResult) -> None:
         verdict = r.verdict.upper() if r.verdict else "—"
         if r.status == "flaky":
             bundle += f" (met on attempt {len(r.attempts)}; earlier attempts missed)"
+        if r.waived:
+            verdict += " (waived)"
+        if r.note:
+            bundle += f": {_md_cell(r.note)}"
         lines.append(f"| `{r.entry.id}` | {r.entry.expect.upper()} | {verdict} | {r.status} | {bundle} |")
     if sweeps:
         lines += ["", "## Sweeps", "", "| Sweep | Seeds | Met | Flaky | Unmet | Blocked | Coverage bins never hit |",
@@ -800,20 +944,27 @@ def _write_outputs(outcome: SuiteResult) -> None:
                 "none" if s["coverage"] else "no coverage reported")
             c = s["counts"]
             lines.append(f"| `{s['sweep']}` | {len(s['seeds'])} | {c['met']} | {c['flaky']} | {c['unmet']} | {c['blocked']} | {never} |")
+    lines += _waiver_md(outcome, "##")
     (d / "report.md").write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
 
-    suite = ET.Element("testsuite", name=outcome.suite.name, tests=str(len(outcome.results)))
+    suite = ET.Element("testsuite", name=outcome.suite.name)
     failures = skipped = 0
     for r in outcome.results:
         case = ET.SubElement(suite, "testcase", classname="crosslayer.suite", name=r.entry.id)
         if r.status == "unmet":
             failures += 1
-            ET.SubElement(case, "failure", message=f"expected {r.entry.expect.upper()}, got {r.verdict.upper() if r.verdict else 'none'}")
+            ET.SubElement(case, "failure", message=r.explain())
         elif r.status in ("blocked", "skipped"):
             skipped += 1
             message = (f"skipped: {r.skip_reason}" if r.status == "skipped"
                        else f"blocked by {', '.join(r.blocked_by)}")
             ET.SubElement(case, "skipped", message=message)
+    for waiver, state in outcome.waivers:
+        if state == "expired":
+            failures += 1
+            case = ET.SubElement(suite, "testcase", classname="crosslayer.waivers", name=waiver.contract)
+            ET.SubElement(case, "failure", message="; ".join(waiver_messages([(waiver, state)])))
+    suite.set("tests", str(len(suite)))
     suite.set("failures", str(failures))
     suite.set("skipped", str(skipped))
     suite.set("errors", "0")

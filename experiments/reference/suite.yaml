@@ -11,20 +11,25 @@ experiments:
   - id: silent_drop
     path: fault_silent_drop.yaml
     expect: fail
+    expect_contracts: [pipeline.rx_accounted]
     depends_on: [baseline]
   - id: slow_consumer
     path: fault_slow_consumer.yaml
     expect: fail
+    expect_contracts: [pipeline.latency_p99]
     depends_on: [baseline]
   - id: corrupt_checksum
     path: fault_corrupt_checksum.yaml
     expect: fail
+    expect_contracts: [pipeline.payload_integrity]
     depends_on: [baseline]
   - id: duplicate_completion
     path: fault_duplicate_completion.yaml
     expect: fail
+    expect_contracts: [pipeline.packet_lifecycle]
     depends_on: [baseline]
   - id: reorder
     path: fault_reorder.yaml
     expect: fail
+    expect_contracts: [pipeline.processing_order]
     depends_on: [baseline]

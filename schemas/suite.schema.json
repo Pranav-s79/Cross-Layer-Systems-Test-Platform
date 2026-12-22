@@ -52,6 +52,14 @@
             ],
             "description": "Verdict this experiment should produce (default pass)"
           },
+          "expect_contracts": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9_-]*(\\.[a-z0-9_-]+)*$"
+            },
+            "description": "With expect: fail, contracts that must be among the FAILs"
+          },
           "depends_on": {
             "oneOf": [
               {
