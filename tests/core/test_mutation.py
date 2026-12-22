@@ -342,6 +342,21 @@ def test_one_timeout_on_a_busy_machine_is_retried(tmp_path):
     assert _one(tmp_path, Busy, "sys.v:3:1:rel")[1]["status"] == "survived"
 
 
+def test_one_build_timeout_on_a_busy_machine_is_retried(tmp_path):
+    builds = []
+
+    class SlowOnce(MutableAdapter):
+        def build(self, ctx):
+            if _is(ctx, "sys.v:3:1:rel"):
+                builds.append(1)
+                if len(builds) == 1:
+                    return BuildResult(ok=False, details={"error": "timeout", "rejected": False})
+            return super().build(ctx)
+
+    _, mutant = _one(tmp_path, SlowOnce, "sys.v:3:1:rel")
+    assert mutant["status"] == "survived" and len(builds) > 1
+
+
 def test_an_identical_build_can_neither_time_out_nor_fail_into_a_detection(tmp_path):
     class Hangs(MutableAdapter):
         def execute(self, ctx):

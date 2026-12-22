@@ -271,6 +271,11 @@ def _timed_out(run: RunResult) -> bool:
     return error["stage"] == "execute" and "timeout" in error["message"]
 
 
+def _build_broke(run: RunResult) -> bool:
+    """The build failed, but not because the compiler rejected the mutant: it timed out or crashed."""
+    return run.manifest["errors"][0]["stage"] == "build" and not (run.manifest.get("build") or {}).get("rejected")
+
+
 def _blank(mutant: MutantSpec) -> dict[str, Any]:
     return {
         "id": mutant.id, "operator": mutant.operator, "description": mutant.description, "file": mutant.file,
@@ -318,7 +323,8 @@ def run_mutant(mutant: MutantSpec, battery: Sequence[BatteryItem], control: Cont
     def run_item(item: BatteryItem) -> RunResult:
         run = runner.run(mutated(item, mutant))
         record["runs"] += 1
-        if run.verdict is Verdict.ERROR and _timed_out(run):  # once more, in case the machine was just busy
+        if run.verdict is Verdict.ERROR and (_timed_out(run) or _build_broke(run)):
+            # once more, in case the machine was just busy
             run = runner.run(mutated(item, mutant))
             record["runs"] += 1
         return run

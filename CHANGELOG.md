@@ -8,6 +8,7 @@ All notable changes are recorded here, in the
 - Fix the exit code of a mistyped option or command: 4 (config error), not argparse's 2, which means INCONCLUSIVE here. **CI that tested for 2 on a usage error must test for 4.**
 - Fix `crosslayer contracts unused` listing healthy "this never happens" contracts: a `count` that allows zero is now listed only when it names no `evidence` or that evidence is missing.
 - Fix `crosslayer compare` counting only the 50 violations a bundle stores per contract; it now compares the number the rule counted.
+- `crosslayer mutate` builds a mutant once more when its build timed out or crashed, as it already did for a run that timed out; one overloaded compile no longer costs a mutant its verdict.
 - Fix `crosslayer lint` suggesting `on_fail: fail`; the valid value is `fail_run`.
 - Add `crosslayer test-contracts --junit PATH`: one JUnit file with a test case per contract test (`contract_id::name`, owner and severity as properties); a missed expectation is a `<failure>` with the expected and actual verdict.
 - Add `crosslayer verify PATH...`: verify several bundles, zips or directories of bundles in one call with a line per bundle and a total (`--json`: `ok` and `bundles`); exit 1 on any tampered bundle, 4 on an unreadable path.
