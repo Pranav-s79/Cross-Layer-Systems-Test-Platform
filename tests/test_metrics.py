@@ -15,6 +15,8 @@ from crosslayer.core.artifacts.metrics import escape_label_value, format_sample,
 from crosslayer.core.errors import ConfigError
 from crosslayer.core.results.index import RunIndex
 
+from .core.test_regressions import V1_RESULTS, V1_RUNS
+
 ROOT = Path(__file__).resolve().parents[1] / "experiments" / "reference"
 SAMPLE = re.compile(r'^([a-zA-Z_:][a-zA-Z0-9_:]*)\{((?:[a-z_]+="(?:[^"\\]|\\.)*",?)+)\} (\S+)$')
 
@@ -170,10 +172,10 @@ def _indexed(tmp_path: Path, *names: str) -> Path:
 def _repeat_latest(db: Path, run_id: str = "rerun", verdict: str | None = None) -> None:
     """Index a later repeat of every run (same configuration), optionally with one contract failing."""
     with sqlite3.connect(db) as conn:
-        conn.execute("INSERT INTO runs SELECT ?, bundle_path, experiment, adapter, mode, config_hash, seed, verdict, "
+        conn.execute(f"INSERT INTO runs ({V1_RUNS}) SELECT ?, bundle_path, experiment, adapter, mode, config_hash, seed, verdict, "
                      "'2999-01-01T00:00:00Z', finished_at, event_count, fingerprint, localization_status, faults, "
                      "ground_truth, timings FROM runs WHERE experiment = 'sensor-pipeline-baseline'", (run_id,))
-        conn.execute("INSERT INTO contract_results SELECT ?, contract_id, version, owner, severity, verdict, "
+        conn.execute(f"INSERT INTO contract_results ({V1_RESULTS}) SELECT ?, contract_id, version, owner, severity, verdict, "
                      "first_violation_ns, summary FROM contract_results WHERE run_id IN "
                      "(SELECT run_id FROM runs WHERE experiment = 'sensor-pipeline-baseline' AND run_id != ?)",
                      (run_id, run_id))

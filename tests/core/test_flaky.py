@@ -12,7 +12,7 @@ from crosslayer.cli import main
 from crosslayer.core.errors import ConfigError
 from crosslayer.core.results import RunIndex, find_flaky, render_flaky, repeated_series
 
-from .test_regressions import EXPERIMENTS, run
+from .test_regressions import EXPERIMENTS, V1_RESULTS, V1_RUNS, run
 
 
 def test_agreeing_repeats_are_not_flaky():
@@ -97,10 +97,10 @@ def _repeat(db: Path, tmp_path: Path, *, fail_contract: str | None) -> Path:
     copy = tmp_path / "copy.sqlite"
     copy.write_bytes(db.read_bytes())
     con = sqlite3.connect(copy)
-    con.execute("INSERT INTO runs SELECT 'repeat-run', bundle_path, experiment, adapter, mode, config_hash, seed, verdict, "
+    con.execute(f"INSERT INTO runs ({V1_RUNS}) SELECT 'repeat-run', bundle_path, experiment, adapter, mode, config_hash, seed, verdict, "
                 "'2999-01-01T00:00:00.000Z', finished_at, event_count, fingerprint, localization_status, faults, "
                 "ground_truth, timings FROM runs")
-    con.execute("INSERT INTO contract_results SELECT 'repeat-run', contract_id, version, owner, severity, verdict, "
+    con.execute(f"INSERT INTO contract_results ({V1_RESULTS}) SELECT 'repeat-run', contract_id, version, owner, severity, verdict, "
                 "first_violation_ns, summary FROM contract_results")
     if fail_contract:
         con.execute("UPDATE contract_results SET verdict = 'fail', first_violation_ns = 42 "

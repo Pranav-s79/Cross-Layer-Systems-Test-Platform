@@ -2,14 +2,16 @@
 
 Bundles stay the source of truth; the index copies what is needed to answer
 questions across runs without walking directories: one row per run, one per
-contract result, and one per top localization hypothesis. Rows are read from
-``manifest.json``, ``contracts.json``, ``timings.json`` and
-``localization.json`` exactly as the run wrote them. Nothing here reads fault
+contract result, one per number a contract measured, and one per top
+localization hypothesis. Rows are read from ``manifest.json``,
+``versions.json``, ``contracts.json``, ``timings.json`` and
+``localization.json`` as the run wrote them. Nothing here reads fault
 labels to decide anything; labels and ground truth are stored as recorded.
 
 Runs are keyed by ``run_id``. Adding a bundle whose run id is already indexed
-changes nothing. ``PRAGMA user_version`` holds the schema version; a database
-written by another version is refused rather than migrated silently.
+changes nothing. ``PRAGMA user_version`` holds the schema version. Opening an
+older database upgrades it in place, in one transaction, and fills the new
+columns from the bundles that still exist; a newer one is refused.
 """
 
 from __future__ import annotations
@@ -18,6 +20,7 @@ import contextlib
 import csv
 import datetime as dt
 import json
+import math
 import sqlite3
 import urllib.parse
 from dataclasses import dataclass
@@ -26,12 +29,32 @@ from typing import Any, Iterable
 
 from crosslayer.core.artifacts.bundle import MANIFEST, load_json, load_manifest, verify_bundle
 from crosslayer.core.errors import ConfigError
+from crosslayer.core.results.kpi import contract_kpis
+from crosslayer.core.results.triage import mask
 
 DEFAULT_DB = Path("runs") / "index.sqlite"
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 TOP_HYPOTHESES = 3
 
-_SCHEMA = """
+# Added in version 2. A fresh database runs this too, so both end up with the same columns in the same order.
+_V2 = """
+ALTER TABLE runs ADD COLUMN build TEXT;
+ALTER TABLE runs ADD COLUMN errors TEXT;
+ALTER TABLE contract_results ADD COLUMN message TEXT;
+CREATE TABLE kpis (
+    run_id TEXT NOT NULL REFERENCES runs (run_id),
+    contract_id TEXT NOT NULL,
+    kpi TEXT NOT NULL,
+    value REAL NOT NULL,
+    unit TEXT NOT NULL,
+    better TEXT,
+    bound REAL,
+    PRIMARY KEY (run_id, contract_id, kpi)
+);
+CREATE INDEX kpis_id ON kpis (contract_id, kpi)
+"""
+
+_V1 = """
 CREATE TABLE runs (
     run_id TEXT PRIMARY KEY,
     bundle_path TEXT NOT NULL,
@@ -70,7 +93,7 @@ CREATE TABLE hypotheses (
     interface TEXT,
     probability REAL,
     PRIMARY KEY (run_id, rank)
-);
+)
 """
 
 
@@ -79,6 +102,7 @@ EXPORT_TABLES = {
     "runs": "started_at, run_id",
     "contract_results": "run_id, contract_id",
     "hypotheses": "run_id, rank",
+    "kpis": "run_id, contract_id, kpi",
 }
 
 
@@ -183,6 +207,18 @@ def _optional(bundle: Path, name: str) -> Any:
         raise ConfigError(f"unreadable {name}: {exc}", location=str(bundle / name)) from exc
 
 
+def _failure_message(result: dict[str, Any]) -> str | None:
+    """What a failing contract said first, masked so runs with the same fault say the same."""
+    if result["verdict"] == "error":
+        return mask(str(result.get("error") or result.get("summary") or ""))
+    if result["verdict"] != "fail":
+        return None
+    found = [f for f in result.get("findings") or [] if f.get("kind") == "violation"]
+    if not found:
+        return mask(str(result.get("summary") or ""))
+    return mask(min(found, key=lambda f: math.inf if f.get("timestamp_ns") is None else f["timestamp_ns"])["message"])
+
+
 def _require(manifest: dict[str, Any], key: str, bundle: Path) -> Any:
     if manifest.get(key) in (None, ""):
         raise ConfigError(f"manifest has no {key!r}", location=str(bundle / MANIFEST))
@@ -205,18 +241,44 @@ class RunIndex:
         except sqlite3.DatabaseError as exc:
             raise ConfigError(f"not a usable index database: {exc}", location=str(self.path)) from exc
 
+    def _version(self) -> int:
+        return self._db.execute("PRAGMA user_version").fetchone()[0]
+
     def _init_schema(self) -> None:
-        version = self._db.execute("PRAGMA user_version").fetchone()[0]
-        has_tables = self._db.execute("SELECT count(*) FROM sqlite_master").fetchone()[0] > 0
-        if version == SCHEMA_VERSION:
+        if self._version() == SCHEMA_VERSION:
             return
-        if version == 0 and not has_tables:
-            with self._db:
-                self._db.executescript(_SCHEMA)
-                self._db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
-            return
-        raise ConfigError(f"index schema version {version}, this CrossLayer reads version {SCHEMA_VERSION}; "
-                          "index the bundles into a new file", location=str(self.path))
+        with self._db:
+            self._db.execute("BEGIN IMMEDIATE")  # another process may be doing the same: look again once it is done
+            version = self._version()
+            if version == SCHEMA_VERSION:
+                return
+            empty = self._db.execute("SELECT count(*) FROM sqlite_master").fetchone()[0] == 0
+            if version != 1 and not (version == 0 and empty):
+                raise ConfigError(f"index schema version {version}, this CrossLayer reads version {SCHEMA_VERSION}; "
+                                  "index the bundles into a new file", location=str(self.path))
+            for statement in ((_V1 + ";" if empty else "") + _V2).split(";"):
+                self._db.execute(statement)
+            if not empty:
+                self._backfill()
+            self._db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+
+    def _backfill(self) -> None:
+        """Fill the version 2 columns of version 1 rows from their bundles.
+
+        A run whose bundle is gone, unreadable or now another run keeps its row, with no build and no KPIs.
+        """
+        for run_id, path in self._db.execute("SELECT run_id, bundle_path FROM runs").fetchall():
+            try:
+                record = self._read(Path(path))
+            except (ConfigError, OSError, ValueError, TypeError, AttributeError):
+                continue
+            if record["run"]["run_id"] != run_id:
+                continue
+            self._db.execute("UPDATE runs SET build = ?, errors = ? WHERE run_id = ?",
+                             (record["run"]["build"], record["run"]["errors"], run_id))
+            self._db.executemany("UPDATE contract_results SET message = ? WHERE run_id = ? AND contract_id = ?",
+                                 [(row[-1], run_id, row[0]) for row in record["results"]])
+            self._insert_kpis(run_id, record["kpis"])
 
     def close(self) -> None:
         self._db.close()
@@ -309,8 +371,7 @@ class RunIndex:
                                            run["started_at"]))
         if not dry_run:
             with self._db:
-                for table in ("hypotheses", "contract_results", "runs"):
-                    self._db.executemany(f"DELETE FROM {table} WHERE run_id = ?", [(d.run_id,) for d in doomed])
+                self._forget([d.run_id for d in doomed])
         return doomed, len(runs) - len(doomed)
 
     def verify(self, *, forget: bool = False) -> list[VerifyOutcome]:
@@ -337,11 +398,13 @@ class RunIndex:
                         status = "tampered"
             outcomes.append(VerifyOutcome(run["run_id"], run["bundle_path"], run["experiment"], status, problems))
         if forget:
-            doomed = [(o.run_id,) for o in outcomes if o.status != "ok"]
             with self._db:
-                for table in ("hypotheses", "contract_results", "runs"):
-                    self._db.executemany(f"DELETE FROM {table} WHERE run_id = ?", doomed)
+                self._forget([o.run_id for o in outcomes if o.status != "ok"])
         return outcomes
+
+    def _forget(self, run_ids: list[str]) -> None:
+        for table in ("kpis", "hypotheses", "contract_results", "runs"):
+            self._db.executemany(f"DELETE FROM {table} WHERE run_id = ?", [(run_id,) for run_id in run_ids])
 
     def _read(self, bundle: Path) -> dict[str, Any]:
         manifest = load_manifest(bundle)
@@ -352,16 +415,19 @@ class RunIndex:
         localization = manifest.get("localization") or {}
         events = manifest.get("events") or {}
         timings = _optional(bundle, "timings.json")
+        versions = _optional(bundle, "versions.json") or {}
         contracts = _optional(bundle, "contracts.json")
         if contracts is None:
             raise ConfigError("bundle has no contracts.json", location=str(bundle))
-        results = []
+        results, kpis = [], []
         for entry in contracts.get("contracts", []):
             result = entry.get("result") or {}
             if not result.get("contract_id") or not result.get("verdict"):
                 raise ConfigError("a contract result has no contract_id or verdict", location=str(bundle / "contracts.json"))
             results.append((result["contract_id"], result.get("version"), result.get("owner"), result.get("severity"),
-                            result["verdict"], result.get("first_violation_ns"), result.get("summary")))
+                            result["verdict"], result.get("first_violation_ns"), result.get("summary"),
+                            _failure_message(result)))
+            kpis += [(result["contract_id"], *k.values()) for k in contract_kpis(entry)]
         run = {
             "run_id": run_id, "bundle_path": str(bundle), "experiment": experiment["name"],
             "adapter": (manifest.get("adapter") or {}).get("name"), "mode": manifest.get("mode"),
@@ -371,10 +437,13 @@ class RunIndex:
             "fingerprint": events.get("fingerprint"), "localization_status": localization.get("status"),
             "faults": _json(manifest.get("faults") or []), "ground_truth": _json(manifest.get("ground_truth")),
             "timings": _json((timings or {}).get("stages")),
+            # What the caller says was built, else what the adapter knows about the system it ran.
+            "build": (versions.get("environment") or {}).get("build") or (manifest.get("adapter") or {}).get("system_version"),
+            "errors": _json([f"[{e.get('stage')}] {mask(str(e.get('message')))}" for e in manifest.get("errors") or []]),
         }
         hypotheses = [(rank, h.get("subsystem"), h.get("interface"), h.get("probability"))
                       for rank, h in enumerate((localization.get("top") or [])[:TOP_HYPOTHESES], start=1)]
-        return {"bundle": bundle, "run": run, "results": results, "hypotheses": hypotheses}
+        return {"bundle": bundle, "run": run, "results": results, "hypotheses": hypotheses, "kpis": kpis}
 
     def _insert(self, record: dict[str, Any]) -> None:
         run = record["run"]
@@ -382,11 +451,16 @@ class RunIndex:
         self._db.execute(f"INSERT INTO runs ({columns}) VALUES ({', '.join('?' for _ in run)})", tuple(run.values()))
         self._db.executemany(
             "INSERT INTO contract_results (run_id, contract_id, version, owner, severity, verdict, "
-            "first_violation_ns, summary) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            "first_violation_ns, summary, message) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             [(run["run_id"], *row) for row in record["results"]])
         self._db.executemany(
             "INSERT INTO hypotheses (run_id, rank, subsystem, interface, probability) VALUES (?, ?, ?, ?, ?)",
             [(run["run_id"], *row) for row in record["hypotheses"]])
+        self._insert_kpis(run["run_id"], record["kpis"])
+
+    def _insert_kpis(self, run_id: str, rows: list[tuple[Any, ...]]) -> None:
+        self._db.executemany("INSERT INTO kpis (run_id, contract_id, kpi, value, unit, better, bound) "
+                             "VALUES (?, ?, ?, ?, ?, ?, ?)", [(run_id, *row) for row in rows])
 
     # -- reading -------------------------------------------------------
 
@@ -511,12 +585,15 @@ class RunIndex:
 
     def _run_dict(self, row: sqlite3.Row) -> dict[str, Any]:
         doc = dict(row)
-        for key in ("faults", "ground_truth", "timings"):
+        for key in ("faults", "ground_truth", "timings", "errors"):
             doc[key] = None if doc[key] is None else json.loads(doc[key])
         doc["contracts"] = [dict(r) for r in self._db.execute(
-            "SELECT contract_id, version, owner, severity, verdict, first_violation_ns, summary "
+            "SELECT contract_id, version, owner, severity, verdict, first_violation_ns, summary, message "
             "FROM contract_results WHERE run_id = ? ORDER BY contract_id", (doc["run_id"],))]
         doc["hypotheses"] = [dict(r) for r in self._db.execute(
             "SELECT rank, subsystem, interface, probability FROM hypotheses WHERE run_id = ? ORDER BY rank",
+            (doc["run_id"],))]
+        doc["kpis"] = [dict(r) for r in self._db.execute(
+            "SELECT contract_id, kpi, value, unit, better, bound FROM kpis WHERE run_id = ? ORDER BY contract_id, kpi",
             (doc["run_id"],))]
         return doc

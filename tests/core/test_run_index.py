@@ -194,8 +194,129 @@ def test_schema_version_is_checked(tmp_path):
     db.execute(f"PRAGMA user_version = {SCHEMA_VERSION + 1}")
     db.commit()
     db.close()
-    with pytest.raises(ConfigError, match="schema version 2, this CrossLayer reads version 1"):
+    with pytest.raises(ConfigError, match=f"schema version {SCHEMA_VERSION + 1}, this CrossLayer reads version {SCHEMA_VERSION}"):
         RunIndex(path)
+
+
+# The version 1 schema exactly as it was released, to test the upgrade against.
+V1_SCHEMA = """
+CREATE TABLE runs (
+    run_id TEXT PRIMARY KEY,
+    bundle_path TEXT NOT NULL,
+    experiment TEXT NOT NULL,
+    adapter TEXT,
+    mode TEXT,
+    config_hash TEXT NOT NULL,
+    seed INTEGER,
+    verdict TEXT NOT NULL,
+    started_at TEXT,
+    finished_at TEXT,
+    event_count INTEGER,
+    fingerprint TEXT,
+    localization_status TEXT,
+    faults TEXT NOT NULL,
+    ground_truth TEXT,
+    timings TEXT
+);
+CREATE INDEX runs_experiment ON runs (experiment, started_at);
+CREATE TABLE contract_results (
+    run_id TEXT NOT NULL REFERENCES runs (run_id),
+    contract_id TEXT NOT NULL,
+    version INTEGER,
+    owner TEXT,
+    severity TEXT,
+    verdict TEXT NOT NULL,
+    first_violation_ns INTEGER,
+    summary TEXT,
+    PRIMARY KEY (run_id, contract_id)
+);
+CREATE INDEX contract_results_id ON contract_results (contract_id);
+CREATE TABLE hypotheses (
+    run_id TEXT NOT NULL REFERENCES runs (run_id),
+    rank INTEGER NOT NULL,
+    subsystem TEXT NOT NULL,
+    interface TEXT,
+    probability REAL,
+    PRIMARY KEY (run_id, rank)
+);
+PRAGMA user_version = 1;
+"""
+
+
+def _version_1(path: Path, bundles: list[Path]) -> Path:
+    """A version 1 database holding ``bundles``, as the release that wrote version 1 stored them."""
+    with RunIndex(path.with_suffix(".v2"), create=True) as current:
+        current.add(bundles)
+    db = sqlite3.connect(path)
+    db.executescript(V1_SCHEMA)
+    db.execute("ATTACH ? AS v2", (str(path.with_suffix(".v2")),))
+    for table in ("runs", "contract_results", "hypotheses"):
+        columns = ", ".join(c[1] for c in db.execute(f"PRAGMA main.table_info({table})"))
+        db.execute(f"INSERT INTO main.{table} ({columns}) SELECT {columns} FROM v2.{table}")
+    db.commit()
+    db.close()
+    return path
+
+
+def _dump(db: sqlite3.Connection) -> dict[str, list[tuple]]:
+    return {t: sorted(map(tuple, db.execute(f"SELECT * FROM {t}")), key=repr)
+            for t in ("runs", "contract_results", "hypotheses", "kpis")}
+
+
+def test_a_version_1_index_is_upgraded_in_place_and_filled_from_its_bundles(tmp_path, runs_dir):
+    path = _version_1(tmp_path / "old.sqlite", [runs_dir])
+    fresh = sqlite3.connect(path.with_suffix(".v2"))
+    with RunIndex(path) as index:
+        assert _dump(index._db) == _dump(fresh)  # as if every bundle had been indexed by this version
+        tables = ("SELECT m.name, p.name, p.type FROM sqlite_master m, pragma_table_info(m.name) p "
+                  "WHERE m.type = 'table' ORDER BY 1, p.cid")
+        assert [tuple(r) for r in index._db.execute(tables)] == fresh.execute(tables).fetchall()
+        assert {r["build"] for r in index.runs()} != {None} and all(r["kpis"] for r in index.runs())
+    fresh.close()
+    with RunIndex(path) as again:
+        assert len(again.runs()) == 2 and again._db.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
+
+
+def test_the_upgrade_keeps_runs_whose_bundle_is_gone_or_replaced(tmp_path, runs_dir):
+    kept = _bundle(runs_dir, "sensor-pipeline-baseline")
+    gone, replaced = tmp_path / "gone", tmp_path / "replaced"
+    _clone(kept, gone, run_id="gone-1", started_at="2030-01-01T00:00:00.000Z")
+    _clone(kept, replaced, run_id="replaced-1", started_at="2030-01-02T00:00:00.000Z")
+    path = _version_1(tmp_path / "old.sqlite", [kept, gone, replaced])
+    shutil.rmtree(gone)
+    manifest = json.loads((replaced / "manifest.json").read_text())
+    (replaced / "manifest.json").write_text(json.dumps({**manifest, "run_id": "someone-else"}))
+    with RunIndex(path) as index:
+        runs = {r["run_id"]: r for r in index.runs()}
+        assert len(runs) == 3 and all(len(r["contracts"]) == 9 for r in runs.values())
+        assert runs["gone-1"]["build"] is runs["replaced-1"]["build"] is None
+        assert [bool(r["kpis"]) for r in runs.values()].count(True) == 1
+
+
+def test_an_upgrade_that_fails_changes_nothing(tmp_path, runs_dir, monkeypatch):
+    path = _version_1(tmp_path / "old.sqlite", [runs_dir])
+    before = path.read_bytes()
+    monkeypatch.setattr(RunIndex, "_backfill", lambda self: 1 / 0)
+    with pytest.raises(ZeroDivisionError):
+        RunIndex(path)
+    db = sqlite3.connect(path)
+    assert db.execute("PRAGMA user_version").fetchone()[0] == 1
+    assert "build" not in {c[1] for c in db.execute("PRAGMA table_info(runs)")}
+    db.close()
+    assert path.read_bytes() == before
+
+
+def test_the_build_is_the_label_or_else_the_system_version(tmp_path, runs_dir):
+    source = _bundle(runs_dir, "sensor-pipeline-baseline")
+    labeled = _clone(source, tmp_path / "b", run_id="labeled", started_at="2030-01-01T00:00:00.000Z")
+    versions = json.loads((labeled / "versions.json").read_text())
+    versions["environment"]["build"] = "nightly-9"
+    (labeled / "versions.json").write_text(json.dumps(versions))
+    with RunIndex(tmp_path / "i.sqlite", create=True) as idx:
+        idx.add([source, labeled])
+        builds = {r["run_id"]: r["build"] for r in idx.runs()}
+    assert builds.pop("labeled") == "nightly-9"
+    assert [b.startswith("sim.py sha256:") for b in builds.values()] == [True]
 
 
 def test_refuses_foreign_databases(tmp_path):
@@ -490,7 +611,7 @@ def _read_csv(path: Path) -> tuple[list[str], list[list[str]]]:
 
 def test_export_csv_row_counts_and_columns_match_the_index(tmp_path, index):
     counts = index.export_csv(tmp_path / "out")
-    assert counts == dict(zip(("runs", "contract_results", "hypotheses"), _counts(index)))
+    assert {t: n for t, n in counts.items() if t != "kpis"} == dict(zip(("runs", "contract_results", "hypotheses"), _counts(index)))
     assert counts["runs"] == 2
     for table, rows in counts.items():
         header, body = _read_csv(tmp_path / "out" / f"{table}.csv")
@@ -515,8 +636,8 @@ def test_export_csv_round_trips_commas_quotes_and_newlines(tmp_path, index):
 
 def test_export_csv_of_an_empty_index_writes_headers_only(tmp_path):
     with RunIndex(tmp_path / "empty.sqlite", create=True) as empty:
-        assert empty.export_csv(tmp_path / "new" / "dir") == {"runs": 0, "contract_results": 0, "hypotheses": 0}
-    for table in ("runs", "contract_results", "hypotheses"):
+        assert empty.export_csv(tmp_path / "new" / "dir") == {"runs": 0, "contract_results": 0, "hypotheses": 0, "kpis": 0}
+    for table in ("runs", "contract_results", "hypotheses", "kpis"):
         header, body = _read_csv(tmp_path / "new" / "dir" / f"{table}.csv")
         assert header and body == []
 
@@ -526,7 +647,7 @@ def test_export_csv_is_deterministic_and_replaces_files(tmp_path, index):
     first = {p.name: p.read_bytes() for p in (tmp_path / "out").iterdir()}
     index.export_csv(tmp_path / "out")
     assert {p.name: p.read_bytes() for p in (tmp_path / "out").iterdir()} == first
-    assert sorted(first) == ["contract_results.csv", "hypotheses.csv", "runs.csv"]
+    assert sorted(first) == ["contract_results.csv", "hypotheses.csv", "kpis.csv", "runs.csv"]
 
 
 def test_export_csv_target_that_is_a_file_is_a_config_error(tmp_path, index):
@@ -540,7 +661,7 @@ def test_cli_index_export(tmp_path, index, capsys):
     db, out = str(index.path), tmp_path / "csv"
     assert main(["index", "export", "--csv", str(out), "--db", db, "--json"]) == 0
     doc = json.loads(capsys.readouterr().out)
-    assert doc["files"]["runs.csv"] == 2 and set(doc["files"]) == {"runs.csv", "contract_results.csv", "hypotheses.csv"}
+    assert doc["files"]["runs.csv"] == 2 and set(doc["files"]) == {"runs.csv", "contract_results.csv", "hypotheses.csv", "kpis.csv"}
     assert main(["index", "export", "--csv", str(out), "--db", db]) == 0
     assert "runs.csv (2 row(s))" in capsys.readouterr().out
     assert main(["index", "export", "--csv", str(out), "--db", str(tmp_path / "none.sqlite")]) == 4

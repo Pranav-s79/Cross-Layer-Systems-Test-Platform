@@ -15,6 +15,12 @@ from crosslayer.core.results import RunIndex, Tolerances, analyze, failing_findi
 EXPERIMENTS = Path(__file__).resolve().parents[2] / "experiments" / "reference"
 
 
+# The columns a copied row needs; those the index added later stay empty.
+V1_RUNS = ("run_id, bundle_path, experiment, adapter, mode, config_hash, seed, verdict, started_at, finished_at, "
+           "event_count, fingerprint, localization_status, faults, ground_truth, timings")
+V1_RESULTS = "run_id, contract_id, version, owner, severity, verdict, first_violation_ns, summary"
+
+
 def run(n: int, verdict="pass", contracts=None, timings=None, *, experiment="exp", seed=1, config="h1"):
     """A run dict as RunIndex.runs() returns it; run n starts at minute n."""
     return {"run_id": f"r{n}", "experiment": experiment, "seed": seed, "config_hash": config, "verdict": verdict,
@@ -219,10 +225,10 @@ def _clone_latest(db: Path, tmp_path: Path, *, verdict: str, fail_contract: str 
     copy = tmp_path / "copy.sqlite"
     copy.write_bytes(db.read_bytes())
     con = sqlite3.connect(copy)
-    con.execute("INSERT INTO runs SELECT 'cloned-run', bundle_path, experiment, adapter, mode, config_hash, seed, ?, ?, "
+    con.execute(f"INSERT INTO runs ({V1_RUNS}) SELECT 'cloned-run', bundle_path, experiment, adapter, mode, config_hash, seed, ?, ?, "
                 "finished_at, event_count, fingerprint, localization_status, faults, ground_truth, timings FROM runs",
                 (verdict, started_at))
-    con.execute("INSERT INTO contract_results SELECT 'cloned-run', contract_id, version, owner, severity, verdict, "
+    con.execute(f"INSERT INTO contract_results ({V1_RESULTS}) SELECT 'cloned-run', contract_id, version, owner, severity, verdict, "
                 "first_violation_ns, summary FROM contract_results")
     if fail_contract:
         con.execute("UPDATE contract_results SET verdict = 'fail', first_violation_ns = 42 "
