@@ -16,7 +16,7 @@
     crosslayer check FILE... [--json] validate contract or experiment files
     crosslayer contracts show ID FILE... [--json]   one contract's resolved definition, file and line
     crosslayer contracts unused BUNDLE FILE... [--json]  contracts that selected no event (exit 1 if any)
-    crosslayer test-contracts FILE... run contract tests (known-good / known-bad traces); --json
+    crosslayer test-contracts FILE... run contract tests (known-good / known-bad traces); --json, --junit PATH
     crosslayer lint FILE...           static checks; --adapter for catalog checks, --strict, --json
     crosslayer schema [NAME]          JSON Schemas for editors (--write DIR)
     crosslayer diff-contracts OLD NEW [--json] per-owner changelog; fails on unversioned semantic changes
@@ -72,7 +72,11 @@ from crosslayer.core.contracts.model import Criticality, FindingKind
 from crosslayer.core.contracts.lint import LintLevel
 from crosslayer.core.contracts.usage import contract_usage
 from crosslayer.core.telemetry.store import read_events_jsonl
-from crosslayer.core.contracts.testing import load_contract_tests, run_contract_tests
+from crosslayer.core.contracts.testing import (
+    load_contract_tests,
+    render_contract_tests_junit,
+    run_contract_tests,
+)
 from crosslayer.core.contracts.versioning import diff_contracts, render_changelog
 from crosslayer.core.orchestrator.lint import lint_contract_file, lint_experiment
 from crosslayer.core.errors import ConfigError
@@ -796,11 +800,15 @@ def _cmd_contracts_unused(args: argparse.Namespace) -> int:
 
 
 def _cmd_test_contracts(args: argparse.Namespace) -> int:
+    if args.junit is not None:
+        _check_writable(args.junit, "--junit")
     failed = 0
+    reports = []
     uncovered_total: list[str] = []
     files_out: list[dict] = []
     for path in args.files:
         report = run_contract_tests(path)
+        reports.append(report)
         uncovered = report.uncovered()
         if args.json:
             files_out.append({
@@ -834,6 +842,8 @@ def _cmd_test_contracts(args: argparse.Namespace) -> int:
         failed += sum(not r.passed for r in report.results)
         uncovered_total += uncovered
     status = 1 if failed or (args.require_coverage and uncovered_total) else 0
+    if args.junit is not None:
+        args.junit.write_text(render_contract_tests_junit(reports), encoding="utf-8", newline="\n")
     if args.json:
         print(json.dumps({"passed": status == 0, "failed_cases": failed, "files": files_out}, indent=2))
     else:
@@ -1526,6 +1536,8 @@ def build_parser() -> argparse.ArgumentParser:
     tests.add_argument("--require-coverage", action="store_true",
                        help="fail unless every contract has a passing known-good and known-bad case")
     tests.add_argument("--json", action="store_true", help="print one JSON document instead of text")
+    tests.add_argument("--junit", type=Path, metavar="PATH",
+                       help="also write a JUnit XML file with one test case per contract test")
     tests.set_defaults(func=_cmd_test_contracts)
 
     lint = sub.add_parser("lint", help="statically check contract or experiment files")
