@@ -37,7 +37,7 @@ CONTRACT_TESTS = (
     "experiments/textlog/contract_tests.yaml",
 )
 MS = 1_000_000
-SEEDS = range(12)
+SEEDS = (*range(12), 26, 82, 91)  # the last three contest a response (_ResponseState.contested)
 
 
 # -- traces ----------------------------------------------------------------------
@@ -49,6 +49,9 @@ def trace(seed: int) -> list[NormalizedEvent]:
     # Two long traces, so that more findings arise than a contract stores.
     n = 700 if seed in (3, 7) else rng.randrange(0, 70)
     keys = 40 if seed == 3 else 4
+    types = ("req", "req", "ack", "ack", "nak", "msg.open", "msg.close", "tick")
+    if seed >= 12:  # short and dense: events that are trigger and response at once, meeting others at one time
+        n, keys, types = rng.randrange(2, 7), 1, ("msg.open", "msg.close")
     t, events = 0, []
     for i in range(n):
         t += rng.choice((0, 0, 0, 1, 1, 2, 5)) * MS
@@ -65,7 +68,7 @@ def trace(seed: int) -> list[NormalizedEvent]:
             attributes["a.seq"] = "not a number"
         events.append(NormalizedEvent(
             run_id="parity", event_id=f"e{i}", source_system="random", subsystem=rng.choice(("a", "b")),
-            timestamp_ns=t, event_type=rng.choice(("req", "req", "ack", "ack", "nak", "msg.open", "msg.close", "tick")),
+            timestamp_ns=t, event_type=rng.choice(types),
             correlation_ids={"k": rng.randrange(keys)} if rng.random() < 0.9 else {},
             attributes=attributes, raw_artifact_ref=f"raw.log#L{i}"))
     return events
