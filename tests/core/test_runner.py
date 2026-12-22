@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import shutil
 import xml.etree.ElementTree as ET
+from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -252,6 +253,31 @@ def test_analyze_mode_uses_inputs(tmp_path):
     assert result.manifest["mode"] == "analyze"
     assert result.manifest["execution"] is None
     assert result.manifest["inputs"][0]["path"] == str(log.resolve())
+
+
+def test_a_build_label_is_recorded_and_hashed_but_is_not_configuration(tmp_path, monkeypatch):
+    monkeypatch.delenv("CROSSLAYER_BUILD", raising=False)
+    unlabeled = runner(tmp_path, FakeAdapter()).run(experiment(tmp_path))
+    monkeypatch.setenv("CROSSLAYER_BUILD", "nightly-7")
+    labeled = runner(tmp_path, FakeAdapter()).run(experiment(tmp_path))
+    versions = labeled.bundle_dir / "versions.json"
+    assert load_json(labeled.bundle_dir, "versions.json")["environment"]["build"] == "nightly-7"
+    assert labeled.manifest["config_hash"] == unlabeled.manifest["config_hash"]
+    versions.write_text(versions.read_text(encoding="utf-8").replace("nightly-7", "nightly-8"), encoding="utf-8")
+    assert verify_bundle(labeled.bundle_dir) == ["modified: versions.json"]
+    monkeypatch.setenv("CROSSLAYER_BUILD", "a\nb")
+    before = sorted((tmp_path / "runs").iterdir())
+    with pytest.raises(ConfigError, match="CROSSLAYER_BUILD"):
+        runner(tmp_path, FakeAdapter()).run(experiment(tmp_path))
+    assert sorted((tmp_path / "runs").iterdir()) == before
+
+
+def test_the_manifest_names_the_system_version_that_ran(tmp_path):
+    class Configured(FakeAdapter):
+        def describe_for(self, parameters, base_dir):
+            return replace(self.describe(), system_version="core-b 2.0")
+
+    assert runner(tmp_path, Configured()).run(experiment(tmp_path)).manifest["adapter"]["system_version"] == "core-b 2.0"
 
 
 def test_same_second_runs_get_distinct_ids(tmp_path):

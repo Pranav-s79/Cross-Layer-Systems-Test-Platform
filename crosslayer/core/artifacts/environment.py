@@ -2,12 +2,17 @@
 
 from __future__ import annotations
 
+import os
 import platform
 import subprocess
 from pathlib import Path
 from typing import Any
 
 import crosslayer
+from crosslayer.core.errors import ConfigError
+
+BUILD_VARIABLE = "CROSSLAYER_BUILD"
+MAX_BUILD_LABEL = 200
 
 
 def _git(args: list[str], cwd: Path) -> str | None:
@@ -43,9 +48,23 @@ def git_info(path: Path) -> dict[str, Any] | None:
     }
 
 
+def build_label() -> str | None:
+    """The build of the system under test, as the caller names it (``CROSSLAYER_BUILD``), or None.
+
+    An environment variable, so one setting in a CI job labels every run it
+    starts, in worker processes too. It is not part of the config hash: two
+    builds tested the same way must stay comparable.
+    """
+    label = os.environ.get(BUILD_VARIABLE, "").strip()
+    if len(label) > MAX_BUILD_LABEL or not label.isprintable():
+        raise ConfigError(f"must be at most {MAX_BUILD_LABEL} printable characters", location=BUILD_VARIABLE)
+    return label or None
+
+
 def capture_environment() -> dict[str, Any]:
     source_root = Path(crosslayer.__file__).resolve().parent.parent
     return {
+        "build": build_label(),
         "crosslayer_version": crosslayer.__version__,
         "crosslayer_git": git_info(source_root),
         "python": {

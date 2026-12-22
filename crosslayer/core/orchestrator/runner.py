@@ -235,7 +235,9 @@ class ExperimentRunner:
             plan = self.plan(experiment)
         adapter = plan.adapter
         description = adapter.describe()
+        structure = adapter.describe_for(experiment.parameters, experiment.base_dir)
         config_hash = experiment.config_hash(plan.adapter_contracts)
+        environment = self._environment_record()
 
         self.output_root.mkdir(parents=True, exist_ok=True)
         started = self._clock()
@@ -257,7 +259,7 @@ class ExperimentRunner:
         bundle.write_json(
             "versions.json",
             {
-                "environment": self._environment_record(),
+                "environment": environment,
                 "adapter": description.to_dict(),
                 "capabilities": sorted(plan.capabilities),
             },
@@ -314,7 +316,6 @@ class ExperimentRunner:
         # nothing, which produces misleading failures. Skip evaluation instead.
         with timer.stage("evaluate"):
             results = evaluate_contracts(plan.contracts, events) if have_events else []
-            structure = adapter.describe_for(experiment.parameters, experiment.base_dir)
             localization = localize(structure, results).to_dict()
         verdict = Verdict.ERROR if errors else aggregate_verdict(results)
 
@@ -354,7 +355,7 @@ class ExperimentRunner:
                 "name": description.name,
                 "adapter_version": description.adapter_version,
                 "system": description.system,
-                "system_version": description.system_version,
+                "system_version": structure.system_version,  # what ran, not the adapter's default
             },
             "build": build_details,
             "execution": execution.to_dict() if execution else None,

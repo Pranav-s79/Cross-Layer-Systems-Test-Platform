@@ -11,11 +11,12 @@ import pytest
 import crosslayer
 from crosslayer.core.artifacts import environment
 from crosslayer.core.artifacts.environment import capture_environment, git_info
+from crosslayer.core.errors import ConfigError
 
 
 def test_capture_fields():
     env = capture_environment()
-    assert set(env) == {"crosslayer_version", "crosslayer_git", "python", "platform"}
+    assert set(env) == {"build", "crosslayer_version", "crosslayer_git", "python", "platform"}
     assert env["crosslayer_version"] == crosslayer.__version__
     assert env["python"] == {
         "version": platform.python_version(),
@@ -26,6 +27,17 @@ def test_capture_fields():
         "release": platform.release(),
         "machine": platform.machine(),
     }
+
+
+def test_the_build_label_comes_from_the_environment(monkeypatch):
+    monkeypatch.delenv("CROSSLAYER_BUILD", raising=False)
+    assert capture_environment()["build"] is None
+    monkeypatch.setenv("CROSSLAYER_BUILD", "  nightly-1042 ")
+    assert capture_environment()["build"] == "nightly-1042"
+    for bad in ("two\nlines", "x" * 201):
+        monkeypatch.setenv("CROSSLAYER_BUILD", bad)
+        with pytest.raises(ConfigError, match="CROSSLAYER_BUILD"):
+            capture_environment()
 
 
 def test_capture_is_stable_between_calls():
