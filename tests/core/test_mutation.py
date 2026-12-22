@@ -126,7 +126,11 @@ def test_localization_is_scored_only_on_labeled_kills(tmp_path):
     loc = outcome.results["summary"]["localization"]
     # the failing contract is client -> server, so the labeled server mutants rank second
     assert loc == {"scored": 2, "top1": 0, "top3": 2, "confident": 0, "confident_right": 0}
-    assert all(m["rank"] == 2 for m in outcome.results["mutants"] if m["status"] == "killed")
+    killed = [m for m in outcome.results["mutants"] if m["status"] == "killed"]
+    assert all(m["rank"] == 2 for m in killed)
+    # what learning from a campaign needs: the whole ranking, what failed first, and what passed
+    assert all(list(m["localization"]["ranking"])[:2] == ["client", "server"] and m["first_contracts"] == ["demo.req_acked"]
+               and m["passed"] == [] for m in killed)
 
 
 def test_contracts_that_detect_nothing_are_listed_with_zero():
