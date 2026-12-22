@@ -170,11 +170,11 @@ def _indexed(tmp_path: Path, *names: str) -> Path:
 
 
 def _repeat_latest(db: Path, run_id: str = "rerun", verdict: str | None = None) -> None:
-    """Index a later repeat of every run (same configuration), optionally with one contract failing."""
+    """Index a later repeat of every run (same configuration and build), optionally with one contract failing."""
     with sqlite3.connect(db) as conn:
-        conn.execute(f"INSERT INTO runs ({V1_RUNS}) SELECT ?, bundle_path, experiment, adapter, mode, config_hash, seed, verdict, "
+        conn.execute(f"INSERT INTO runs ({V1_RUNS}, build) SELECT ?, bundle_path, experiment, adapter, mode, config_hash, seed, verdict, "
                      "'2999-01-01T00:00:00Z', finished_at, event_count, fingerprint, localization_status, faults, "
-                     "ground_truth, timings FROM runs WHERE experiment = 'sensor-pipeline-baseline'", (run_id,))
+                     "ground_truth, timings, build FROM runs WHERE experiment = 'sensor-pipeline-baseline'", (run_id,))
         conn.execute(f"INSERT INTO contract_results ({V1_RESULTS}) SELECT ?, contract_id, version, owner, severity, verdict, "
                      "first_violation_ns, summary FROM contract_results WHERE run_id IN "
                      "(SELECT run_id FROM runs WHERE experiment = 'sensor-pipeline-baseline' AND run_id != ?)",
