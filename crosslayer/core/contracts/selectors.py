@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from fnmatch import fnmatchcase
+from functools import lru_cache
 from typing import Any, Mapping
 
 from crosslayer.core.contracts.expressions import Expression
@@ -30,6 +31,12 @@ def _same_value(actual: Any, expected: Any) -> bool:
     return actual == expected
 
 
+@lru_cache(maxsize=4096)
+def _any_pattern(patterns: tuple[str, ...], name: str) -> bool:
+    """Cached because a trace repeats few event types and subsystems many times."""
+    return any(fnmatchcase(name, p) for p in patterns)
+
+
 @dataclass(frozen=True)
 class Selector:
     event_types: tuple[str, ...] = ()
@@ -40,9 +47,9 @@ class Selector:
     where: Expression | None = None
 
     def matches(self, event: NormalizedEvent) -> bool:
-        if self.event_types and not any(fnmatchcase(event.event_type, p) for p in self.event_types):
+        if self.event_types and not _any_pattern(self.event_types, event.event_type):
             return False
-        if self.subsystems and not any(fnmatchcase(event.subsystem, p) for p in self.subsystems):
+        if self.subsystems and not _any_pattern(self.subsystems, event.subsystem):
             return False
         if self.source_systems and event.source_system not in self.source_systems:
             return False

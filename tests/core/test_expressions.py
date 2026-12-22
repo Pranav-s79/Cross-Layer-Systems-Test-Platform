@@ -128,3 +128,11 @@ def test_random_disallowed_syntax_is_rejected_at_load():
         source = _random_expr(rng, depth=2) + rng.choice((" + ", " and ", " == ")) + f"({bad})"
         with pytest.raises(ExpressionError):
             Expression(source, names=set(_RANDOM_NAMES))
+
+
+def test_expressions_survive_pickling_for_worker_processes():
+    import pickle
+
+    expr = pickle.loads(pickle.dumps(Expression('e.attributes["a.b"] > 2', names={"e"}, location="here")))
+    assert expr.evaluate(e=ev("x.y", 0, attrs={"a.b": 3})) is True
+    assert expr.references() == {("attributes", "a.b")}
