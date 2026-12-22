@@ -33,12 +33,12 @@ _PRESETS = (
     ),
     Preset(
         "flaky-by-owner",
-        "Contracts whose verdict differs between runs of one experiment, seed and config hash, "
+        "Contracts whose verdict differs between runs of one experiment, seed, config hash and build, "
         "counted per contract owner (as `crosslayer flaky`, without the run-verdict subject).",
         ("owner", "flaky_contracts", "distinct_contracts", "runs_involved"),
-        "WITH g AS (SELECT r.experiment, r.seed, r.config_hash, c.contract_id, c.owner, count(*) AS runs "
+        "WITH g AS (SELECT r.experiment, r.seed, r.config_hash, r.build, c.contract_id, c.owner, count(*) AS runs "
         "FROM runs r JOIN contract_results c USING (run_id) "
-        "GROUP BY r.experiment, r.seed, r.config_hash, c.contract_id, c.owner "
+        "GROUP BY r.experiment, r.seed, r.config_hash, r.build, c.contract_id, c.owner "
         "HAVING count(DISTINCT c.verdict) > 1) "
         "SELECT coalesce(owner, '(none)') AS owner, count(*) AS flaky_contracts, "
         "count(DISTINCT contract_id) AS distinct_contracts, sum(runs) AS runs_involved "

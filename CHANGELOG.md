@@ -5,6 +5,14 @@ All notable changes are recorded here, in the
 
 ## [Unreleased]
 
+- Add `crosslayer kpi`: compares the measured values (latencies, rates, counts) of an experiment's newest build with an older one by a rank test, corrected for the number of KPIs; exit 1 on a regression, 2 when there are too few runs to judge. It names the first build that got worse.
+- Add `crosslayer triage`: groups failing runs that started to fail the same way, with the reason, owner, first and last run. A group is a shared symptom, not a proven common fault; error rates are in `docs/triage.md`.
+- Add `CROSSLAYER_BUILD`: names the build under test. It is recorded in the bundle and the run index; `crosslayer history --owner TEAM` lists the failures of one team's contracts.
+- The run index moves to schema 2 (builds, KPIs, failure messages) and upgrades version 1 databases in place.
+- The dashboard shows KPI regressions and failure groups.
+- Fix `crosslayer regressions` passing when a contract disappeared or stopped being judged: `removed` and `lost_coverage` now fail the gate.
+- `crosslayer flaky` compares only runs of the same build: a verdict that changed with the build is a regression, not flakiness. Findings gain `build`.
+- Fix wide tables making a report page scroll sideways on a phone.
 - Redesign `report.html`, the dashboard and the mutation report with one shared style. A run report now opens with the answer in one sentence, then each failed contract with the raw line behind it, the likely origin, a timeline, a map of the subsystems, all contracts and the run's details, on one page instead of six steps. The pages follow light and dark mode, reflow to a phone, print, and are tested for text contrast; no verdict is shown by color alone.
 - `crosslayer dashboard` lists every experiment with its latest verdict and its last runs, failing ones first; `--json` gains `series`.
 - The mutation score is no longer rounded before it is printed or compared with `--min-score`: 283 of 284 printed as 99.7% in the terminal and 99.6% in the report.

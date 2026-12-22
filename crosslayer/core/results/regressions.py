@@ -8,8 +8,10 @@ that has lasted several runs is still a regression until a run passes again. Onl
 labels are never consulted.
 
 Findings are of two classes. ``regression`` findings make the command fail: the
-run verdict or a contract's verdict got worse (to ``fail`` or ``error``). The
-rest are ``change`` findings: recoveries, other verdict changes, stage timings
+run verdict or a contract's verdict got worse (to ``fail`` or ``error``), a
+contract that used to pass is no longer verified (``lost_coverage``), or a
+contract is gone (``removed``); the last two are the terms ``crosslayer
+compare`` uses. The rest are ``change`` findings: recoveries, other verdict changes, stage timings
 slower than the baseline by more than the tolerance, and first-violation times
 that moved by more than the tolerance. Timings are wall-clock seconds, so a
 slowdown needs both the relative tolerance and an absolute floor to be reported.
@@ -22,6 +24,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Sequence
 
 from crosslayer.core.errors import ConfigError
+from crosslayer.core.orchestrator.compare import classify
 
 BAD = frozenset({"fail", "error"})
 DEFAULT_TIMING_TOLERANCE = 0.5
@@ -44,7 +47,7 @@ class Tolerances:
 
 @dataclass
 class Finding:
-    kind: str           # verdict | contract | timing | first_violation
+    kind: str           # one of KINDS
     severity: str       # regression | change
     subject: str        # the contract id, stage name, or "run"
     summary: str
@@ -113,10 +116,19 @@ def _contract_findings(series: Sequence[dict[str, Any]], latest: dict[str, Any],
     The baseline is the run just before that streak, so a failure that has
     lasted several runs is still reported, against the last run that was
     different. A contract that has had its verdict in every run is unchanged.
+    Runs that evaluated nothing (a crash before evaluation) say nothing about
+    any contract, so they are left out; their run verdict reports them.
     """
-    findings: list[Finding] = []
+    if not latest["contracts"]:
+        return []
+    series = [r for r in series if r["contracts"]]
+    findings = _removed_findings(series, latest)
     for contract_id, now in sorted(_results(latest).items()):
         verdict = now["verdict"]
+        lost = _lost_coverage(series, contract_id, verdict)
+        if lost:
+            findings.append(lost)
+            continue
         streak = _streak(series, lambda r: _results(r).get(contract_id, {}).get("verdict") == verdict)
         if len(streak) < len(series):
             earlier = _results(series[len(series) - len(streak) - 1]).get(contract_id)
@@ -140,6 +152,41 @@ def _contract_findings(series: Sequence[dict[str, Any]], latest: dict[str, Any],
                     f"{contract_id} first violation moved {old / 1e6:.3f} ms -> {new / 1e6:.3f} ms "
                     f"({'earlier' if new < old else 'later'}, {abs(new - old) / old:.0%})", old, new, near))
     return findings
+
+
+def _lost_coverage(series: Sequence[dict[str, Any]], contract_id: str, verdict: str) -> Finding | None:
+    """A contract that passed in an earlier run and is now inconclusive or skipped.
+
+    The comparison is with the last pass, not the run before, so moving on from
+    inconclusive to skipped, or from fail to inconclusive, does not hide it.
+    """
+    if classify("pass", verdict) != "lost_coverage":
+        return None
+    passed = [r["run_id"] for r in series if _results(r).get(contract_id, {}).get("verdict") == "pass"]
+    if not passed:
+        return None
+    streak = _streak(series, lambda r: classify("pass", _results(r).get(contract_id, {}).get("verdict")) == "lost_coverage")
+    return _finding("lost_coverage", "regression", contract_id,
+                    f"{contract_id} lost coverage: pass -> {verdict} (last passed in {passed[-1]})", "pass", verdict, streak)
+
+
+def _removed_findings(series: Sequence[dict[str, Any]], latest: dict[str, Any]) -> list[Finding]:
+    """Contracts of earlier runs that the latest run no longer has.
+
+    A regression if the contract ever gave a real verdict: a deleted failing
+    contract must not turn the gate green. One that was only ever skipped or
+    inconclusive verified nothing, so its removal is a change.
+    """
+    now = _results(latest)
+    earlier: dict[str, list[str]] = {}
+    for run in series[:-1]:
+        for contract_id, result in _results(run).items():
+            if contract_id not in now:
+                earlier.setdefault(contract_id, []).append(result["verdict"])
+    return [_finding("removed", "change" if set(verdicts) <= {"skipped", "inconclusive"} else "regression", contract_id,
+                     f"{contract_id} removed (was {verdicts[-1]})", verdicts[-1], None,
+                     _streak(series, lambda r: contract_id not in _results(r)))
+            for contract_id, verdicts in sorted(earlier.items())]
 
 
 def _fails_near(result: dict[str, Any] | None, value: int, tolerance: float) -> bool:
@@ -187,7 +234,7 @@ def analyze(runs: Sequence[dict[str, Any]], tolerances: Tolerances | None = None
     return reports
 
 
-KINDS = ("verdict", "contract", "timing", "first_violation")
+KINDS = ("verdict", "contract", "lost_coverage", "removed", "timing", "first_violation")
 
 
 def parse_kinds(text: str) -> tuple[str, ...]:
@@ -206,8 +253,8 @@ def failing_findings(reports: Sequence[SeriesReport], kinds: Sequence[str] | Non
     """The findings that fail the command.
 
     Without ``kinds``: every ``regression`` finding. With ``kinds``: only
-    findings of those kinds; ``verdict`` and ``contract`` still need the
-    ``regression`` class (a recovery never fails), while naming ``timing`` or
+    findings of those kinds; the verdict kinds still need the ``regression``
+    class (a recovery never fails), while naming ``timing`` or
     ``first_violation`` opts those ``change`` findings in.
     """
     out: list[Finding] = []

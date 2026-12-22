@@ -102,7 +102,7 @@ section>.lead{color:var(--soft);margin:0 0 14px}
 .empty{color:var(--soft);background:var(--sunken);border-radius:8px;padding:14px 18px;max-width:none}
 """
     # -- tables
-    """.wrap{overflow-x:auto;margin:8px 0;border:1px solid var(--line);border-radius:10px;background:var(--surface)}
+    """.wrap{position:relative;overflow-x:auto;margin:8px 0;border:1px solid var(--line);border-radius:10px;background:var(--surface)}
 table{border-collapse:collapse;width:100%;font-size:.925rem}
 caption{text-align:left;padding:8px 14px;color:var(--soft);font-size:.875rem}
 th,td{text-align:left;vertical-align:top;padding:9px 14px;border-bottom:1px solid var(--line)}

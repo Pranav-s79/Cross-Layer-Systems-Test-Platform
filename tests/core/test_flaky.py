@@ -12,7 +12,7 @@ from crosslayer.cli import main
 from crosslayer.core.errors import ConfigError
 from crosslayer.core.results import RunIndex, find_flaky, render_flaky, repeated_series
 
-from .test_regressions import EXPERIMENTS, run
+from .test_regressions import EXPERIMENTS, V1_RESULTS, V1_RUNS, run
 
 
 def test_agreeing_repeats_are_not_flaky():
@@ -57,6 +57,17 @@ def test_changed_config_hash_is_not_flakiness():
     assert find_flaky(runs) == [] and repeated_series(runs) == 0
 
 
+def test_a_verdict_that_changes_with_the_build_is_not_flakiness():
+    def built(n, build, verdict):
+        return {**run(n, verdict, {"a": (verdict, None)}), "build": build}
+
+    runs = [built(1, "1.0", "pass"), built(2, "1.0", "pass"), built(3, "1.1", "fail"), built(4, "1.1", "fail")]
+    assert find_flaky(runs) == [] and repeated_series(runs) == 2
+    (_, a) = found = find_flaky([*runs, built(5, "1.1", "pass")])
+    assert [(f.subject, f.build, f.run_count) for f in found] == [("run", "1.1", 3), ("a", "1.1", 3)]
+    assert a.to_dict()["build"] == "1.1" and " build 1.1: a:" in render_flaky(found, series=2)
+
+
 def test_seeds_are_compared_per_seed():
     runs = [run(1, seed=1, contracts={"a": ("pass", None)}), run(2, "fail", {"a": ("fail", 5)}, seed=2),
             run(3, seed=1, contracts={"a": ("pass", None)}), run(4, "fail", {"a": ("fail", 5)}, seed=2)]
@@ -97,11 +108,12 @@ def _repeat(db: Path, tmp_path: Path, *, fail_contract: str | None) -> Path:
     copy = tmp_path / "copy.sqlite"
     copy.write_bytes(db.read_bytes())
     con = sqlite3.connect(copy)
-    con.execute("INSERT INTO runs SELECT 'repeat-run', bundle_path, experiment, adapter, mode, config_hash, seed, verdict, "
+    con.execute(f"INSERT INTO runs ({V1_RUNS}) SELECT 'repeat-run', bundle_path, experiment, adapter, mode, config_hash, seed, verdict, "
                 "'2999-01-01T00:00:00.000Z', finished_at, event_count, fingerprint, localization_status, faults, "
                 "ground_truth, timings FROM runs")
-    con.execute("INSERT INTO contract_results SELECT 'repeat-run', contract_id, version, owner, severity, verdict, "
+    con.execute(f"INSERT INTO contract_results ({V1_RESULTS}) SELECT 'repeat-run', contract_id, version, owner, severity, verdict, "
                 "first_violation_ns, summary FROM contract_results")
+    con.execute("UPDATE runs SET build = (SELECT build FROM runs WHERE run_id <> 'repeat-run')")
     if fail_contract:
         con.execute("UPDATE contract_results SET verdict = 'fail', first_violation_ns = 42 "
                     "WHERE run_id = 'repeat-run' AND contract_id = ?", (fail_contract,))

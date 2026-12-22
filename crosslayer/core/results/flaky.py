@@ -1,10 +1,10 @@
 """Flaky contract detection over indexed runs.
 
-Runs of one experiment, seed, and config hash are repeats of the same
-configuration, so a contract whose verdict differs between them is not
-deterministic: it is flaky. Series are keyed by experiment and seed as well,
-so a seed sweep is compared per seed and different seeds never count as
-disagreeing repeats. The run verdict is checked the same way (subject ``run``).
+Runs of one experiment, seed, config hash and build are repeats of the same
+test, so a contract whose verdict differs between them is not deterministic: it
+is flaky. Different seeds never count as disagreeing repeats, and neither do
+different builds of the system under test: a verdict that changed with the build
+is for ``regressions``. The run verdict is checked the same way (subject ``run``).
 Only index data is read; fault labels are never consulted.
 """
 
@@ -24,6 +24,7 @@ class FlakyFinding:
     experiment: str
     seed: int | None
     config_hash: str
+    build: str | None
     subject: str             # a contract id, or "run" for the run verdict
     run_count: int           # repeats in which the subject was recorded
     counts: dict[str, int]   # verdict -> number of runs, most frequent first
@@ -39,7 +40,7 @@ class FlakyFinding:
         return dict(self.__dict__)
 
 
-def _scan(experiment: str, seed: int | None, config_hash: str, subject: str,
+def _scan(experiment: str, seed: int | None, config_hash: str, build: str | None, subject: str,
           samples: list[dict[str, Any]], min_runs: int) -> FlakyFinding | None:
     """``samples`` are oldest first, each with run_id, started_at, verdict."""
     if len(samples) < min_runs or len({s["verdict"] for s in samples}) < 2:
@@ -52,23 +53,27 @@ def _scan(experiment: str, seed: int | None, config_hash: str, subject: str,
                         "last_run": next(s["run_id"] for s in reversed(samples) if s["verdict"] == v)}
                     for v in ordered}
     return FlakyFinding(
-        experiment, seed, config_hash, subject, len(samples), ordered, flips, verdict_runs,
+        experiment, seed, config_hash, build, subject, len(samples), ordered, flips, verdict_runs,
         samples[-1]["run_id"], samples[-1]["verdict"], first_flip["run_id"], first_flip["started_at"], samples)
 
 
+def _repeat_key(run: dict[str, Any]) -> tuple[str, int | None, str, str | None]:
+    return run["experiment"], run["seed"], run["config_hash"], run.get("build")
+
+
 def find_flaky(runs: Sequence[dict[str, Any]], *, min_runs: int = 2) -> list[FlakyFinding]:
-    """Contracts (and run verdicts) that disagree between runs of the same configuration.
+    """Contracts (and run verdicts) that disagree between runs of the same configuration and build.
 
     ``runs`` are dicts as ``RunIndex.runs()`` returns them, in any order.
-    Findings are sorted by experiment, seed, config hash, then subject.
+    Findings are sorted by experiment, seed, config hash, build, then subject.
     """
     if min_runs < 2:
         raise ConfigError(f"minimum runs must be at least 2, got {min_runs}")
-    groups: dict[tuple[str, int | None, str], list[dict[str, Any]]] = {}
+    groups: dict[tuple[str, int | None, str, str | None], list[dict[str, Any]]] = {}
     for run in runs:
-        groups.setdefault((run["experiment"], run["seed"], run["config_hash"]), []).append(run)
+        groups.setdefault(_repeat_key(run), []).append(run)
     findings: list[FlakyFinding] = []
-    for (experiment, seed, config), group in groups.items():
+    for (experiment, seed, config, build), group in groups.items():
         series = sorted(group, key=lambda r: (r["started_at"] or "", r["run_id"]))
         samples: dict[str, list[dict[str, Any]]] = {
             RUN_SUBJECT: [{"run_id": r["run_id"], "started_at": r["started_at"], "verdict": r["verdict"]} for r in series]}
@@ -77,10 +82,10 @@ def find_flaky(runs: Sequence[dict[str, Any]], *, min_runs: int = 2) -> list[Fla
                 samples.setdefault(result["contract_id"], []).append(
                     {"run_id": run["run_id"], "started_at": run["started_at"], "verdict": result["verdict"]})
         for subject, subject_samples in samples.items():
-            found = _scan(experiment, seed, config, subject, subject_samples, min_runs)
+            found = _scan(experiment, seed, config, build, subject, subject_samples, min_runs)
             if found:
                 findings.append(found)
-    findings.sort(key=lambda f: (f.experiment, f.seed is None, f.seed or 0, f.config_hash, f.subject != RUN_SUBJECT, f.subject))
+    findings.sort(key=lambda f: (f.experiment, f.seed is None, f.seed or 0, f.config_hash, f.build or "", f.subject != RUN_SUBJECT, f.subject))
     return findings
 
 
@@ -88,9 +93,10 @@ def render(findings: Sequence[FlakyFinding], *, series: int) -> str:
     lines: list[str] = []
     for f in findings:
         seed = f" seed {f.seed}" if f.seed is not None else ""
+        build = f" build {f.build}" if f.build else ""
         counts = ", ".join(f"{n} {verdict}" for verdict, n in f.counts.items())
         what = "run verdict" if f.subject == RUN_SUBJECT else f.subject
-        lines.append(f"FLAKY {f.experiment}{seed} config {f.config_hash[:12]}: {what}: {counts} over {f.run_count} runs, "
+        lines.append(f"FLAKY {f.experiment}{seed} config {f.config_hash[:12]}{build}: {what}: {counts} over {f.run_count} runs, "
                      f"{f.flips} flip(s), latest {f.latest_verdict} ({f.latest_run}); "
                      f"first differed {f.first_flip_at or '-'} in {f.first_flip_run}")
     lines.append(f"{series} repeated configuration(s) checked, {len(findings)} flaky")
@@ -98,6 +104,6 @@ def render(findings: Sequence[FlakyFinding], *, series: int) -> str:
 
 
 def repeated_series(runs: Sequence[dict[str, Any]], *, min_runs: int = 2) -> int:
-    """How many (experiment, seed, config hash) groups have at least ``min_runs`` runs."""
-    counts = Counter((r["experiment"], r["seed"], r["config_hash"]) for r in runs)
+    """How many (experiment, seed, config hash, build) groups have at least ``min_runs`` runs."""
+    counts = Counter(_repeat_key(r) for r in runs)
     return sum(n >= min_runs for n in counts.values())

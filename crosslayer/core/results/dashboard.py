@@ -5,9 +5,10 @@ the same index always gives the same page. The page has no scripts and loads no
 network resources; charts are inline SVG with a table beside each, so every
 number is readable without rendering the chart.
 
-What needs action comes first: regressions, then the failing contracts of each
-experiment's latest run grouped by owner. The experiments with their recent
-runs, health per day, flaky contracts and localization accuracy per day follow.
+What needs action comes first: regressions, KPI regressions of the newest build,
+the failing contracts of each experiment's latest run grouped by owner, and
+failing runs grouped by likely fault. The experiments with their recent runs,
+health per day, flaky contracts and localization accuracy per day follow.
 Localization is scored from the indexed top hypotheses against the
 ground truth (or, failing that, the first labeled fault), the same rule as
 ``crosslayer localize --score``; the index keeps three hypotheses, so top-3 is
@@ -21,11 +22,14 @@ from typing import Any, Mapping, Sequence
 
 from crosslayer.core.artifacts.web import badge, contents, document, h, legend, plural, section, segments, strip, table, tiles, when
 from crosslayer.core.results.flaky import RUN_SUBJECT, find_flaky, repeated_series
+from crosslayer.core.results.kpi import compare_builds, format_value
 from crosslayer.core.results.regressions import analyze
+from crosslayer.core.results.triage import group_failures
 
 VERDICTS = ("pass", "fail", "error", "inconclusive")
 BAD = ("fail", "error")
 NO_OWNER = "(no owner)"
+MAX_GROUPS = 20
 
 HISTORY = 12
 """Runs shown in an experiment's history."""
@@ -171,6 +175,25 @@ def _health_section(health: Sequence[dict[str, Any]]) -> str:
             + table("Runs per day", ("Day", "Split", *(f"#{k.capitalize()}" for k in VERDICTS), "#Pass rate"), rows, "No runs."))
 
 
+def _kpi_section(kpi: Mapping[str, Any]) -> str:
+    rows = [(h(k["experiment"]), f"<code>{h(k['contract_id'])}</code> {h(k['kpi'])}", h(k["owner"] or "-"),
+             h(f"{format_value(k['baseline_median'], k['unit'])} → {format_value(k['candidate_median'], k['unit'])}"),
+             h(format_value(k["worse_by"], k["unit"])), f"{k['adjusted_p']:.2g}",
+             f"{h(k['first_bad']['build'])} (<code>{h(k['first_bad']['run_id'])}</code>)") for k in kpi["regressions"]]
+    return (f"<p>{plural(kpi['tested'], 'KPI')} tested, {kpi['inconclusive']} could not be judged, "
+            f"{plural(kpi['not_compared'], 'experiment')} not compared.</p>"
+            + table("KPI regressions", ("Experiment", "KPI", "Owner", "Median", "#Worse by", "#Adjusted p", "First bad build"), rows,
+                    "No KPI regressions." if kpi["tested"] else "No KPI was tested."))
+
+
+def _groups_section(groups: Sequence[dict[str, Any]]) -> str:
+    rows = [(f"<code>{h(g['id'])}</code>", str(g["size"]), h("; ".join(g["why"])), h(g["owner"] or "-"), h(when(g["first_seen_at"])),
+             h(when(g["last_seen_at"])), f"<code>{h(g['representative'])}</code>") for g in groups[:MAX_GROUPS]]
+    more = f"<p>The {MAX_GROUPS} largest of {len(groups)} groups.</p>" if len(groups) > MAX_GROUPS else ""
+    return more + table("Failure groups", ("Group", "#Runs", "Why together", "Owner", "First seen", "Last seen", "Example run"), rows,
+                        "No failing runs.")
+
+
 def _flaky_section(flaky: Mapping[str, Any]) -> str:
     rows = [(_name(f), "the run" if f["subject"] == RUN_SUBJECT else f"<code>{h(f['subject'])}</code>",
              h(", ".join(f"{n} {v}" for v, n in f["counts"].items())), str(f["flips"]), f"<code>{h(f['first_flip_run'])}</code>")
@@ -200,6 +223,8 @@ def dashboard_data(runs: Sequence[dict[str, Any]], *, title: str = "CrossLayer d
     """
     latest = latest_per_series(runs)
     reports = analyze(runs)
+    builds = compare_builds(runs)
+    statuses = [k.status for r in builds for k in r.kpis]
     flaky = find_flaky(runs)
     days, counts = health_by_day(runs)
     regressions = [{"experiment": r.experiment, "seed": r.seed, "subject": f.subject, "summary": f.summary,
@@ -217,6 +242,11 @@ def dashboard_data(runs: Sequence[dict[str, Any]], *, title: str = "CrossLayer d
         "failing_by_owner": [{"owner": owner, "contracts": items}
                              for owner, items in failing_by_owner(latest).items()],
         "regressions": regressions,
+        "kpi": {"tested": len(statuses) - statuses.count("inconclusive"), "inconclusive": statuses.count("inconclusive"),
+                "not_compared": sum(bool(r.reason) for r in builds),
+                "regressions": [{"experiment": r.experiment, **k.to_dict()}
+                                for r in builds for k in r.kpis if k.status == "regression"]},
+        "failure_groups": [g.to_dict() for g in group_failures(runs)],
         "flaky": {"checked": repeated_series(runs), "findings": [f.to_dict() for f in flaky]},
         "localization": {"scored": sum(r["scored"] for r in loc_days), "top1": sum(r["top1"] for r in loc_days),
                          "top3": sum(r["top3"] for r in loc_days), "days": loc_days},
@@ -228,34 +258,40 @@ def render_dashboard(runs: Sequence[dict[str, Any]], *, title: str = "CrossLayer
     return render_dashboard_data(dashboard_data(runs, title=title))
 
 
-def _answer(summary: Mapping[str, Any]) -> str:
+def _answer(summary: Mapping[str, Any], slower: int) -> str:
     if not summary["series"]:
         return "Nothing is indexed yet."
     total, failing = plural(summary["series"], "experiment"), summary["failing_series"]
     first = f"{failing} of {total} failed in the latest run." if failing else f"No failure in the latest run of {total}."
-    return f"{first} {plural(summary['regressions'], 'regression')}, {summary['flaky']} flaky."
+    return f"{first} {plural(summary['regressions'], 'regression')}, {plural(slower, 'KPI regression')}, {summary['flaky']} flaky."
 
 
 def render_dashboard_data(data: Mapping[str, Any]) -> str:
     """The HTML page for the document :func:`dashboard_data` returns."""
-    title, summary, owners = data["title"], data["summary"], data["failing_by_owner"]
+    title, summary, owners, kpi = data["title"], data["summary"], data["failing_by_owner"], data["kpi"]
+    worse = len(kpi["regressions"])
     # Green only if every latest run passed: an inconclusive one is not a pass.
-    tone = " t-bad" if summary["failing_series"] or summary["regressions"] else (
+    tone = " t-bad" if summary["failing_series"] or summary["regressions"] or worse else (
         " t-good" if data["series"] and all(r["verdict"] == "pass" for r in data["series"]) else "")
-    banner = (f'<div class="banner{tone}"><h1>{h(title)}</h1><p class="answer">{h(_answer(summary))}</p>'
+    banner = (f'<div class="banner{tone}"><h1>{h(title)}</h1><p class="answer">{h(_answer(summary, worse))}</p>'
               f'<p class="meta">Data through {h(when(summary["data_through"]))}. Built from the run index only.</p></div>')
     boxes = tiles([("Runs indexed", summary["runs"], ""), ("Experiments", summary["series"], "counted per seed"),
                    ("Failing now", summary["failing_series"], ""), ("Regressions", summary["regressions"], ""),
+                   ("KPI regressions", worse, ""),
                    ("Flaky", summary["flaky"], "")])
     parts = [
         ("regressions", "Regressions", "The latest run got worse than the last different one. Linked to the first run where it appeared.",
          _regressions_section(data["regressions"]), summary["regressions"], True),
+        ("kpi", "KPI regressions", "Measured values of each experiment's newest build that are significantly worse than its oldest "
+         "build's. Details: crosslayer kpi.", _kpi_section(kpi), worse, True),
         ("owners", "Failing contracts by owner", "From the latest run of each experiment and seed.", _owners_section(owners),
          sum(len(o["contracts"]) for o in owners), True),
+        ("groups", "Failure groups", "Failing runs that started to fail the same way, so probably one fault each. Details: crosslayer triage.",
+         _groups_section(data["failure_groups"]), len(data["failure_groups"]), True),
         ("experiments", "Experiments", f"Failing ones first. Recent runs read from left to right, the last {HISTORY} at most.",
          _series_section(data["series"]), summary["series"], False),
         ("health", "Suite health", "Runs started per day (UTC) by verdict.", _health_section(data["health"]), None, False),
-        ("flaky", "Flaky contracts", "Verdicts that differ between runs with the same experiment, seed and configuration.",
+        ("flaky", "Flaky contracts", "Verdicts that differ between runs with the same experiment, seed, configuration and build.",
          _flaky_section(data["flaky"]), summary["flaky"], True),
         ("localization", "Localization accuracy", "Runs with a labeled fault or ground truth, scored on the indexed top three hypotheses.",
          _localization_section(data["localization"]), None, False),

@@ -38,6 +38,13 @@
     crosslayer index runs [--db FILE] [--experiment N] [--verdict V] [--since D] [--limit N] [--json]
     crosslayer history CONTRACT_ID [--experiment N] [--verdict V] [--since D] [--db FILE] [--limit N] [--json]
                                       one contract's verdicts over time, from the index
+    crosslayer history --owner NAME [--experiment N] [--since D] [--db FILE] [--limit DAYS] [--json]
+                                      one owner's verdict counts and KPI medians per day
+    crosslayer kpi [--db FILE] [--experiment N] [--contract ID] [--baseline BUILD] [--candidate BUILD]
+                   [--min-change R] [--alpha P] [--json]
+                                      did a build make a measured number worse, or is it noise?
+    crosslayer triage [--db FILE] [--experiment N] [--new-since D] [--score] [--json]
+                                      failing runs grouped by likely fault, with the reason for each group
     crosslayer regressions [--db FILE] [--experiment N] [--timing-tolerance R] [--min-seconds S]
                            [--violation-tolerance R] [--kind K[,K]] [--json]
                                       latest run vs earlier runs, per experiment and seed
@@ -68,6 +75,7 @@ from pathlib import Path
 from typing import Any, Callable, Sequence
 
 from crosslayer.commands import register_all
+from crosslayer.commands.kpi import owner_history
 from crosslayer.commands.service import register_contracts
 from crosslayer.core.adapters.conformance import check_adapter_conformance
 from crosslayer.core.adapters.registry import available_adapters, load_adapter
@@ -1384,6 +1392,10 @@ def _cmd_index(args: argparse.Namespace) -> int:
 
 
 def _cmd_history(args: argparse.Namespace) -> int:
+    if args.owner is not None:
+        return owner_history(args)
+    if args.contract_id is None:
+        raise ConfigError("give a contract id or --owner NAME")
     since = parse_since(args.since) if args.since else None
     with RunIndex(args.db) as index:
         rows = index.history(args.contract_id, experiment=args.experiment, verdict=args.verdict, since=since,
@@ -1726,15 +1738,17 @@ def build_parser() -> argparse.ArgumentParser:
     runs.add_argument("--json", action="store_true", help="print one JSON document")
     runs.set_defaults(func=_cmd_index)
 
-    history = sub.add_parser("history", help="one contract's verdicts over time, from the run index")
-    history.add_argument("contract_id")
+    history = sub.add_parser("history", help="one contract's verdicts over time, or one owner's (--owner), from the run index")
+    history.add_argument("contract_id", nargs="?")
+    history.add_argument("--owner", metavar="NAME",
+                         help="instead of one contract: this owner's verdict counts and KPI medians per day")
     history.add_argument("--db", type=Path, default=DEFAULT_DB, help=f"index file (default: {DEFAULT_DB})")
     history.add_argument("--experiment", help="only this experiment name")
     history.add_argument("--verdict", type=_verdict_name, metavar="V",
                          help="only results where the contract's verdict is V (" + "|".join(v.value for v in Verdict) + ")")
     history.add_argument("--since", metavar="DATE",
                          help="only runs started at or after YYYY-MM-DD or an ISO date-time (UTC)")
-    history.add_argument("--limit", type=_positive, default=None, metavar="N", help="at most N results")
+    history.add_argument("--limit", type=_positive, default=None, metavar="N", help="at most N results (--owner: days)")
     history.add_argument("--json", action="store_true", help="print one JSON document")
     history.set_defaults(func=_cmd_history)
 

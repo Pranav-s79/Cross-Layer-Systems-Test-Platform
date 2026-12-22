@@ -15,6 +15,12 @@ from crosslayer.core.results import RunIndex, Tolerances, analyze, failing_findi
 EXPERIMENTS = Path(__file__).resolve().parents[2] / "experiments" / "reference"
 
 
+# The columns a copied row needs; those the index added later stay empty.
+V1_RUNS = ("run_id, bundle_path, experiment, adapter, mode, config_hash, seed, verdict, started_at, finished_at, "
+           "event_count, fingerprint, localization_status, faults, ground_truth, timings")
+V1_RESULTS = "run_id, contract_id, version, owner, severity, verdict, first_violation_ns, summary"
+
+
 def run(n: int, verdict="pass", contracts=None, timings=None, *, experiment="exp", seed=1, config="h1"):
     """A run dict as RunIndex.runs() returns it; run n starts at minute n."""
     return {"run_id": f"r{n}", "experiment": experiment, "seed": seed, "config_hash": config, "verdict": verdict,
@@ -86,6 +92,53 @@ def test_inconclusive_is_not_a_regression_but_error_is():
     assert has_regression(analyze([run(1), run(2, "error")]))
     assert has_regression(analyze([run(1, "inconclusive"), run(2, "fail")]))
     assert not has_regression(analyze([run(1, "fail"), run(2, "error")]))
+
+
+def test_a_contract_that_stops_being_verified_is_lost_coverage():
+    for lost in ("inconclusive", "skipped"):
+        report = only([run(1, contracts={"a": ("pass", None), "b": ("pass", None)}),
+                       run(2, contracts={"a": (lost, None), "b": ("pass", None)})])
+        (finding,) = report.findings
+        assert (finding.kind, finding.subject, finding.before, finding.after) == ("lost_coverage", "a", "pass", lost)
+        assert has_regression([report]) and has_regression([report], ("lost_coverage",))
+        assert not has_regression([report], ("verdict", "contract"))
+
+
+def test_lost_coverage_is_not_hidden_by_a_second_change_or_a_failure_in_between():
+    """It is measured from the last pass, so inconclusive -> skipped and fail -> inconclusive stay red."""
+    moved = only([run(1, contracts={"a": ("pass", None)}), run(2, contracts={"a": ("inconclusive", None)}),
+                  run(3, contracts={"a": ("skipped", None)})])
+    assert [(f.kind, f.first_seen_run, f.runs_since) for f in moved.findings] == [("lost_coverage", "r2", 2)]
+    failed = only([run(1, contracts={"a": ("pass", None)}), run(2, contracts={"a": ("fail", 5)}),
+                   run(3, contracts={"a": ("inconclusive", None)})])
+    assert [(f.kind, f.first_seen_run) for f in failed.findings] == [("lost_coverage", "r3")]
+    assert "last passed in r1" in failed.findings[0].summary
+
+
+def test_a_removed_contract_is_a_regression_until_it_returns():
+    keep = {"b": ("pass", None)}
+    runs = [run(1, contracts={"a": ("fail", 5), **keep}), run(2, contracts=keep), run(3, contracts=keep)]
+    (finding,) = only(runs).findings  # deleting a failing contract must not turn the gate green
+    assert (finding.kind, finding.subject, finding.before, finding.after) == ("removed", "a", "fail", None)
+    assert (finding.first_seen_run, finding.runs_since) == ("r2", 2)
+    assert has_regression([only(runs)]) and has_regression([only(runs)], ("removed",))
+    assert not has_regression([only(runs + [run(4, contracts={"a": ("pass", None), **keep})])])
+
+
+def test_contracts_that_never_verified_anything_stay_quiet():
+    ok, skipped = {"b": ("pass", None)}, {"a": ("skipped", None)}
+    assert only([run(1, contracts={**ok, **skipped}), run(2, contracts={**ok, **skipped})]).findings == []
+    moved = only([run(1, contracts={**ok, **skipped}), run(2, contracts={**ok, "a": ("inconclusive", None)})])
+    gone = only([run(1, contracts={**ok, **skipped}), run(2, contracts=ok)])
+    assert [f.kind for f in moved.findings] == ["contract"] and [f.kind for f in gone.findings] == ["removed"]
+    assert not has_regression([moved, gone])
+
+
+def test_a_run_that_evaluated_nothing_neither_removes_nor_renews_contracts():
+    crash = only([run(1, contracts={"a": ("pass", None)}), run(2, "error", {})])
+    assert [(f.kind, f.subject) for f in crash.findings] == [("verdict", "run")]
+    after = only([run(1, "fail", {"a": ("fail", 5)}), run(2, "error", {}), run(3, "fail", {"a": ("fail", 5)})])
+    assert not has_regression([after])  # "a" was already failing before the crash
 
 
 def test_new_failing_contract_is_a_regression():
@@ -172,10 +225,10 @@ def _clone_latest(db: Path, tmp_path: Path, *, verdict: str, fail_contract: str 
     copy = tmp_path / "copy.sqlite"
     copy.write_bytes(db.read_bytes())
     con = sqlite3.connect(copy)
-    con.execute("INSERT INTO runs SELECT 'cloned-run', bundle_path, experiment, adapter, mode, config_hash, seed, ?, ?, "
+    con.execute(f"INSERT INTO runs ({V1_RUNS}) SELECT 'cloned-run', bundle_path, experiment, adapter, mode, config_hash, seed, ?, ?, "
                 "finished_at, event_count, fingerprint, localization_status, faults, ground_truth, timings FROM runs",
                 (verdict, started_at))
-    con.execute("INSERT INTO contract_results SELECT 'cloned-run', contract_id, version, owner, severity, verdict, "
+    con.execute(f"INSERT INTO contract_results ({V1_RESULTS}) SELECT 'cloned-run', contract_id, version, owner, severity, verdict, "
                 "first_violation_ns, summary FROM contract_results")
     if fail_contract:
         con.execute("UPDATE contract_results SET verdict = 'fail', first_violation_ns = 42 "
@@ -249,7 +302,7 @@ def test_first_violation_shift_can_be_opted_in():
 
 def test_parse_kinds():
     assert parse_kinds("verdict, contract,verdict") == ("verdict", "contract")
-    with pytest.raises(ConfigError, match=r"unknown regression kind 'flip'; valid kinds: verdict, contract, timing, first_violation"):
+    with pytest.raises(ConfigError, match=r"unknown regression kind 'flip'; valid kinds: verdict, contract, lost_coverage, removed, timing, first_violation"):
         parse_kinds("verdict,flip")
 
 
@@ -269,7 +322,7 @@ def test_cli_kind_narrows_exit_code_and_json(seeded_db, tmp_path, capsys):
 def test_cli_unknown_kind_fails_at_parse_time(seeded_db, capsys):
     with pytest.raises(SystemExit):
         main(["regressions", "--db", str(seeded_db), "--kind", "flip"])
-    assert "valid kinds: verdict, contract, timing, first_violation" in capsys.readouterr().err
+    assert "valid kinds: verdict, contract, lost_coverage, removed, timing, first_violation" in capsys.readouterr().err
 
 
 def test_cli_json_on_a_single_run_index(seeded_db, capsys):
