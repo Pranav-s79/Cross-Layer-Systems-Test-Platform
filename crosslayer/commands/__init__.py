@@ -13,6 +13,7 @@ from importlib import import_module
 
 MODULES: tuple[str, ...] = (
     "kpi",
+    "monitor",
     "triage",
 )
 
