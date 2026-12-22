@@ -644,3 +644,44 @@ def test_gz_and_plain_input_with_same_artifact_name_conflict(tmp_path):
 def test_gz_input_needs_a_name_besides_the_suffix(tmp_path):
     with pytest.raises(ConfigError, match=r"sources\[0\]\.input: '\.gz' has no file name"):
         TextLogAdapter().validate_parameters({"sources": [{"input": ".gz", "profile": "synthetic_client"}]})
+
+
+# -- read line by line, for crosslayer monitor --------------------------------
+
+
+def _live(tmp_path: Path, lines: list[str], **profile: Any):
+    """Each item with the number of lines read when it came out."""
+    _write_profile(tmp_path, {**_profile_doc(), **profile})
+    read = [0]
+
+    def source():
+        for read[0], line in enumerate(lines, start=1):
+            yield line.encode()
+
+    items = TextLogAdapter().normalize_lines(source(), "logs/a.log", {"profile": "custom.yaml"}, tmp_path)
+    return [(read[0], item) for item in items]
+
+
+def test_a_live_event_does_not_wait_for_the_next_line(tmp_path):
+    lines = ["2026-01-02 03:04:05.000001 hello id=1 n=1\n", "noise\n", "2026-01-02 03:04:05.000002 hello id=2 n=2"]
+    (at1, first), (at2, noise), (at3, last) = _live(tmp_path, lines)
+    assert (at1, at2, at3) == (1, 2, 3)
+    assert (first.event_id, first.raw_artifact_ref) == ("a.log:1", "logs/a.log#L1")
+    assert "matches" in noise.message and last.attributes["app.n"] == 2
+
+
+def test_a_live_record_with_continuation_lines_ends_with_the_next_record(tmp_path):
+    lines = ["2026-01-02 03:04:05.000001 hello id=1 n=1\n", "  more\n", "2026-01-02 03:04:05.000002 hello id=2 n=2\n"]
+    (at1, first), (_, second) = _live(tmp_path, lines, continuation=r"^\s")
+    assert at1 == 3 and first.attributes["log.lines"] == 2 and second.event_id == "a.log:3"
+
+
+@pytest.mark.parametrize("name, parameters, message", [
+    ("a.log", {}, "profile"),
+    ("a.log", {"profile": "ocudu_gnb"}, "parameters.utc_offset: is required"),
+    ("a.log", {"profile": "ocudu_gnb", "utc_offset": 600}, "utc_offset"),
+    ("a.log.gz", {"profile": "synthetic_client"}, "decompress it first"),
+])
+def test_live_parameters_are_checked_before_the_first_line(tmp_path, name, parameters, message):
+    with pytest.raises(ConfigError, match=message):
+        TextLogAdapter().normalize_lines(iter(()), name, parameters, tmp_path)

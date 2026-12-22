@@ -25,7 +25,7 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Mapping, Sequence
+from typing import TYPE_CHECKING, Any, Iterable, Iterator, Mapping, Sequence
 
 from crosslayer.core.contracts.model import BoundaryContract
 from crosslayer.core.errors import UnsupportedOperation
@@ -276,6 +276,18 @@ class SystemAdapter(ABC):
 
     def normalize(self, ctx: RunContext, artifacts: Sequence[Artifact]) -> NormalizationResult:
         raise UnsupportedOperation(f"{type(self).__name__} does not support normalize")
+
+    def normalize_lines(
+        self, lines: Iterable[bytes], name: str, parameters: Mapping[str, Any], base_dir: Path
+    ) -> Iterator[NormalizedEvent | ParseDiagnostic]:
+        """Normalize one text log line by line while it is still being written.
+
+        Optional; ``crosslayer monitor --raw`` uses it. ``lines`` waits for the
+        next line, so yield each event as soon as it is complete, in file
+        order. ``name`` is the log's path, for event ids and raw references.
+        Check ``parameters`` before the first line is read.
+        """
+        raise UnsupportedOperation(f"{type(self).__name__} cannot read a log line by line")
 
     def contracts(self) -> list[BoundaryContract]:
         return []
