@@ -19,8 +19,8 @@ from typing import Any, Iterable, Mapping, NamedTuple, Sequence, Union
 from crosslayer.core.artifacts.report import format_timestamp
 
 EXCLUDED = {"equivalent": "reviewed: no test can detect it", "identical": "built to the same artifact as the original",
-            "stillborn": "did not build", "error": "the harness failed"}
-STATUSES = ("killed", "timeout", "survived", "inconclusive", *EXCLUDED)
+            "stillborn": "the compiler rejected it"}
+STATUSES = ("killed", "timeout", "survived", "inconclusive", "error", *EXCLUDED)
 NO_SUBSYSTEM = "unlabeled"
 NO_GUESS = "(no guess)"
 
@@ -184,12 +184,18 @@ def _header(results: Mapping[str, Any]) -> list[Block]:
     unrun = f"; the score describes these, not the {population - selected} that were not run" if selected < population else ""
     about: list[Line] = [["Source: ", _code(results["source"])]] if results.get("source") else []
     about += [[f"Description: {results['description']}"]] if results.get("description") else []
+    conflicts: list[Block] = []
+    if results.get("conflicts"):
+        conflicts = [_Para([_Strong("This campaign failed: "), "a reviewed equivalence did not hold, so the review is wrong "
+                            "and the mutant stays in the score."], "callout"),
+                     _Items([[str(c)] for c in results["conflicts"]])]
     return [
         _Para([_Strong(f"Mutation score {_ratio(detected, valid)}"), f": {detected} of {valid} valid mutants were detected."], "headline"),
         _Para([f"Unreviewed score {_ratio(detected, valid + equivalent)}: {_plural(equivalent, 'reviewed equivalent')} counted as "
                "not detected instead of excluded."]),
+        *conflicts,
         _Items([[f"Detected: {detected} ({counts['killed']} killed by a contract, {counts['timeout']} timed out)"],
-                [f"Not detected: {counts['survived']} survived, {counts['inconclusive']} inconclusive"],
+                [f"Not detected: {counts['survived']} survived, {counts['inconclusive']} inconclusive, {counts['error']} error (the harness failed)"],
                 [f"Excluded from the score: {excluded} of {selected} run" + (f": {why}" if why else "")],
                 [f"Mutants: {selected} of {population} selected and run (seed {results['seed']}){unrun}"],
                 ["System: ", _code(results["system"]), " (adapter ", _code(results["adapter"]), ")"], *about]),
@@ -273,7 +279,7 @@ def confusion(mutants: Iterable[Mapping[str, Any]]) -> dict[str, Counter[str]]:
 def _localization(results: Mapping[str, Any]) -> list[Block]:
     loc, diagnosis = results["summary"]["localization"], results["summary"].get("diagnosis")
     blocks: list[Block] = [
-        _Heading(2, "localization", "Localization on held-out faults"),
+        _Heading(2, "localization", "Localization on generated faults"),
         _Para(["How often the true subsystem of a mutant is ranked first, or among the first three, from its failing run alone."]),
         _Items([[f"Top-1: {_ratio(loc['top1'], loc['scored'])}"], [f"Top-3: {_ratio(loc['top3'], loc['scored'])}"],
                 [f"Confident calls that were right: {_ratio(loc['confident_right'], loc['confident'])}"]]),
@@ -307,8 +313,7 @@ def _excluded(results: Mapping[str, Any]) -> list[Block]:
         _Heading(2, "excluded", "Excluded mutants"),
         _mutant_table("Reviewed equivalents", _with_status(results, "equivalent"), "No mutant was reviewed as equivalent.", "Reason"),
         _Items([[f"Identical: {counts.get('identical', 0)} ({EXCLUDED['identical']}, so proven equivalent)"],
-                [f"Stillborn: {counts.get('stillborn', 0)} ({EXCLUDED['stillborn']})", *([": "] if stillborn else []), *_codes(stillborn)],
-                [f"Error: {counts.get('error', 0)} ({EXCLUDED['error']}; listed under Error mutants)"]]),
+                [f"Stillborn: {counts.get('stillborn', 0)} ({EXCLUDED['stillborn']})", *([": "] if stillborn else []), *_codes(stillborn)]]),
     ]
 
 

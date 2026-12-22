@@ -52,7 +52,7 @@ class MutableAdapter(FakeAdapter):
     def build(self, ctx):
         mutant = ctx.faults[0].params["id"] if ctx.faults else None
         if mutant == "sys.v:5:1:const":
-            return BuildResult(ok=False, details={"error": "syntax error"})
+            return BuildResult(ok=False, details={"rejected": True, "log": "stderr.log:\nsyntax error"})
         return BuildResult(ok=True, details={"fingerprint": "original" if mutant in (None, "sys.v:4:1:rel") else mutant})
 
     def execute(self, ctx):
@@ -97,6 +97,7 @@ def _run(tmp_path, adapter=MutableAdapter, jobs=2, only=None, **campaign):
 def test_every_mutant_gets_the_status_its_behavior_earns(tmp_path):
     outcome = _run(tmp_path)
     by_id = {m["id"]: m for m in outcome.results["mutants"]}
+    assert by_id["sys.v:6:1:const"]["runs"] == 2  # a timeout counts only if it happens twice
     assert {i: m["status"] for i, m in by_id.items()} == EXPECTED
     assert list(by_id) == list(EXPECTED)  # source order, whatever order they finished in
     assert by_id["sys.v:1:1:drop"]["killed_by"] == "one" and by_id["sys.v:1:1:drop"]["runs"] == 1
@@ -109,12 +110,13 @@ def test_every_mutant_gets_the_status_its_behavior_earns(tmp_path):
 
 def test_the_score_counts_only_detections_over_mutants_that_could_be_detected(tmp_path):
     summary = _run(tmp_path).results["summary"]
-    # valid: killed x2, timeout, survived, inconclusive; detected: killed x2, timeout
-    assert (summary["valid"], summary["detected"], summary["score"]) == (5, 3, 0.6)
+    # valid: killed x2, timeout, survived, inconclusive, error; detected: killed x2, timeout
+    assert (summary["valid"], summary["detected"], summary["score"]) == (6, 3, 0.5)
     assert summary["counts"]["inconclusive"] == 1  # no evidence is not a detection
+    assert summary["counts"]["error"] == 1  # and neither is a harness that broke
     assert summary["by_operator"]["drop"] == {"valid": 2, "detected": 2, "score": 1.0}
     assert summary["by_operator"]["rel"] == {"valid": 1, "detected": 0, "score": 0.0}
-    assert summary["by_subsystem"]["unlabeled"]["valid"] == 3
+    assert summary["by_subsystem"]["unlabeled"]["valid"] == 4
     assert summary["by_battery"] == {"one": 2, "two": 1}
     assert summary["contracts"] == {"demo.req_acked": {"detects": 2, "only": 2}}
 
@@ -149,9 +151,35 @@ def test_reviewed_equivalents_leave_the_score_but_are_still_run_and_reported(tmp
     outcome = _run(tmp_path, equivalent=review)
     summary = outcome.results["summary"]
     assert summary["counts"]["equivalent"] == 1 and outcome.conflicts == []
-    assert summary["score"] == 0.75 and summary["score_unreviewed"] == 0.6
+    assert summary["score"] == 0.6 and summary["score_unreviewed"] == 0.5
     reviewed = next(m for m in outcome.results["mutants"] if m["id"] == "sys.v:3:1:rel")
     assert reviewed["note"] == "the branch is never taken" and reviewed["runs"] == 2
+
+
+def test_an_equivalent_that_behaves_differently_anywhere_is_a_conflict(tmp_path):
+    """No contract notices a slower ack, but the event stream does, and so does a challenge experiment."""
+
+    class Slower(MutableAdapter):
+        def execute(self, ctx):
+            result = super().execute(ctx)
+            if ctx.faults and ctx.faults[-1].params.get("id") == "sys.v:3:1:rel" and ctx.parameters["transactions"] == self.slow:
+                log = ctx.raw_dir / "app.log"
+                log.write_text(log.read_text(encoding="utf-8").replace("15 ack 1", "16 ack 1"), encoding="utf-8")
+            return result
+
+    review = [{"id": "sys.v:3:1:rel", "line": "line 3", "reason": "never read"}]
+    for slow, where in ((2, "two"), (5, "more")):
+        Slower.slow = slow
+        root = tmp_path / str(slow)
+        root.mkdir()
+        (root / "five.yaml").write_text(yaml.safe_dump({
+            "schema_version": 1, "name": "five", "adapter": "fake", "seed": 1, "contracts": CONTRACTS,
+            "parameters": {"transactions": 5}}), encoding="utf-8")
+        outcome = _run(root, Slower, equivalent=review, challenge=[{"id": "more", "path": "five.yaml"}])
+        assert outcome.conflicts == [f"sys.v:3:1:rel was reviewed as equivalent but behaves differently in {where}"]
+        mutant = next(m for m in outcome.results["mutants"] if m["id"] == "sys.v:3:1:rel")
+        assert mutant["status"] == "survived" and "differs" not in mutant  # it stays in the denominator
+    assert _run(root, MutableAdapter, equivalent=review, challenge=[{"id": "more", "path": "five.yaml"}]).conflicts == []
 
 
 def test_a_killed_equivalent_is_a_conflict_not_an_exclusion(tmp_path):
@@ -159,6 +187,7 @@ def test_a_killed_equivalent_is_a_conflict_not_an_exclusion(tmp_path):
     outcome = _run(tmp_path, equivalent=review)
     assert outcome.results["summary"]["counts"]["killed"] == 2
     assert outcome.conflicts == ["sys.v:1:1:drop was reviewed as equivalent but one detects it"]
+    assert "differs" not in outcome.results["mutants"][0]
 
 
 @pytest.mark.parametrize("review, match", [
@@ -244,16 +273,196 @@ def test_outputs_are_written_and_the_command_gates_on_the_score(tmp_path, capsys
 
     monkeypatch.setattr(campaign_mod.CampaignRunner, "__init__", init)
     path, out = str(_files(tmp_path)), str(tmp_path / "out")
-    assert main(["mutate", path, "--out", out, "--min-score", "0.5"]) == 0
+    assert main(["mutate", path, "--out", out, "--min-score", "0.5"]) == 1  # the score passes, but a mutant errored
     text = capsys.readouterr().out
-    assert "score     60.0% (3/5 detected)" in text and "SURVIVED     mutant sys.v:3:1:rel" in text
+    assert "score     50.0% (3/6 detected)" in text and "SURVIVED     mutant sys.v:3:1:rel" in text
+    assert "ERRORS    1 mutants could not be judged" in text and "GATE" not in text
     run_dir = next((tmp_path / "out").glob("mutation-demo-*"))
     assert {p.name for p in run_dir.iterdir()} == {"results.json", "report.md", "report.html"}
-    assert json.loads((run_dir / "results.json").read_text(encoding="utf-8"))["summary"]["score"] == 0.6
+    assert json.loads((run_dir / "results.json").read_text(encoding="utf-8"))["summary"]["score"] == 0.5
 
     assert main(["mutate", path, "--out", out, "--min-score", "0.7"]) == 1
-    assert "GATE      score 60.0% is below the minimum 70.0%" in capsys.readouterr().out
+    assert "GATE      score 50.0% is below the minimum 70.0%" in capsys.readouterr().out
     assert main(["mutate", path, "--out", out, "--only", "sys.v:1:1:drop", "--json"]) == 0
     assert json.loads(capsys.readouterr().out)["summary"]["score"] == 1.0
     assert main(["mutate", path, "--list", "--sample", "2"]) == 0
     assert len(capsys.readouterr().out.splitlines()) == 2
+    assert main(["mutate", path, "--list", "--only", "sys.v:2:1:drop"]) == 0
+    assert capsys.readouterr().out.startswith("sys.v:2:1:drop")
+    for bad in ("0", "-3", "x"):
+        with pytest.raises(SystemExit):
+            main(["mutate", path, "--sample", bad])
+
+
+# -- nothing that goes wrong in the harness may flatter the score --------------------
+
+
+def _is(ctx, mutant):
+    return bool(ctx.faults) and ctx.faults[-1].params["id"] == mutant
+
+
+def _one(tmp_path, adapter, mutant, **campaign):
+    outcome = _run(tmp_path, adapter, only={mutant}, **campaign)
+    return outcome, outcome.results["mutants"][0]
+
+
+def test_a_build_that_fails_for_another_reason_is_an_error_not_stillborn(tmp_path):
+    class Flaky(MutableAdapter):
+        def build(self, ctx):
+            if _is(ctx, "sys.v:3:1:rel") and ctx.parameters["transactions"] == 2:
+                return BuildResult(ok=False, details={"error": "timeout", "rejected": False})
+            return super().build(ctx)
+
+    outcome, mutant = _one(tmp_path, Flaky, "sys.v:3:1:rel")
+    assert mutant["status"] == "error" and outcome.results["summary"]["score"] == 0.0
+
+
+def test_a_rejected_build_after_a_good_one_is_not_stillborn(tmp_path):
+    class Late(MutableAdapter):
+        def build(self, ctx):
+            if _is(ctx, "sys.v:3:1:rel") and ctx.parameters["transactions"] == 2:
+                return BuildResult(ok=False, details={"rejected": True, "error": "exit code 2"})
+            return super().build(ctx)
+
+    assert _one(tmp_path, Late, "sys.v:3:1:rel")[1]["status"] == "error"
+
+
+def test_one_timeout_on_a_busy_machine_is_retried(tmp_path):
+    class Busy(MutableAdapter):
+        tries = 0
+
+        def execute(self, ctx):
+            result = super().execute(ctx)
+            if _is(ctx, "sys.v:3:1:rel"):
+                Busy.tries += 1
+                if Busy.tries == 1:
+                    return ExecutionResult(ExecutionStatus.TIMEOUT, None, 0.01)
+            return result
+
+    assert _one(tmp_path, Busy, "sys.v:3:1:rel")[1]["status"] == "survived"
+
+
+def test_an_identical_build_can_neither_time_out_nor_fail_into_a_detection(tmp_path):
+    class Hangs(MutableAdapter):
+        def execute(self, ctx):
+            result = super().execute(ctx)
+            return ExecutionResult(ExecutionStatus.TIMEOUT, None, 0.01) if _is(ctx, "sys.v:4:1:rel") else result
+
+    class Fails(MutableAdapter):
+        def execute(self, ctx):
+            result = super().execute(ctx)
+            if _is(ctx, "sys.v:4:1:rel"):
+                (ctx.raw_dir / "app.log").write_text("1 req 1\n", encoding="utf-8")
+            return result
+
+    for k, adapter in enumerate((Hangs, Fails)):
+        (tmp_path / str(k)).mkdir()
+        outcome, mutant = _one(tmp_path / str(k), adapter, "sys.v:4:1:rel")
+        assert mutant["status"] == "error" and "identical to the original" in mutant["note"]
+        assert outcome.results["summary"]["detected"] == 0
+
+
+def test_identical_must_hold_for_every_distinct_build_in_the_battery(tmp_path):
+    class TwoBuilds(MutableAdapter):
+        def build(self, ctx):
+            n = ctx.parameters["transactions"]
+            changed = _is(ctx, "sys.v:2:1:drop") and n == 2
+            return BuildResult(ok=True, details={"fingerprint": f"build{n}" + ("-mutant" if changed else "")})
+
+    assert _one(tmp_path, TwoBuilds, "sys.v:2:1:drop")[1]["status"] == "killed"
+
+
+def test_one_mutants_crash_does_not_lose_the_campaign(tmp_path, monkeypatch):
+    import crosslayer.core.mutation.campaign as campaign_mod
+
+    original = campaign_mod.mutated
+
+    def broken(item, mutant):
+        if mutant.id == "sys.v:1:1:drop":
+            raise OSError("disk full")
+        return original(item, mutant)
+
+    monkeypatch.setattr(campaign_mod, "mutated", broken)
+    by_id = {m["id"]: m for m in _run(tmp_path).results["mutants"]}
+    assert by_id["sys.v:1:1:drop"]["status"] == "error" and "disk full" in by_id["sys.v:1:1:drop"]["note"]
+    assert by_id["sys.v:2:1:drop"]["status"] == "killed" and len(by_id) == len(EXPECTED)
+
+
+def test_a_challenge_must_complete_on_the_original_and_an_error_refutes_the_review(tmp_path):
+    review = [{"id": "sys.v:3:1:rel", "line": "line 3", "reason": "r"}]
+
+    class Broken(MutableAdapter):
+        only_mutants = False
+
+        def normalize(self, ctx, artifacts):
+            if ctx.parameters["transactions"] == 5 and (ctx.faults or not self.only_mutants):
+                raise RuntimeError("cannot parse")
+            return super().normalize(ctx, artifacts)
+
+    class BrokenMutant(Broken):
+        only_mutants = True
+
+    for k, adapter in enumerate((Broken, BrokenMutant)):
+        root = tmp_path / str(k)
+        root.mkdir()
+        (root / "five.yaml").write_text(yaml.safe_dump({
+            "schema_version": 1, "name": "five", "adapter": "fake", "seed": 1, "contracts": CONTRACTS,
+            "parameters": {"transactions": 5}}), encoding="utf-8")
+        options = {"equivalent": review, "challenge": [{"id": "five", "path": "five.yaml"}]}
+        if adapter is Broken:
+            with pytest.raises(ConfigError, match="does not complete on the unmodified system"):
+                _run(root, adapter, **options)
+        else:
+            outcome, mutant = _one(root, adapter, "sys.v:3:1:rel", **options)
+            assert mutant["status"] == "survived" and "behaves differently in five" in outcome.conflicts[0]
+            assert outcome.results["conflicts"] == outcome.conflicts
+
+
+def test_a_review_that_could_not_be_checked_is_a_conflict(tmp_path):
+    review = [{"id": "sys.v:7:1:neg", "line": "line 7", "reason": "r"}]
+    outcome, mutant = _one(tmp_path, MutableAdapter, "sys.v:7:1:neg", equivalent=review)
+    assert mutant["status"] == "error" and "could not be checked (error)" in outcome.conflicts[0]
+
+
+def test_event_streams_ignore_where_a_line_is_but_not_what_it_says(tmp_path):
+    """A waveform line number shifts when an unobserved signal changes; that is not behavior."""
+
+    class Shifted(MutableAdapter):
+        def execute(self, ctx):
+            result = super().execute(ctx)
+            if _is(ctx, "sys.v:3:1:rel"):
+                log = ctx.raw_dir / "app.log"
+                log.write_text("bad line\n" + log.read_text(encoding="utf-8"), encoding="utf-8")
+            return result
+
+    review = [{"id": "sys.v:3:1:rel", "line": "line 3", "reason": "r"}]
+    outcome, mutant = _one(tmp_path, Shifted, "sys.v:3:1:rel", equivalent=review)
+    assert mutant["status"] == "equivalent" and outcome.conflicts == []
+
+
+def test_labels_the_configuration_lacks_are_rejected_before_anything_runs(tmp_path):
+    class Mislabeled(MutableAdapter):
+        def describe_for(self, parameters, base_dir):
+            full = self.describe()
+            return type(full)(full.name, full.adapter_version, full.system, full.system_version, ("client",))
+
+    with pytest.raises(ConfigError, match="labeled server/None, which this configuration lacks"):
+        _run(tmp_path, Mislabeled)
+
+
+def test_a_kill_without_any_ranking_counts_as_a_localization_miss():
+    from crosslayer.core.mutation.campaign import _blank
+
+    spec = MutableAdapter().mutants({}, None)[0]
+    record = {**_blank(spec), "status": "killed", "localization": {"status": "ambiguous", "top": []}}
+    assert summarize([record], ["one"])["localization"]["scored"] == 1
+
+
+def test_notes_do_not_leak_local_paths(tmp_path):
+    from pathlib import Path
+
+    from crosslayer.core.mutation.campaign import _scrub
+
+    home = str(Path.home())
+    for text in (f"cannot open {home}/x", "cannot open " + repr(home + "\\x"), f"no {Path.home().as_posix()}/y"):
+        assert Path.home().name not in _scrub(text)

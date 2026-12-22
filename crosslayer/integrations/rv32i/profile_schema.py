@@ -86,6 +86,11 @@ def core_profile_schema() -> dict[str, Any]:
             },
             "defines": _DEFINES,
             "clock_period_ns": {"type": "integer", "minimum": 1},
+            "trap_deviations": {
+                "type": ["object", "null"], "additionalProperties": False,
+                "properties": {k: {**_STR, "description": v} for k, v in profile.TRAP_DEVIATIONS.items()},
+                "description": "Known departures from 'a trapping instruction has no effect' -> where observed",
+            },
             "mutation_regions": {
                 "type": ["array", "null"],
                 "description": "Source spans automatic mutants come from (crosslayer mutate)",
@@ -104,8 +109,13 @@ def core_profile_schema() -> dict[str, Any]:
             "pipeline": {
                 "type": "object", "additionalProperties": False, "required": ["stages", "bypass_window"],
                 "properties": {"stages": {"type": "integer", "minimum": 2},
-                               "bypass_window": {"type": "integer", "minimum": 0}},
-                "description": "Pipelined cores: stage count and how many previous results reach execute by forwarding",
+                               "bypass_window": {"type": "integer", "minimum": 0},
+                               "load_use_penalty": {"type": "integer", "minimum": 0},
+                               "redirect_penalty": {"type": "integer", "minimum": 0}},
+                "dependentRequired": {"load_use_penalty": ["redirect_penalty"],
+                                      "redirect_penalty": ["load_use_penalty"]},
+                "description": "Pipelined cores: stage count, how many previous results reach execute by forwarding, "
+                               "and the extra cycles of a load-use and of a taken jump or branch",
             },
             "provenance": {"type": "object", "description": "Upstream URL, commit, license, modifications"},
             "signals": signals,

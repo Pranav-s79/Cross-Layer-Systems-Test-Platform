@@ -1,0 +1,12 @@
+# yaml-language-server: $schema=../../../schemas/experiment.schema.json
+schema_version: 1
+name: rv32i-trap-misaligned-lw-1
+description: >
+  Ends in `lw x7, 1(x5)`, which must trap: the reference model stops there, and the
+  code after it must have no effect. All contracts that apply must pass.
+adapter: rv32i
+seed: 1
+timeout_s: 60
+parameters:
+  program: trap_misaligned_lw_1
+  max_cycles: 2000

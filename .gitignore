@@ -15,6 +15,10 @@ replays/
 docs/interview-prep/
 docs/plan/
 
+# Third-party agent skills (installed locally, run with full permissions)
+.claude/skills/
+.agents/skills/
+
 # Editors / OS
 .vscode/
 .idea/

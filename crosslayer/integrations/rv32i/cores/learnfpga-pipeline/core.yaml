@@ -22,6 +22,8 @@ clock_period_ns: 10
 pipeline:
   stages: 5
   bypass_window: 2         # results of the previous two instructions are forwarded to execute
+  load_use_penalty: 1      # extra cycles when an instruction reads what the load just ahead writes
+  redirect_penalty: 2      # extra cycles after a taken jump or branch (resolved in execute)
 provenance:
   upstream: https://github.com/BrunoLevy/learn-fpga
   path: FemtoRV/TUTORIALS/FROM_BLINKER_TO_RISCV/pipeline6.v
@@ -182,3 +184,5 @@ mutation_regions:
   - {file: pipeline6.v, from: "assign wbData =", to: "assign wbEnable ="}
   - {file: pipeline6.v, from: "assign wbEnable =", to: "assign jumpOrBranchAddress =", subsystem: regfile}
   - {file: pipeline6.v, from: "wire rs1Hazard =", to: "if(halt) $finish();", subsystem: hazard, interface: pipeline_control}
+  # enabled code the first list left out; added after results existed, so unlabeled
+  - {file: pipeline6.v, from: "if(!resetn) begin\n\t F_PC <= 0;", to: "reg [31:0] FD_PC;"}

@@ -1,0 +1,13 @@
+# yaml-language-server: $schema=../../schemas/experiment.schema.json
+schema_version: 1
+name: rv32i-fence
+description: >
+  FENCE between dependent instructions, memory accesses and branches. It is
+  RV32I and must retire without any effect. All contracts that apply must pass.
+adapter: rv32i
+seed: 1
+timeout_s: 60
+parameters:
+  core: picorv32
+  program: fence
+  max_cycles: 5000

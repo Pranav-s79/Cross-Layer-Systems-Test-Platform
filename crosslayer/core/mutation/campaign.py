@@ -19,18 +19,24 @@ system, and optionally samples or filters the mutants the adapter can inject
       - id: "core.v:12:7:const"
         line: "wire [1:0] unused = 2'b01;"     # the source line; the entry is stale if it changes
         reason: "the signal drives nothing"
+    challenge:                        # optional: more experiments, run only against reviewed equivalents
+      - {id: slow, path: ../rv32i-pipeline/fault_mem_wait_states.yaml}   # faults are allowed here
 
 The unmodified system runs the whole battery first (the control) and must
 PASS, so a broken test can't count as a detection. A mutant is *killed* when a
 contract FAILs, *timeout* when the mutated system never finishes, *survived*
 when every experiment passes, and *inconclusive* otherwise. A mutant that does
 not build is *stillborn*; one that builds to the same artifact as the original
-is *identical* and proven undetectable. Reviewed equivalents run anyway: if
-one is killed, the review was wrong and the campaign fails.
+is *identical* and proven undetectable. Reviewed equivalents run anyway, and an
+equivalence claim is stronger than "no contract fails": the mutant must give
+exactly the original's event stream, timestamps included, on every battery
+and ``challenge`` experiment. If it does not, the review was wrong and the
+campaign fails.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import random
@@ -55,11 +61,14 @@ from crosslayer.core.verdict import Verdict
 
 SCHEMA_VERSION = 1
 METHOD = "mutation-campaign-v1"
+MAX_WORKERS = 60
+"""Windows cannot wait on more than 61 worker processes."""
 CACHE_ENV = "CROSSLAYER_CACHE_DIR"
 """Workers point this at their scratch directory, so thousands of one-off
 mutant builds never fill the user's build cache."""
 _REQUIRED = {"schema_version", "name", "battery"}
-_OPTIONAL = {"description", "parameters", "timeout_s", "sample", "seed", "operators", "diagnose", "equivalent"}
+_OPTIONAL = {"description", "parameters", "timeout_s", "sample", "seed", "operators", "diagnose", "equivalent",
+             "challenge"}
 _ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
 
 
@@ -86,6 +95,7 @@ class Campaign:
     operators: tuple[str, ...] | None = None
     diagnose: bool = False
     equivalent: tuple[Equivalent, ...] = ()
+    challenge: tuple[BatteryItem, ...] = ()
     source_path: Path | None = None
 
 
@@ -114,15 +124,19 @@ def load_campaign(path: Path) -> Campaign:
     if operators is not None and (not isinstance(operators, list) or not operators
                                   or not all(isinstance(o, str) for o in operators)):
         raise ConfigError("must be a non-empty list of operator names", location=f"{source}: operators")
-    battery = _battery(doc["battery"], path, overrides, timeout)
-    adapters = {b.experiment.adapter for b in battery}
+    battery = _battery(doc["battery"], path, overrides, timeout, "battery")
+    challenge = _battery(doc["challenge"], path, overrides, timeout, "challenge") if doc.get("challenge") else ()
+    if {b.id for b in battery} & {c.id for c in challenge}:
+        raise ConfigError("ids must differ from the battery's", location=f"{source}: challenge")
+    adapters = {b.experiment.adapter for b in (*battery, *challenge)}
     if len(adapters) > 1:
         raise ConfigError(f"battery experiments use different adapters {sorted(adapters)}", location=f"{source}: battery")
     return Campaign(
         name=doc["name"].strip(), description=str(doc.get("description") or "").strip(), battery=battery,
         sample=_int(doc.get("sample"), f"{source}: sample", 1, None), seed=_int(doc.get("seed", 1), f"{source}: seed", 0, 1),
         operators=tuple(operators) if operators is not None else None, diagnose=diagnose,
-        equivalent=_equivalents(doc.get("equivalent") or [], f"{source}: equivalent"), source_path=path,
+        equivalent=_equivalents(doc.get("equivalent") or [], f"{source}: equivalent"), challenge=challenge,
+        source_path=path,
     )
 
 
@@ -134,18 +148,19 @@ def _int(value: Any, loc: str, low: int, default: Any) -> Any:
     return value
 
 
-def _battery(raw: Any, path: Path, overrides: Mapping[str, Any], timeout: float | None) -> tuple[BatteryItem, ...]:
+def _battery(raw: Any, path: Path, overrides: Mapping[str, Any], timeout: float | None,
+             key: str) -> tuple[BatteryItem, ...]:
     if not isinstance(raw, list) or not raw:
-        raise ConfigError("must be a non-empty list", location=f"{path}: battery")
+        raise ConfigError("must be a non-empty list", location=f"{path}: {key}")
     items: list[BatteryItem] = []
     for i, entry in enumerate(raw):
-        where = f"{path}: battery[{i}]"
+        where = f"{path}: {key}[{i}]"
         if not isinstance(entry, Mapping) or not {"id", "path"} <= entry.keys() or entry.keys() - {"id", "path", "seeds"}:
             raise ConfigError("must have id and path, and optionally seeds", location=where)
         if not isinstance(entry["id"], str) or not _ID_RE.match(entry["id"]):
             raise ConfigError("must be lowercase letters, digits, '_' or '-'", location=f"{where}.id")
         experiment = load_experiment(path.parent / str(entry["path"]))
-        if experiment.faults or experiment.inputs:
+        if experiment.inputs or (experiment.faults and key == "battery"):
             raise ConfigError("battery experiments must run the unmodified system (no faults, no inputs)",
                               location=f"{where}.path")
         experiment = replace(experiment, parameters={**experiment.parameters, **overrides},
@@ -157,7 +172,7 @@ def _battery(raw: Any, path: Path, overrides: Mapping[str, Any], timeout: float 
             items.append(BatteryItem(entry["id"], experiment))
     ids = [b.id for b in items]
     if len(set(ids)) != len(ids):
-        raise ConfigError("battery ids must be distinct", location=f"{path}: battery")
+        raise ConfigError("ids must be distinct", location=f"{path}: {key}")
     return tuple(items)
 
 
@@ -206,45 +221,123 @@ def mutated(item: BatteryItem, mutant: MutantSpec) -> ExperimentConfig:
     truth = {"subsystem": mutant.subsystem} if mutant.subsystem else None
     if truth and mutant.interface:
         truth["interface"] = mutant.interface
-    return replace(item.experiment, name=f"{item.experiment.name}~mutant", faults=(mutant.fault,), ground_truth=truth)
+    return replace(item.experiment, name=f"{item.experiment.name}~mutant",
+                   faults=(*item.experiment.faults, mutant.fault), ground_truth=truth)
+
+
+@dataclass(frozen=True)
+class Control:
+    """What the unmodified system did, which every mutant is compared with."""
+
+    builds: Mapping[str, str | None]
+    """Experiment id -> build fingerprint, for each battery experiment."""
+    streams: Mapping[str, str]
+    """Experiment id -> event stream, for battery and challenge experiments."""
+    challenge: tuple[BatteryItem, ...] = ()
 
 
 def _build_fingerprint(run: RunResult) -> str | None:
     return (run.manifest.get("build") or {}).get("fingerprint")
 
 
+def _stream(run: RunResult) -> str:
+    """Hash of what happened and when: the events without their ids and raw line
+    numbers, which shift when an unobserved signal changes a waveform file."""
+    digest = hashlib.sha256()
+    with (run.bundle_dir / "normalized_events.jsonl").open(encoding="utf-8") as fh:
+        for line in fh:
+            event = json.loads(line)
+            for key in ("run_id", "event_id", "raw_artifact_ref"):
+                event.pop(key, None)
+            digest.update(json.dumps(event, sort_keys=True).encode())
+    return digest.hexdigest()
+
+
 def _failed_contracts(run: RunResult) -> list[str]:
     return sorted(r.contract.id for r in run.results if r.verdict is Verdict.FAIL)
 
 
-def run_mutant(mutant: MutantSpec, battery: Sequence[BatteryItem], original: str | None, runner: ExperimentRunner,
-               *, diagnose: bool = False, runner_factory: Callable[[Path], ExperimentRunner] = ExperimentRunner,
-               scratch: Path | None = None) -> dict[str, Any]:
-    """Run the battery against one mutant until something decides its status."""
-    started = time.monotonic()
-    record: dict[str, Any] = {
+def _scrub(text: object) -> str:
+    """Text for a report that gets shared: without temporary, home or working-directory paths."""
+    out = str(text)
+    for path, name in ((tempfile.gettempdir(), "<tmp>"), (str(Path.home()), "<home>"), (str(Path.cwd()), ".")):
+        for form in (path, path.replace("\\", "\\\\"), path.replace("\\", "/")):
+            out = out.replace(form, name)
+    return out[:300]
+
+
+def _timed_out(run: RunResult) -> bool:
+    error = run.manifest["errors"][0] if run.manifest["errors"] else {"stage": "", "message": ""}
+    return error["stage"] == "execute" and "timeout" in error["message"]
+
+
+def _blank(mutant: MutantSpec) -> dict[str, Any]:
+    return {
         "id": mutant.id, "operator": mutant.operator, "description": mutant.description, "file": mutant.file,
         "line": mutant.line, "column": mutant.column, "original": mutant.original, "replacement": mutant.replacement,
         "source_line": mutant.source_line, "subsystem": mutant.subsystem, "interface": mutant.interface,
         "status": "survived", "killed_by": None, "contracts": [], "first_violation_ns": None, "localization": None,
-        "rank": None, "diagnosis": None, "note": None, "runs": 0,
+        "rank": None, "diagnosis": None, "note": None, "runs": 0, "duration_s": 0.0,
     }
-    for item in battery:
+
+
+def _error(record: dict[str, Any], note: object) -> None:
+    record.update(status="error", note=_scrub(note))
+
+
+def _judge_error(record: dict[str, Any], run: RunResult, item: BatteryItem, first: bool, identical: bool) -> None:
+    """Settle an ERROR verdict. Only a compiler that ran and said no makes a mutant
+    stillborn, and only before it has ever built; anything else the harness could
+    not do is an error, which counts as not detected."""
+    error = run.manifest["errors"][0]
+    build = run.manifest.get("build") or {}
+    if error["stage"] == "build" and first and build.get("rejected"):
+        lines = [line for line in str(build.get("log") or build.get("error")).splitlines() if line.strip()]
+        record.update(status="stillborn", note=_scrub(" ".join(lines[1:3] or lines)))
+    elif identical:
+        _error(record, f"{error['stage']} failed although the build is identical to the original: {error['message']}")
+    elif _timed_out(run):
+        record.update(status="timeout", killed_by=item.id, note=None)
+    else:
+        _error(record, f"{error['stage']}: {error['message']}")
+
+
+def run_mutant(mutant: MutantSpec, battery: Sequence[BatteryItem], control: Control, runner: ExperimentRunner,
+               *, reviewed: bool = False, diagnose: bool = False,
+               runner_factory: Callable[[Path], ExperimentRunner] = ExperimentRunner,
+               scratch: Path | None = None) -> dict[str, Any]:
+    """Run the battery against one mutant until something decides its status.
+
+    A reviewed equivalent must reproduce the original's event stream on every
+    battery and challenge experiment; ``record["differs"]`` names where it does not.
+    """
+    started = time.monotonic()
+    record, differs = _blank(mutant), []
+    unproven = set(control.builds.values())  # every distinct original build the mutant must equal to be identical
+
+    def run_item(item: BatteryItem) -> RunResult:
         run = runner.run(mutated(item, mutant))
         record["runs"] += 1
+        if run.verdict is Verdict.ERROR and _timed_out(run):  # once more, in case the machine was just busy
+            run = runner.run(mutated(item, mutant))
+            record["runs"] += 1
+        return run
+
+    def discard(run: RunResult) -> None:
+        if scratch is not None:
+            shutil.rmtree(run.bundle_dir, ignore_errors=True)
+
+    for n, item in enumerate(battery):
+        run = run_item(item)
+        build = _build_fingerprint(run)
+        same_build = build is not None and build == control.builds[item.id]
         if run.verdict is Verdict.ERROR:
-            error = run.manifest["errors"][0]
-            if error["stage"] == "build":
-                record.update(status="stillborn", note=str(error["message"])[:300])
-            elif error["stage"] == "execute" and "timeout" in error["message"]:
-                record.update(status="timeout", killed_by=item.id)
-            else:
-                record.update(status="error", note=f"{error['stage']}: {str(error['message'])[:300]}")
+            _judge_error(record, run, item, n == 0, same_build)
             break
         if run.verdict is Verdict.FAIL:
-            if original is not None and _build_fingerprint(run) == original:
-                record.update(status="error", note="a contract FAILed although the build is identical to the original: "
-                                                   "the system is nondeterministic or its fingerprint is unsound")
+            if same_build:
+                _error(record, "a contract FAILed although the build is identical to the original: "
+                               "the system is nondeterministic or its fingerprint is unsound")
                 break
             localization = run.manifest["localization"]
             ranking = json.loads((run.bundle_dir / "localization.json").read_text(encoding="utf-8"))
@@ -252,7 +345,7 @@ def run_mutant(mutant: MutantSpec, battery: Sequence[BatteryItem], original: str
             times = [r.first_violation_ns for r in run.results
                      if r.verdict is Verdict.FAIL and r.first_violation_ns is not None]
             record.update(
-                status="killed", killed_by=item.id, contracts=_failed_contracts(run),
+                status="killed", killed_by=item.id, contracts=_failed_contracts(run), note=None,
                 first_violation_ns=min(times) if times else None,
                 localization={"status": localization["status"], "top": localization["top"]},
                 rank=names.index(mutant.subsystem) + 1 if mutant.subsystem in names else None)
@@ -262,28 +355,64 @@ def run_mutant(mutant: MutantSpec, battery: Sequence[BatteryItem], original: str
                 found = run_diagnosis(run.bundle_dir, runner_for=runner_factory)
                 record["diagnosis"] = {"top": found.top, "status": found.status, "experiments_run": len(found.steps)}
             break
-        if original is not None and _build_fingerprint(run) == original:
+        unproven = unproven - {build} if same_build else {None}
+        if not unproven:
             record.update(status="identical", note="builds to exactly the original artifact")
             break
         if run.verdict is Verdict.INCONCLUSIVE:
-            record["status"] = "inconclusive"
-            record["note"] = f"{item.id}: no contract failed, but not every contract could be judged"
-        if scratch is not None:
-            shutil.rmtree(run.bundle_dir, ignore_errors=True)
+            record.update(status="inconclusive",
+                          note=f"{item.id}: no contract failed, but not every contract could be judged")
+        if reviewed and _stream(run) != control.streams[item.id]:
+            differs.append(item.id)
+        discard(run)
+    if reviewed:
+        for item in control.challenge if record["status"] == "survived" else ():
+            run = run_item(item)
+            if run.verdict is Verdict.ERROR or _stream(run) != control.streams[item.id]:
+                differs.append(item.id)
+            discard(run)
+        record["differs"] = differs
     record["duration_s"] = round(time.monotonic() - started, 3)
     return record
 
 
-def _run_in_worker(mutant: MutantSpec, battery: Sequence[BatteryItem], original: str | None,
+def _guarded(mutant: MutantSpec, battery: Sequence[BatteryItem], control: Control, runner: ExperimentRunner,
+             **options: Any) -> dict[str, Any]:
+    """One mutant's trouble never loses the campaign: it becomes that mutant's error."""
+    try:
+        return run_mutant(mutant, battery, control, runner, **options)
+    except Exception as exc:  # noqa: BLE001 - recorded, counted as not detected, and fails the command
+        record = _blank(mutant)
+        _error(record, f"{type(exc).__name__}: {exc}")
+        return record
+
+
+def _run_in_worker(mutant: MutantSpec, battery: Sequence[BatteryItem], control: Control, reviewed: bool,
                    diagnose: bool) -> dict[str, Any]:
     """One mutant in a pool process: everything it writes, builds included, is temporary."""
     scratch = Path(tempfile.mkdtemp(prefix="crosslayer-mutant-"))
     os.environ[CACHE_ENV] = str(scratch / "cache")
     try:
-        return run_mutant(mutant, battery, original, ExperimentRunner(scratch / "runs"), diagnose=diagnose,
-                          scratch=scratch)
+        return _guarded(mutant, battery, control, ExperimentRunner(scratch / "runs"), reviewed=reviewed,
+                        diagnose=diagnose, scratch=scratch)
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
+
+
+def _review(record: dict[str, Any], reasons: Mapping[str, str]) -> list[str]:
+    """Settle a reviewed equivalent: excluded if it survived and behaved like the
+    original everywhere, otherwise a conflict (and it stays in the score)."""
+    differs = record.pop("differs", [])
+    if record["id"] not in reasons or record["status"] == "identical":
+        return []
+    if record["status"] in ("killed", "timeout"):
+        return [f"{record['id']} was reviewed as equivalent but {record['killed_by']} detects it"]
+    if differs:
+        return [f"{record['id']} was reviewed as equivalent but behaves differently in {', '.join(differs[:3])}"]
+    if record["status"] == "survived":
+        record.update(status="equivalent", note=reasons[record["id"]])
+        return []
+    return [f"{record['id']} was reviewed as equivalent but could not be checked ({record['status']})"]
 
 
 def _shown(path: Path | None) -> str | None:
@@ -334,75 +463,100 @@ class CampaignRunner:
                 raise ConfigError(f"battery experiment {item.id!r} configures a system with different mutants",
                                   location=str(campaign.source_path))
         check_equivalents(campaign, mutants)
+        structure = adapter.describe_for(first.parameters, first.base_dir)
+        interfaces = {i.name for i in structure.interfaces}
+        for m in mutants:
+            if (m.subsystem and m.subsystem not in structure.subsystems) or (m.interface and m.interface not in interfaces):
+                raise ConfigError(f"mutant {m.id!r} is labeled {m.subsystem}/{m.interface}, which this configuration lacks")
         return mutants
 
-    def _control(self, campaign: Campaign) -> tuple[list[dict[str, Any]], str | None, list[str], dict[str, Any]]:
-        """Run the battery on the unmodified system; anything but PASS stops the campaign."""
+    def _control(self, campaign: Campaign) -> tuple[list[dict[str, Any]], list[str], dict[str, Any], Control]:
+        """Run the battery on the unmodified system; anything but PASS stops the campaign.
+        Challenge experiments only record what the original does, but must complete."""
         with tempfile.TemporaryDirectory(prefix="crosslayer-control-") as tmp:
             runner = self._factory(Path(tmp))
-            rows, fingerprint, contracts, adapter = [], None, set(), {}
+            rows: list[dict[str, Any]] = []
+            builds: dict[str, str | None] = {}
+            contracts: set[str] = set()
+            adapter: dict[str, Any] = {}
+            streams: dict[str, str] = {}
             for item in campaign.battery:
                 run = runner.run(item.experiment)
                 if run.verdict is not Verdict.PASS:
                     bad = [r.contract.id for r in run.results if r.verdict not in (Verdict.PASS, Verdict.SKIPPED)]
                     raise ConfigError(f"control run {item.id!r} is {run.verdict.upper()} on the unmodified system "
                                       f"({', '.join(bad) or run.manifest['errors']}); fix it before mutating")
-                fingerprint = fingerprint or _build_fingerprint(run)
+                builds[item.id] = _build_fingerprint(run)
                 contracts |= {r.contract.id for r in run.results if r.verdict is Verdict.PASS}
-                adapter = run.manifest["adapter"]
+                adapter = runner.plan(item.experiment).adapter.describe_for(
+                    item.experiment.parameters, item.experiment.base_dir).to_dict()
+                streams[item.id] = _stream(run)
                 rows.append({"id": item.id, "experiment": item.experiment.name,
                              "seed": item.experiment.seed, "control": "pass"})
-            return rows, fingerprint, sorted(contracts), adapter
+            for item in campaign.challenge if campaign.equivalent else ():
+                run = runner.run(item.experiment)
+                if run.verdict is Verdict.ERROR or not run.manifest["events"]["count"]:
+                    raise ConfigError(f"challenge {item.id!r} does not complete on the unmodified system, "
+                                      f"so it could not refute anything: {run.manifest['errors']}")
+                streams[item.id] = _stream(run)
+            return rows, sorted(contracts), adapter, Control(builds, streams, campaign.challenge)
+
+    def chosen(self, campaign: Campaign, population: Sequence[MutantSpec]) -> list[MutantSpec]:
+        """The campaign's selection, narrowed to ``only``."""
+        chosen = select(campaign, population)
+        if self.only is None:
+            return chosen
+        unknown = sorted(set(self.only) - {m.id for m in chosen})
+        if unknown:
+            raise ConfigError(f"unknown mutants {unknown[:5]} (see `crosslayer mutate --list`)")
+        return [m for m in chosen if m.id in self.only]
 
     def run(self, campaign: Campaign, *, on_result: Callable[[dict[str, Any]], None] | None = None) -> CampaignResult:
         population = self.population(campaign)
-        chosen = select(campaign, population)
-        if self.only is not None:
-            unknown = sorted(set(self.only) - {m.id for m in chosen})
-            if unknown:
-                raise ConfigError(f"unknown mutants {unknown[:5]} (see `crosslayer mutate --list`)")
-            chosen = [m for m in chosen if m.id in self.only]
-        battery, original, contracts, adapter = self._control(campaign)
-        records = self._run_all(campaign, chosen, original, on_result)
-
+        chosen = self.chosen(campaign, population)
+        battery, contracts, adapter, control = self._control(campaign)
+        conflicts: list[str] = []
         reasons = {e.id: e.reason for e in campaign.equivalent}
-        conflicts = []
-        for r in records:
-            if r["id"] not in reasons:
-                continue
-            if r["status"] == "survived":
-                r.update(status="equivalent", note=reasons[r["id"]])
-            elif r["status"] in ("killed", "timeout"):
-                conflicts.append(f"{r['id']} was reviewed as equivalent but {r['killed_by']} detects it")
+
+        def finish(record: dict[str, Any]) -> None:
+            conflicts.extend(_review(record, reasons))
+            if on_result:
+                on_result(record)
+
+        records = self._run_all(campaign, chosen, control, finish)
         results = {
             "schema_version": SCHEMA_VERSION, "method": METHOD, "campaign": campaign.name,
             "description": campaign.description, "adapter": adapter["name"], "system": adapter["system_version"],
             "source": _shown(campaign.source_path), "seed": campaign.seed,
             "population": len(population), "selected": len(chosen), "battery": battery, "mutants": records,
-            "summary": summarize(records, [b["id"] for b in battery], contracts),
+            "conflicts": sorted(conflicts), "summary": summarize(records, [b["id"] for b in battery], contracts),
         }
-        return CampaignResult(results, self._write(campaign, results), conflicts)
+        return CampaignResult(results, self._write(campaign, results), sorted(conflicts))
 
-    def _run_all(self, campaign: Campaign, chosen: Sequence[MutantSpec], original: str | None,
-                 on_result: Callable[[dict[str, Any]], None] | None) -> list[dict[str, Any]]:
+    def _run_all(self, campaign: Campaign, chosen: Sequence[MutantSpec], control: Control,
+                 on_result: Callable[[dict[str, Any]], None]) -> list[dict[str, Any]]:
         done: dict[str, dict[str, Any]] = {}
+        reviewed = {e.id for e in campaign.equivalent}
         executor: Executor
         with tempfile.TemporaryDirectory(prefix="crosslayer-mutants-") as tmp:
             if self._factory is ExperimentRunner:
-                executor = ProcessPoolExecutor(max_workers=self.jobs)
-                futures = {executor.submit(_run_in_worker, m, campaign.battery, original, campaign.diagnose): m
-                           for m in chosen}
+                executor = ProcessPoolExecutor(max_workers=min(self.jobs, MAX_WORKERS))
+                futures = {executor.submit(_run_in_worker, m, campaign.battery, control, m.id in reviewed,
+                                           campaign.diagnose): m for m in chosen}
             else:  # a custom factory need not be picklable
                 executor = ThreadPoolExecutor(max_workers=self.jobs)
                 runner = self._factory(Path(tmp))
-                futures = {executor.submit(run_mutant, m, campaign.battery, original, runner,
+                futures = {executor.submit(_guarded, m, campaign.battery, control, runner, reviewed=m.id in reviewed,
                                            diagnose=campaign.diagnose, runner_factory=self._factory): m for m in chosen}
             with executor:
-                for future in as_completed(futures):
-                    record = future.result()
-                    done[record["id"]] = record
-                    if on_result:
+                try:
+                    for future in as_completed(futures):
+                        record = future.result()
+                        done[record["id"]] = record
                         on_result(record)
+                except BaseException:  # interrupted: do not run the rest of the queue first
+                    executor.shutdown(wait=False, cancel_futures=True)
+                    raise
         return [done[m.id] for m in chosen]
 
     def _write(self, campaign: Campaign, results: dict[str, Any]) -> Path:

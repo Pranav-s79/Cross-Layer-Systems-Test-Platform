@@ -38,8 +38,10 @@ and ECALL halt it.
 `tb.v` documents the retirement monitor: operands are captured in execute
 after forwarding and carried in two shadow stages (the core never stalls
 execute, memory, or write-back), and an instruction retires when it leaves
-write-back unless it is the core's bubble (`add x0, x0, x0`), the rule the
-core's own `instret` counter uses.
+write-back. The core encodes a bubble as `add x0, x0, x0`, which is also a
+legal instruction (its own `instret` counter miscounts it), so the monitor
+carries a valid bit of its own and also retires anything that is not a
+bubble word.
 
 ## Why this core
 

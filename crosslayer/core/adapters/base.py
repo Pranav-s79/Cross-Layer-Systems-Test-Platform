@@ -111,7 +111,9 @@ class FaultSpec:
     """A fault the adapter can inject, with the ground-truth location it targets.
 
     ``target_subsystem`` / ``target_interface`` are the labels later used to
-    score fault-localization accuracy (top-1 / top-3).
+    score fault-localization accuracy (top-1 / top-3). ``target_subsystem`` is
+    empty for a fault whose location depends on its parameters; the
+    experiment's ``ground_truth`` then labels it, or nothing does.
     """
 
     name: str

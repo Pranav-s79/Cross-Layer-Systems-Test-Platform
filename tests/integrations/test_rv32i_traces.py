@@ -26,8 +26,10 @@ SELFTEST = (PACKAGE / "programs" / "selftest.s").read_text(encoding="utf-8")
 HAS_ICARUS = shutil.which("iverilog") is not None and shutil.which("vvp") is not None
 SIMULATED_TRACES = ["rvfi", "commit-log", "vcd-signals"]
 UNTIMED_SKIPS = {"rv32i.lockstep_operands", "rv32i.cpi_budget"}
-HAZARD_CONTRACTS = {"rv32i.forwarded_operands", "rv32i.redirect_followed"}
+HAZARD_CONTRACTS = {"rv32i.forwarded_operands", "rv32i.redirect_followed", "rv32i.exact_timing"}
 """Pipeline-only contracts: SKIPPED on PicoRV32 and Quark, which are not pipelined."""
+BUS_CONTRACT = {"rv32i.bus_protocol"}
+"""Only PicoRV32's testbench has a bus with a handshake to check."""
 
 
 SECOND_CORE = "femtorv32-quark"
@@ -86,8 +88,9 @@ def test_commit_log_of_the_clean_model_passes_every_contract_it_can_evaluate(tmp
     assert normalized.diagnostics == []
     assert normalized.stats["trace_source"] == "commit-log"
     results = {r.contract.id: r.verdict for r in evaluate_contracts(Rv32iAdapter().contracts(), normalized.events)}
-    assert {cid for cid, v in results.items() if v is Verdict.SKIPPED} == UNTIMED_SKIPS | HAZARD_CONTRACTS
-    assert {v for cid, v in results.items() if cid not in UNTIMED_SKIPS | HAZARD_CONTRACTS} == {Verdict.PASS}
+    skipped = UNTIMED_SKIPS | HAZARD_CONTRACTS | BUS_CONTRACT
+    assert {cid for cid, v in results.items() if v is Verdict.SKIPPED} == skipped
+    assert {v for cid, v in results.items() if cid not in skipped} == {Verdict.PASS}
 
 
 def test_commit_log_rebuilds_rvfi_byte_lanes_and_next_pc(tmp_path: Path):
@@ -167,7 +170,7 @@ def test_second_core_without_rvfi_passes_through_its_trace_sources(tmp_path: Pat
     assert result.verdict is Verdict.PASS
     assert result.manifest["build"]["core"]["name"] == SECOND_CORE
     skipped = {r.contract.id for r in result.results if r.verdict is Verdict.SKIPPED}
-    assert skipped == (set() if _configured_source(trace, SECOND_CORE).timed else UNTIMED_SKIPS) | HAZARD_CONTRACTS
+    assert skipped == (set() if _configured_source(trace, SECOND_CORE).timed else UNTIMED_SKIPS) | HAZARD_CONTRACTS | BUS_CONTRACT
 
 
 @pytest.mark.skipif(not HAS_ICARUS, reason="Icarus Verilog is not installed")

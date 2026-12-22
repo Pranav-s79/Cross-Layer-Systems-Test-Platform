@@ -29,7 +29,7 @@ from crosslayer.integrations.rv32i.iss import (
 from crosslayer.integrations.rv32i.profile import CORES_DIR, load_profile
 from crosslayer.integrations.rv32i.randprog import generate
 from crosslayer.integrations.rv32i.traces import sources
-from tests.integrations.test_rv32i import _trace
+from tests.integrations.test_rv32i import HAZARD_CONTRACTS, _trace
 
 PIPELINE = "learnfpga-pipeline"
 SELFTEST = (CORES_DIR.parent / "programs" / "selftest.s").read_text(encoding="utf-8")
@@ -187,7 +187,8 @@ def test_each_pipeline_fault_is_caught_first_by_a_hazard_contract(tmp_path: Path
     never the ALU's result check: the ALU computed correctly with what it got."""
     _, normalized = _normalized(tmp_path, SELFTEST, PIPELINE, fault)
     results = evaluate_contracts(Rv32iAdapter().contracts(), normalized.events)
-    failing = [r for r in results if r.verdict is Verdict.FAIL]
+    # A model trace has a made-up clock (four cycles per instruction), so its cycle counts mean nothing.
+    failing = [r for r in results if r.verdict is Verdict.FAIL and r.contract.id != "rv32i.exact_timing"]
     first = min(r.first_violation_ns for r in failing)
     earliest = {r.contract.id for r in failing if r.first_violation_ns == first}
     assert earliest & {"rv32i.forwarded_operands", "rv32i.redirect_followed"}
@@ -197,9 +198,9 @@ def test_each_pipeline_fault_is_caught_first_by_a_hazard_contract(tmp_path: Path
 def test_hazard_contracts_are_skipped_on_a_core_that_is_not_pipelined(tmp_path: Path):
     _, normalized = _normalized(tmp_path, SELFTEST, "picorv32")
     results = {r.contract.id: r.verdict for r in evaluate_contracts(Rv32iAdapter().contracts(), normalized.events)}
-    assert results["rv32i.forwarded_operands"] is Verdict.SKIPPED
-    assert results["rv32i.redirect_followed"] is Verdict.SKIPPED
-    assert {v for k, v in results.items() if "forwarded" not in k and "redirect" not in k} == {Verdict.PASS}
+    skipped = {k for k, v in results.items() if v is Verdict.SKIPPED}
+    assert skipped == HAZARD_CONTRACTS | {"rv32i.bus_protocol"}  # a model trace has no bus
+    assert {v for k, v in results.items() if k not in skipped} == {Verdict.PASS}
 
 
 # -- structure per configuration ----------------------------------------------------
@@ -237,7 +238,7 @@ def test_pipeline_profile_declares_includes_top_images_and_pipeline():
     profile = load_profile(PIPELINE)
     assert profile.top == "tb" and "clockworks.v" in profile.includes
     assert profile.memory_images == {"PROGROM.hex": 16384, "DATARAM.hex": 16384}
-    assert profile.pipeline == {"stages": 5, "bypass_window": 2}
+    assert profile.pipeline == {"stages": 5, "bypass_window": 2, "load_use_penalty": 1, "redirect_penalty": 2}
     assert {m.target_subsystem for m in profile.mutants.values() if m.model_fault in PIPELINE_FAULTS} == {"hazard"}
     summary = profile.summary()
     assert summary["top"] == "tb" and summary["pipeline"]["bypass_window"] == 2
@@ -313,8 +314,8 @@ def test_clean_pipeline_passes_through_every_trace_source(tmp_path: Path, trace:
     result = _run(tmp_path, trace)
     assert result.verdict is Verdict.PASS
     skipped = {r.contract.id for r in result.results if r.verdict is Verdict.SKIPPED}
-    untimed = {"rv32i.lockstep_operands", "rv32i.forwarded_operands", "rv32i.cpi_budget", "rv32i.redirect_followed"}
-    assert skipped == (untimed if trace == "commit-log" else set())
+    untimed = {"rv32i.lockstep_operands", "rv32i.cpi_budget"} | HAZARD_CONTRACTS
+    assert skipped == {"rv32i.bus_protocol"} | (untimed if trace == "commit-log" else set())
 
 
 @pytest.mark.skipif(not HAS_ICARUS, reason="Icarus Verilog is not installed")

@@ -23,7 +23,10 @@ from crosslayer.core.adapters import ParseDiagnostic
 TRACE_LOG = "trace.log"
 """Simulator stdout: markers, plus retirements for text sources."""
 
-KINDS = ("boot", "retire", "output", "bus_error", "halt", "timeout")
+UNKNOWN = -2
+"""A value the simulator printed as unknown (x or z) in a testbench marker. It
+equals no real 32-bit value and no reference value, so the check on it fails."""
+KINDS = ("boot", "retire", "output", "bus_error", "bus_protocol", "halt", "timeout")
 RETIRE_FIELDS = (
     "cyc", "ord", "pc", "insn", "rs1", "rs1v", "rs2", "rs2v", "rd", "rdv", "npc", "maddr", "wmask", "wdata", "trap",
 )
@@ -73,14 +76,17 @@ class TraceSource(ABC):
 
 
 _MARKER_RE = re.compile(r"^(?P<tag>[A-Z]+)(?P<rest>(?:\s+[a-z0-9_]+=[0-9a-fA-FxXzZ]+)*)\s*$")
-_MARKERS = {"BOOT": "boot", "OUT": "output", "BUSERR": "bus_error", "HALT": "halt", "TIMEOUT": "timeout"}
-_DECIMAL = {"cyc", "ord", "rs1", "rs2", "rd", "trap", "retired", "max_cycles", "wait_states"}
+_MARKERS = {"BOOT": "boot", "OUT": "output", "BUSERR": "bus_error", "PROTO": "bus_protocol", "HALT": "halt",
+            "TIMEOUT": "timeout"}
+_DECIMAL = {"cyc", "ord", "rs1", "rs2", "rd", "trap", "retired", "max_cycles", "wait_states", "bus_checks", "rule"}
+_MAY_BE_UNKNOWN = {"OUT": "data", "BUSERR": "addr"}
 _IGNORED = ("VCD info:",)
 """Simulator chatter, not trace content."""
 REQUIRED: dict[str, tuple[str, ...]] = {
     "retire": RETIRE_FIELDS,
     "output": ("cyc", "data"),
     "bus_error": ("cyc", "addr"),
+    "bus_protocol": ("cyc", "rule"),
     "halt": ("cyc", "retired"),
     "timeout": ("cyc", "retired"),
 }
@@ -129,8 +135,19 @@ def parse_tagged(line: str) -> tuple[str, dict[str, int]] | str:
 
 
 def parse_marker(artifact: str, lineno: int, line: str) -> Item | None:
-    """A testbench marker line as a record, a diagnostic, or None if it is not a marker."""
+    """A testbench marker line as a record, a diagnostic, or None if it is not a marker.
+
+    An output or bus error whose value is unknown still happened: it becomes a
+    record with ``UNKNOWN``, so its contract fails instead of never seeing it."""
+    unknown = None
+    tag_name = line.split(None, 1)[0] if line.strip() else ""
+    if tag_name in _MAY_BE_UNKNOWN:
+        key = _MAY_BE_UNKNOWN[tag_name]
+        line, n = re.subn(rf"\b{key}=[0-9a-fA-F]*[xXzZ][0-9a-fA-FxXzZ]*", f"{key}=0", line)
+        unknown = key if n else None
     parsed = parse_tagged(line)
+    if not isinstance(parsed, str) and unknown is not None:
+        parsed[1][unknown] = UNKNOWN
     if isinstance(parsed, str) or parsed[0] not in _MARKERS:
         return None
     tag, fields = parsed

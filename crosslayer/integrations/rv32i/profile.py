@@ -38,10 +38,16 @@ MAX_IMAGE_WORDS = 1 << 20
 _TOP_KEYS = {
     "schema_version", "name", "description", "isa", "trace", "testbench", "sources", "includes", "top",
     "memory_images", "defines", "clock_period_ns", "pipeline", "provenance", "signals", "mutants",
-    "mutation_regions",
+    "mutation_regions", "trap_deviations",
 }
+TRAP_DEVIATIONS = {
+    "jump_link_write": "a jump that traps on its misaligned target still reports writing its link register",
+    "store_reaches_bus": "a store that traps on its misaligned address still performs the (aligned) bus write",
+}
+"""Known ways a core departs from "a trapping instruction has no effect". A
+profile must name each one its core has; anything else fails."""
 _REGION_KEYS = {"file", "from", "to", "subsystem", "interface"}
-_PIPELINE_KEYS = {"stages", "bypass_window"}
+_PIPELINE_KEYS = {"stages", "bypass_window", "load_use_penalty", "redirect_penalty"}
 _SIGNAL_KEYS = {"clock", "valid", "fields"}
 _SIGNAL_NAME_RE = re.compile(r"^[A-Za-z_][\w$]*(\.[A-Za-z_][\w$]*)*$")
 _REQUIRED = ("schema_version", "name", "isa", "trace", "testbench", "sources")
@@ -93,10 +99,15 @@ class CoreProfile:
     regions: tuple[Region, ...] = ()
     """Source spans automatic mutants come from, labeled with the subsystem they
     implement ("" where ownership is ambiguous: mutated, but not localized)."""
+    trap_deviations: Mapping[str, str] = field(default_factory=dict)
+    """Named departures from "a trapping instruction has no effect" -> where they were observed."""
     pipeline: Mapping[str, int] | None = None
     """For a pipelined core: ``stages`` and ``bypass_window`` (how many of the
-    previous instructions' results can reach execute by forwarding). None for a
-    core that finishes each instruction before starting the next."""
+    previous instructions' results can reach execute by forwarding), and
+    optionally ``load_use_penalty`` and ``redirect_penalty``, the extra cycles
+    after a load whose result the next instruction reads and after a taken jump
+    or branch, which make the core's timing checkable cycle by cycle. None for
+    a core that finishes each instruction before starting the next."""
 
     @property
     def trace(self) -> str:
@@ -138,6 +149,8 @@ class CoreProfile:
             out["memory_images"] = dict(self.memory_images)
         if self.pipeline is not None:
             out["pipeline"] = dict(self.pipeline)
+        if self.trap_deviations:
+            out["trap_deviations"] = dict(self.trap_deviations)
         return out
 
 
@@ -269,9 +282,19 @@ def _load_profile(
         testbench=testbench, sources=tuple(sources), defines=tuple(defines), clock_period_ns=period,
         provenance=provenance, mutants=mutants, signals=signals, includes=tuple(includes), top=top,
         memory_images=memory_images, pipeline=pipeline,
+        trap_deviations=_deviations(doc.get("trap_deviations") or {}, f"{where}: trap_deviations"),
         regions=_regions(doc.get("mutation_regions") or [], f"{where}: mutation_regions", sources, subsystems,
                          interfaces),
     )
+
+
+def _deviations(value: Any, loc: str) -> dict[str, str]:
+    if not isinstance(value, dict):
+        raise ConfigError("must map a known deviation to where it was observed", location=loc)
+    unknown = sorted(map(str, set(value) - set(TRAP_DEVIATIONS)))
+    if unknown:
+        raise ConfigError(f"unknown deviations {unknown} (known: {sorted(TRAP_DEVIATIONS)})", location=loc)
+    return {k: _str(v, f"{loc}.{k}") for k, v in value.items()}
 
 
 def _regions(value: Any, loc: str, sources: list[str], subsystems: Collection[str],
@@ -312,6 +335,14 @@ def _pipeline(value: Any, loc: str) -> dict[str, int]:
         out[key] = v
     if out["bypass_window"] >= out["stages"]:
         raise ConfigError("must be smaller than stages", location=f"{loc}.bypass_window")
+    penalties = [k for k in ("load_use_penalty", "redirect_penalty") if k in value]
+    if len(penalties) == 1:
+        raise ConfigError("load_use_penalty and redirect_penalty must be given together", location=loc)
+    for key in penalties:
+        v = value[key]
+        if isinstance(v, bool) or not isinstance(v, int) or v < 0:
+            raise ConfigError("must be a non-negative integer", location=f"{loc}.{key}")
+        out[key] = v
     return out
 
 

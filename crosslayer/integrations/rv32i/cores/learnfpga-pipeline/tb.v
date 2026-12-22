@@ -11,12 +11,17 @@
 //   its next PC. The core never stalls E, M or W, so two shadow stages
 //   (em_*, mw_*) carry these values along with the instruction.
 // * M: the data address, store mask and store data.
-// * W: the instruction retires if MW_instr is not the core's bubble
-//   (add x0, x0, x0), exactly the rule the core's own instret counter uses;
-//   the write-back register and value are taken here.
+// * W: the instruction retires; the write-back register and value are taken
+//   here. The core marks a bubble by the word add x0, x0, x0, which is also a
+//   legal instruction, so the monitor carries its own valid bit from D (as
+//   the core stalls and flushes it). It retires what is valid, and also
+//   anything that is not a bubble word, so an instruction the core should
+//   have flushed but executed cannot escape the trace.
 //
 // The core halts (stalls F and D) when EBREAK or ECALL reaches E; the monitor
-// reports it as a trap when it retires, as RVFI would, and ends the run.
+// reports it as a trap when it retires, as RVFI would, and prints HALT there.
+// Stores and bus errors are still reported for a few cycles after it, because
+// nothing behind a halting instruction may reach memory.
 //
 // Memory. The core has separate instruction (PROGROM) and data (DATARAM)
 // memories of 64 KB each, indexed by address bits [15:2], which it loads
@@ -60,7 +65,7 @@ module tb;
 	);
 
 	reg [1023:0] vcd_file;
-	integer max_cycles, wait_states, cycle, retired, i, shift;
+	integer max_cycles, wait_states, cycle, retired, i, shift, drain = 0;
 	reg halting, trap_seen, commit_log, retire_lines;
 
 	initial begin
@@ -119,6 +124,14 @@ module tb;
 	wire        e_uses_rs2 = is_alureg(e_insn) || is_branch(e_insn) || is_store(e_insn);
 	wire        e_trap = is_system(e_insn) && e_insn[14:12] == 3'b000;  // the core halts on these
 
+	reg de_valid = 0, em_valid = 0, mw_valid = 0;
+	always @(posedge core_clk) begin
+		if (!resetn || uut.E_flush) de_valid <= 0;
+		else if (!uut.D_stall) de_valid <= !uut.FD_nop;
+		em_valid <= resetn && de_valid;
+		mw_valid <= resetn && em_valid;
+	end
+
 	reg [31:0] em_rs1v, em_rs2v, em_npc, mw_rs1v, mw_rs2v, mw_npc;
 	reg [4:0]  em_rs1, em_rs2, mw_rs1, mw_rs2;
 	reg        em_trap, mw_trap;
@@ -148,7 +161,7 @@ module tb;
 		mw_wmask <= is_store(m_insn) ? uut.M_STORE_wmask : 4'd0;
 		mw_wdata <= is_store(m_insn) ? uut.M_STORE_data : 32'd0;
 
-		if (resetn && !halting && m_access) begin
+		if (resetn && m_access) begin
 			if (m_word == OUT_ADDR) begin
 				if (is_store(m_insn))
 					$display("OUT cyc=%0d data=%08x", cycle, uut.M_STORE_data & lane_bits(uut.M_STORE_wmask));
@@ -168,7 +181,7 @@ module tb;
 
 	always @(posedge core_clk) begin
 		mon_valid <= 0;
-		if (resetn && !trap_seen && uut.MW_instr != NOP) begin
+		if (resetn && !trap_seen && (mw_valid || uut.MW_instr != NOP)) begin
 			mon_valid <= 1;
 			mon_cyc <= cycle;
 			mon_order <= retired;
@@ -224,8 +237,11 @@ module tb;
 			if (mon_trap) begin
 				halting = 1;
 				$display("HALT cyc=%0d retired=%0d", cycle, retired);
-				$finish(0);
+				drain = 8;
 			end
+		end else if (drain > 0) begin
+			drain = drain - 1;
+			if (drain == 0) $finish(0);
 		end
 	end
 

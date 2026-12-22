@@ -6,8 +6,61 @@ description: >
   seeded random programs. Adds hazard-heavy random programs.
 battery:
   - {id: selftest, path: ../rv32i-pipeline/baseline.yaml}
+  - {id: corners, path: ../rv32i-pipeline/corner_cases.yaml}
+  - {id: fence, path: ../rv32i-pipeline/fence.yaml}
   - {id: random, path: ../rv32i-pipeline/random_programs.yaml, seeds: {count: 2}}
   - {id: hazards, path: ../rv32i-pipeline/hazard_programs.yaml, seeds: {count: 2}}
 parameters: {max_cycles: 20000}   # the cheapest limit every unmodified run fits in
 timeout_s: 30
 seed: 1
+diagnose: true
+challenge:   # reviewed equivalents must also match the original's every event here, cycles included
+  - {id: slow, path: ../rv32i-pipeline/fault_mem_wait_states.yaml}
+  - {id: random-more, path: ../rv32i-pipeline/random_programs.yaml, seeds: {count: 4, start: 101}}
+  - {id: hazards-more, path: ../rv32i-pipeline/hazard_programs.yaml, seeds: {count: 4, start: 201}}
+equivalent:   # reviewed one by one, then challenged with more programs and slow memory (docs/mutation-testing.md)
+  - id: "pipeline6.v:49:55:rel"
+    line: "function isALUimm; input [31:0] I; isALUimm=(I[6:0]==7'b0010011); endfunction"
+    reason: "isALUimm is defined but never called"
+  - id: "pipeline6.v:49:57:const"
+    line: "function isALUimm; input [31:0] I; isALUimm=(I[6:0]==7'b0010011); endfunction"
+    reason: "isALUimm is defined but never called"
+  - id: "pipeline6.v:64:52:index"
+    line: "function [1:0] csrId; input [31:0] I; csrId = {I[27],I[21]}; endfunction"
+    reason: "csrId only selects MW_CSRresult, used only by CSR instructions: it differs only for a Zicsr instruction, which is outside RV32I and which the reference model does not execute"
+  - id: "pipeline6.v:64:58:index"
+    line: "function [1:0] csrId; input [31:0] I; csrId = {I[27],I[21]}; endfunction"
+    reason: "csrId only selects MW_CSRresult, used only by CSR instructions: it differs only for a Zicsr instruction, which is outside RV32I and which the reference model does not execute"
+  - id: "pipeline6.v:79:46:const"
+    line: "isCSRRS = (isSYSTEM(I) && funct3(I) == 3'b010);"
+    reason: "isCSRRS only matters for CSR instructions (EBREAK and ECALL write no register and halt): it differs only for a Zicsr instruction, which is outside RV32I and which the reference model does not execute"
+  - id: "pipeline6.v:249:46:sel_false"
+    line: "wire [4:0]  E_shamt  = isALUreg(DE_instr) ? E_rs2[4:0] : shamt(DE_instr);"
+    reason: "E_shamt is never read: the shifter takes its amount from E_aluIn2[4:0]"
+  - id: "pipeline6.v:249:46:sel_true"
+    line: "wire [4:0]  E_shamt  = isALUreg(DE_instr) ? E_rs2[4:0] : shamt(DE_instr);"
+    reason: "E_shamt is never read: the shifter takes its amount from E_aluIn2[4:0]"
+  - id: "pipeline6.v:261:75:index"
+    line: "(E_aluIn1[31] ^ E_aluIn2[31]) ? E_aluIn1[31] : E_aluMinus[32];"
+    reason: "E_LT uses this bit only when both operands have the same sign; then |a - b| < 2^31, so bits 31 and 32 of the 33-bit difference are equal"
+  - id: "pipeline6.v:310:26:const"
+    line: "default: E_takeBranch = 1'b0;"
+    reason: "the default is taken only for branch funct3 2 and 3, which are illegal encodings no RV32I program contains and this core does not trap"
+  - id: "pipeline6.v:383:34:index"
+    line: "wire  M_isIO         = EM_addr[22];"
+    reason: "differs only for an address with bit 21 or 22 set; memory is 64 KB and the output port is 0x10000000, so any such access is already reported as a bus error"
+  - id: "pipeline6.v:387:44:logic"
+    line: "assign IO_mem_wr    = isStore(EM_instr) && M_isIO; // && M_STORE_wmask[0];"
+    reason: "IO_mem_wr is not connected to anything the testbench observes"
+  - id: "pipeline6.v:412:7:drop"
+    line: "MW_IOresult  <= IO_mem_rdata;"
+    reason: "MW_IOresult is only used by a load from the I/O page: it differs only for an address with bit 21 or 22 set; memory is 64 KB and the output port is 0x10000000, so any such access is already reported as a bus error"
+  - id: "pipeline6.v:443:25:index"
+    line: "wire W_isIO = MW_addr[22];"
+    reason: "differs only for an address with bit 21 or 22 set; memory is 64 KB and the output port is 0x10000000, so any such access is already reported as a bus error"
+  - id: "pipeline6.v:456:37:sel_false"
+    line: "isLoad(MW_instr)  ? (W_isIO ? MW_IOresult : W_Mresult) :"
+    reason: "differs only for an address with bit 21 or 22 set; memory is 64 KB and the output port is 0x10000000, so any such access is already reported as a bus error"
+  - id: "pipeline6.v:457:27:sel_false"
+    line: "isCSRRS(MW_instr) ? MW_CSRresult :"
+    reason: "the CSR result mux: it differs only for a Zicsr instruction, which is outside RV32I and which the reference model does not execute"

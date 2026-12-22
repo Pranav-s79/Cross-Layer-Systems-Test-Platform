@@ -133,6 +133,26 @@
       "type": "integer",
       "minimum": 1
     },
+    "trap_deviations": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "jump_link_write": {
+          "type": "string",
+          "minLength": 1,
+          "description": "a jump that traps on its misaligned target still reports writing its link register"
+        },
+        "store_reaches_bus": {
+          "type": "string",
+          "minLength": 1,
+          "description": "a store that traps on its misaligned address still performs the (aligned) bus write"
+        }
+      },
+      "description": "Known departures from 'a trapping instruction has no effect' -> where observed"
+    },
     "mutation_regions": {
       "type": [
         "array",
@@ -194,9 +214,25 @@
         "bypass_window": {
           "type": "integer",
           "minimum": 0
+        },
+        "load_use_penalty": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "redirect_penalty": {
+          "type": "integer",
+          "minimum": 0
         }
       },
-      "description": "Pipelined cores: stage count and how many previous results reach execute by forwarding"
+      "dependentRequired": {
+        "load_use_penalty": [
+          "redirect_penalty"
+        ],
+        "redirect_penalty": [
+          "load_use_penalty"
+        ]
+      },
+      "description": "Pipelined cores: stage count, how many previous results reach execute by forwarding, and the extra cycles of a load-use and of a taken jump or branch"
     },
     "provenance": {
       "type": "object",

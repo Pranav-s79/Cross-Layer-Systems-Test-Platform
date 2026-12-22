@@ -84,3 +84,9 @@ experiments:
     seeds: {count: 10}
     expect: fail
     depends_on: [baseline]
+  - id: corner_cases
+    path: corner_cases.yaml
+    depends_on: [baseline]
+  - id: fence
+    path: fence.yaml
+    depends_on: [baseline]

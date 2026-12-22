@@ -25,6 +25,11 @@
 //   BUSERR  cyc=.. addr=..
 //   HALT    cyc=.. retired=..
 //   TIMEOUT cyc=.. retired=..
+//   PROTO   cyc=.. rule=..     bus protocol violation: 1 mem_valid unknown, 2 a
+//           request changed or was withdrawn before mem_ready answered it,
+//           3 mem_valid still high after the answer, 4 unaligned address
+// The bus is watched for a few cycles after the halting trap too (HALT is
+// printed at the trap), because a core can still misbehave there.
 
 `timescale 1 ns / 1 ps
 
@@ -93,7 +98,7 @@ module tb;
 			$dumpvars(1, tb.uut);
 		end
 		$readmemh(hex_file, memory, 0, words - 1);
-		$display("BOOT max_cycles=%0d wait_states=%0d", max_cycles, wait_states);
+		$display("BOOT max_cycles=%0d wait_states=%0d bus_checks=1", max_cycles, wait_states);
 		cycle = 0;
 		retired = 0;
 		wait_count = 0;
@@ -125,6 +130,27 @@ module tb;
 				end
 			end
 		end
+	end
+
+	// Bus protocol of PicoRV32's native memory interface.
+	integer drain = 0;
+	reg was_valid = 0, was_ready = 0;
+	reg [31:0] was_addr, was_wdata;
+	reg [3:0] was_wstrb;
+	always @(posedge clk) begin
+		if (resetn) begin
+			if (mem_valid === 1'bx) $display("PROTO cyc=%0d rule=1", cycle);
+			else if (was_valid && !was_ready && (!mem_valid || mem_addr !== was_addr || mem_wstrb !== was_wstrb
+			                                     || (|was_wstrb && mem_wdata !== was_wdata)))
+				$display("PROTO cyc=%0d rule=2", cycle);
+			else if (was_valid && was_ready && mem_valid) $display("PROTO cyc=%0d rule=3", cycle);
+			else if (mem_valid && mem_addr[1:0] !== 2'b00) $display("PROTO cyc=%0d rule=4", cycle);
+		end
+		was_valid <= resetn && mem_valid;
+		was_ready <= mem_ready;
+		was_addr <= mem_addr;
+		was_wdata <= mem_wdata;
+		was_wstrb <= mem_wstrb;
 	end
 
 	// One Spike-style commit line from the RVFI signals. Memory accesses are
@@ -172,8 +198,12 @@ module tb;
 				if (rvfi_trap) begin
 					halting = 1;
 					$display("HALT cyc=%0d retired=%0d", cycle, retired);
-					$finish(0);
+					drain = 12 + 2 * wait_states;
 				end
+			end
+			if (drain > 0) begin
+				drain = drain - 1;
+				if (drain == 0) $finish(0);
 			end
 			if (!halting && cycle >= max_cycles) begin
 				halting = 1;

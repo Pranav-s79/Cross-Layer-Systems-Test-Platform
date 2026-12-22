@@ -12,6 +12,10 @@ sources: [picorv32.v]
 top: tb                    # picorv32.v also defines AXI and Wishbone wrappers
 defines: [RISCV_FORMAL]
 clock_period_ns: 10
+# Observed on the unmodified RTL. rv32i.trap_has_no_effect allows exactly these.
+trap_deviations:
+  jump_link_write: "RVFI reports rd and the link value on a JAL or JALR that traps (traps/misaligned_jal, misaligned_jalr)"
+  store_reaches_bus: "the write is issued before the misalignment trap is taken (traps/misaligned_sw_2; aimed at the output port, it prints)"
 provenance:
   upstream: https://github.com/YosysHQ/picorv32
   commit: ef203c2b0a3fb793280f5114941416c425c5b461
@@ -130,3 +134,13 @@ mutation_regions:
   - {file: picorv32.v, from: "cpu_state_stmem: begin", to: "next_irq_pending = next_irq_pending | irq;", subsystem: lsu}
   - {file: picorv32.v, from: "if (CATCH_MISALIGN && resetn && (mem_do_rdata", to: "if (!CATCH_ILLINSN && decoder_trigger_q", subsystem: core}
   - {file: picorv32.v, from: "if (!resetn || mem_done) begin", to: "irq_pending <= next_irq_pending & ~MASKED_IRQ;"}
+  # enabled code the first list left out; added after results existed, so unlabeled
+  - {file: picorv32.v, from: "assign instr_trap = (CATCH_ILLINSN", to: "wire is_rdcycle_rdcycleh_rdinstr_rdinstrh;"}
+  - {file: picorv32.v, from: "if (decoder_trigger && !decoder_pseudo_trigger) begin", to: "instr_beq   <= is_beq_bne"}
+  - {file: picorv32.v, from: "instr_rdcycle  <= ((", to: "instr_ecall_ebreak <= (("}
+  - {file: picorv32.v, from: "instr_fence <= (mem", to: "instr_getq    <= mem_rdata_q"}
+  - {file: picorv32.v, from: "reg_pc <= PROGADDR_RESET;", to: "pcpi_valid <= 0;\n\t\t\tpcpi_timeout <= 0;"}
+  - {file: picorv32.v, from: "if (~STACKADDR) begin", to: "cpu_state_trap: begin"}
+  - {file: picorv32.v, from: "trap <= 1;\n", to: "cpu_state_fetch: begin"}
+  - {file: picorv32.v, from: "(CATCH_ILLINSN || WITH_PCPI) && instr_trap: begin", to: "if (WITH_PCPI) begin\n\t\t\t\t\t\t\t`debug"}
+  - {file: picorv32.v, from: "end else begin\n\t\t\t\t\t\t\t`debug($display(\"EBREAK OR UNSUPPORTED INSN", to: "ENABLE_COUNTERS && is_rdcycle_rdcycleh_rdinstr_rdinstrh: begin"}

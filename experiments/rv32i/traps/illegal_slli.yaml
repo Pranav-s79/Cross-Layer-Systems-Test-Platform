@@ -1,0 +1,12 @@
+# yaml-language-server: $schema=../../../schemas/experiment.schema.json
+schema_version: 1
+name: rv32i-trap-illegal-slli
+description: >
+  Ends in `.word 0x02001013`, which must trap: the reference model stops there, and the
+  code after it must have no effect. All contracts that apply must pass.
+adapter: rv32i
+seed: 1
+timeout_s: 60
+parameters:
+  program: trap_illegal_slli
+  max_cycles: 2000

@@ -1,11 +1,12 @@
 """Scores of a mutation campaign, computed only from its per-mutant records.
 
 Every rate is reported with its denominator, and nothing leaves the
-denominator silently: mutants are excluded only if they did not build
-(``stillborn``), built to exactly the original artifact (``identical``),
-or were reviewed and recorded as undetectable (``equivalent``, also reported
-without that exclusion as ``score_unreviewed``). An INCONCLUSIVE run is not a
-detection.
+denominator silently: mutants are excluded only if the compiler rejected
+them (``stillborn``), they built to exactly the original artifact
+(``identical``), or they were reviewed and recorded as undetectable
+(``equivalent``, also reported without that exclusion as
+``score_unreviewed``). Neither an INCONCLUSIVE run nor a harness ``error`` is
+a detection, and both stay in the denominator.
 """
 
 from __future__ import annotations
@@ -15,7 +16,7 @@ from typing import Any, Mapping, Sequence
 
 STATUSES = ("killed", "timeout", "survived", "inconclusive", "stillborn", "identical", "equivalent", "error")
 DETECTED = frozenset({"killed", "timeout"})
-EXCLUDED = frozenset({"stillborn", "identical", "equivalent", "error"})
+EXCLUDED = frozenset({"stillborn", "identical", "equivalent"})
 
 
 def _rate(detected: int, valid: int) -> float | None:
@@ -32,9 +33,8 @@ def _group(mutants: Sequence[Mapping[str, Any]], key: str) -> dict[str, dict[str
 
 
 def localized(mutants: Sequence[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
-    """Killed mutants with a labeled location and a ranking to score against it."""
-    return [m for m in mutants if m["status"] == "killed" and m["subsystem"]
-            and (m["localization"] or {}).get("top")]
+    """Killed mutants with a labeled location. One that got no ranking at all is a miss, not an exclusion."""
+    return [m for m in mutants if m["status"] == "killed" and m["subsystem"] and m["localization"] is not None]
 
 
 def summarize(mutants: Sequence[Mapping[str, Any]], battery: Sequence[str],

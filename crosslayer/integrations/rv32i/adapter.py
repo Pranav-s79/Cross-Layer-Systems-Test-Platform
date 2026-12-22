@@ -53,6 +53,7 @@ from crosslayer.core.telemetry.events import NormalizedEvent, Severity
 from crosslayer.core.telemetry.store import order_events
 from crosslayer.integrations.rv32i import mutate, simcache
 from crosslayer.integrations.rv32i.asm import AsmError, Program, assemble
+from crosslayer.integrations.rv32i.cornerprog import TRAPS, fence_program, trap_program
 from crosslayer.integrations.rv32i.iss import (
     ACCESS_BYTES,
     BRANCH_MNEMONICS,
@@ -65,6 +66,8 @@ from crosslayer.integrations.rv32i.iss import (
     decode,
     lanes,
     local_effects,
+    reads_result_of,
+    redirects,
 )
 from crosslayer.integrations.rv32i.traces import TRACE_LOG, Record, TraceSource, sources
 from crosslayer.integrations.rv32i.profile import (
@@ -97,7 +100,10 @@ _DEFAULTS: dict[str, Any] = {
     "random_instructions": 300,
     "random_mix": "uniform",
     "nop_spacing": 0,
+    "memory_latency": 0,
+    "expected_halt": None,
 }
+MAX_MEMORY_LATENCY = 16
 MAX_NOP_SPACING = 8
 SPACING_CLEARS = {"hazard/bypass": 1.0, "hazard/pipeline_control": 0.0, "hazard": 0.75}
 """With no two instructions inside the hazard window, nothing is forwarded and
@@ -110,10 +116,30 @@ OBSERVE_ACCURACY = 0.8
 (26 of 31 fault experiments when measured, rounded down)."""
 RANDOM_PROGRAM = "random"
 """``program: random`` generates a program from the experiment seed (``randprog.py``)."""
+FENCE_PROGRAM = "fence"
+CORNER_PROGRAM = "corners"
+"""``program: corners`` is a fixed program of corner cases (``cornerprog.py``)."""
+TRAP_PREFIX = "trap_"
+"""``program: trap_<kind>`` ends in one trap (``cornerprog.TRAPS``), for cores that take traps."""
 _SENTINEL = -1
 """Reference value when the model retired nothing at this position: never
 equal to a real 32-bit value, so every lockstep check fails there."""
 
+
+
+def _trap_kind(program: str) -> str:
+    return program.removeprefix(TRAP_PREFIX) if program.startswith(TRAP_PREFIX) else ""
+
+
+HALTS = ("ebreak", "ecall", "trap")
+
+
+def _expected_halt(parameters: Mapping[str, Any]) -> str:
+    """How the program is meant to end. Stated, not inferred from the reference
+    model, which would agree with any program that runs off its end."""
+    kind = _trap_kind(parameters.get("program", _DEFAULTS["program"]))
+    default = "ecall" if kind == "ecall" else "trap" if kind in TRAPS else "ebreak"
+    return str(parameters.get("expected_halt") or default)
 
 
 def _positive_int(value: Any, location: str) -> int:
@@ -149,9 +175,9 @@ WAIT_STATES_FAULT = FaultSpec(
 
 MUTATION_FAULT = FaultSpec(
     "rtl_mutation", "One automatic RTL mutant (see `crosslayer mutate --list`); the ground truth names where it is.",
-    target_subsystem="core", parameters={"id": "mutant id, e.g. core.v:120:14:rel"},
+    target_subsystem="", parameters={"id": "mutant id, e.g. core.v:120:14:rel"},
 )
-_VVP_LABEL_RE = re.compile(r"(?<!\w)(?:[vo]|[A-Z]{1,3}_)(?:0x)?[0-9a-f]{8,16}(?:_[0-9]+)*\b")
+_VVP_LABEL_RE = re.compile(r'"(?:[^"\\]|\\.)*"|(?<!\w)(?:[vo]|[A-Z]{1,3}_)(?:0x)?[0-9a-f]{8,16}(?:_[0-9]+)*\b')
 
 
 def _fingerprint(image: Path) -> str:
@@ -161,11 +187,15 @@ def _fingerprint(image: Path) -> str:
     of first appearance. A mutant whose fingerprint equals the original's
     compiled to the same netlist and cannot behave differently. Labels start
     with ``v``, ``o``, or capitals and an underscore, which no constant contains
-    (``C4<01xz>``), so a changed constant is never renamed away."""
+    (``C4<01xz>``), so a changed constant is never renamed away, and quoted
+    text is left alone."""
     names: dict[str, str] = {}
-    text = image.read_text(encoding="utf-8", errors="replace")
+
+    def rename(m: re.Match[str]) -> str:
+        return m[0] if m[0].startswith('"') else names.setdefault(m[0], f"\0{len(names)}")
+
     return hashlib.sha256(
-        _VVP_LABEL_RE.sub(lambda m: names.setdefault(m[0], f"n{len(names)}"), text).encode()).hexdigest()[:32]
+        _VVP_LABEL_RE.sub(rename, image.read_text(encoding="utf-8", errors="replace")).encode()).hexdigest()[:32]
 
 
 def _load(core: str, base_dir: Path | None = None) -> CoreProfile:
@@ -220,8 +250,9 @@ class Rv32iAdapter(SystemAdapter):
 
     def describe_for(self, parameters: Mapping[str, Any], base_dir: Path) -> AdapterDescription:
         """A core that is not pipelined has no hazard logic to blame."""
-        full = self.describe()
-        if _load(parameters.get("core", DEFAULT_CORE), base_dir).pipeline is not None:
+        profile = _load(parameters.get("core", DEFAULT_CORE), base_dir)
+        full = replace(self.describe(), system_version=f"core {profile.name} sha256:{profile.digest()}")
+        if profile.pipeline is not None:
             return full
         return replace(full, subsystems=tuple(s for s in full.subsystems if s != "hazard"),
                        interfaces=tuple(i for i in full.interfaces if "hazard" not in (i.source, i.destination)))
@@ -294,18 +325,21 @@ class Rv32iAdapter(SystemAdapter):
             "rv.ref_next_pc", "rv.ref_mem_addr", "rv.ref_mem_wmask", "rv.ref_mem_wdata", "rv.ref_trap",
             "rv.rs1_dist", "rv.rs2_dist", "rv.rs1_fwd", "rv.rs2_fwd",
             "rv.exp_rd", "rv.exp_rd_val", "rv.exp_next_pc", "rv.exp_mem_addr", "rv.exp_mem_wmask",
-            "rv.exp_mem_wdata",
+            "rv.exp_mem_wdata", "rv.exp_cpi", "rv.trapped", "rv.trap_allowed",
         )
         return [
             EventSpec("cpu.boot", ("tb",), ("rv.max_cycles", "rv.wait_states", "rv.trace", "rv.timed", "rv.has_operands",
-                                            "rv.has_next_pc", "rv.pipelined", "rv.bypass_window"),
+                                            "rv.has_next_pc", "rv.pipelined", "rv.bypass_window",
+                                            "rv.exact_timing", "rv.memory_latency", "rv.checks_bus"),
                       description="run start; what the trace records, and whether the core is pipelined"),
             EventSpec("cpu.retire", ("core",), retire, ("retire",),
                       description="one retired instruction (RVFI) with the reference model's values"),
             EventSpec("cpu.output", ("mmio",), ("rv.cycle", "rv.index", "rv.data", "rv.ref_data")),
             EventSpec("cpu.bus_error", ("memory",), ("rv.cycle", "rv.addr")),
+            EventSpec("cpu.bus_protocol", ("lsu",), ("rv.cycle", "rv.rule")),
             EventSpec("cpu.halt", ("tb",),
-                      ("rv.cycle", "rv.retired", "rv.ref_retired", "rv.halt_reason", "rv.ref_halt_reason")),
+                      ("rv.cycle", "rv.retired", "rv.ref_retired", "rv.halt_reason", "rv.ref_halt_reason",
+                       "rv.expected_halt", "rv.outputs", "rv.ref_outputs")),
             EventSpec("cpu.timeout", ("tb",), ("rv.cycle", "rv.retired")),
         ]
 
@@ -324,14 +358,19 @@ class Rv32iAdapter(SystemAdapter):
         program = parameters.get("program", _DEFAULTS["program"])
         if not isinstance(program, str) or not program:
             raise ConfigError("must be a built-in program name or a path to a .s file", location="parameters.program")
-        builtin_ok = program == RANDOM_PROGRAM or (PROGRAMS_DIR / f"{program}.s").is_file()
+        builtin_ok = program in (RANDOM_PROGRAM, CORNER_PROGRAM, FENCE_PROGRAM) or _trap_kind(program) in TRAPS or (PROGRAMS_DIR / f"{program}.s").is_file()
         if not program.endswith(".s") and not builtin_ok:
-            builtin = sorted([p.stem for p in PROGRAMS_DIR.glob("*.s")] + [RANDOM_PROGRAM])
+            builtin = sorted([p.stem for p in PROGRAMS_DIR.glob("*.s")] + [RANDOM_PROGRAM, CORNER_PROGRAM, FENCE_PROGRAM, *(TRAP_PREFIX + k for k in TRAPS)])
             raise ConfigError(f"unknown program {program!r} (built-in: {builtin}, or give a .s path)",
                               location="parameters.program")
         for key in ("max_cycles", "random_instructions"):
             if key in parameters:
                 _positive_int(parameters[key], f"parameters.{key}")
+        if parameters.get("expected_halt") not in (None, *HALTS):
+            raise ConfigError(f"must be one of {list(HALTS)}", location="parameters.expected_halt")
+        latency = parameters.get("memory_latency", 0)
+        if isinstance(latency, bool) or not isinstance(latency, int) or not 0 <= latency <= MAX_MEMORY_LATENCY:
+            raise ConfigError(f"must be an integer from 0 to {MAX_MEMORY_LATENCY}", location="parameters.memory_latency")
         spacing = parameters.get("nop_spacing", 0)
         if isinstance(spacing, bool) or not isinstance(spacing, int) or not 0 <= spacing <= MAX_NOP_SPACING:
             raise ConfigError(f"must be an integer from 0 to {MAX_NOP_SPACING}", location="parameters.nop_spacing")
@@ -375,6 +414,14 @@ class Rv32iAdapter(SystemAdapter):
 
             source = generate(ctx.seed, instructions=self._param(ctx, "random_instructions"),
                               mix=self._param(ctx, "random_mix"))
+        elif self._param(ctx, "program") == CORNER_PROGRAM:
+            from crosslayer.integrations.rv32i.cornerprog import generate as corners
+
+            source = corners()
+        elif self._param(ctx, "program") == FENCE_PROGRAM:
+            source = fence_program()
+        elif _trap_kind(self._param(ctx, "program")) in TRAPS:
+            source = trap_program(_trap_kind(self._param(ctx, "program")))
         else:
             source = self._program_path(ctx).read_text(encoding="utf-8")
         try:
@@ -394,10 +441,12 @@ class Rv32iAdapter(SystemAdapter):
         (ctx.raw_dir / LISTING_NAME).write_text("\n".join(listing) + "\n", encoding="utf-8", newline="\n")
 
     def _wait_states(self, ctx: RunContext) -> int:
+        """The memory latency the experiment declares, plus what a fault adds to it."""
+        latency: int = self._param(ctx, "memory_latency")
         for fault in ctx.faults:
             if fault.name == "mem_wait_states":
-                return int(fault.params.get("cycles", 3))
-        return 0
+                latency += int(fault.params.get("cycles", 3))
+        return latency
 
     # -- lifecycle ----------------------------------------------------------------------
 
@@ -469,6 +518,7 @@ class Rv32iAdapter(SystemAdapter):
         )
         if result.error is not None or result.timed_out or result.exit_code != 0:
             details["error"] = result.error or ("timeout" if result.timed_out else f"exit code {result.exit_code}")
+            details["rejected"] = result.error is None and not result.timed_out  # the compiler ran and said no
             logs = [
                 f"{path.name}:\n{path.read_text(encoding='utf-8', errors='replace')[-2000:]}"
                 for path in (stdout_log, stderr_log)
@@ -603,7 +653,11 @@ class _TraceParser:
         self.reference = reference
         self.clock_period_ns = profile.clock_period_ns
         self.pipeline = profile.pipeline
+        self.deviations = profile.trap_deviations
+        self.expected_halt = _expected_halt(ctx.parameters)
         self.bypass_window = profile.pipeline["bypass_window"] if profile.pipeline else 0
+        self.exact_timing = bool(profile.pipeline and "load_use_penalty" in profile.pipeline
+                                 and source.timed and source.operands)
         self.source = source
         self.writers: dict[int, tuple[int, str]] = {}
         """Register -> (order, kind) of the last retired instruction that wrote it."""
@@ -712,6 +766,9 @@ class _TraceParser:
             "rv.trace": self.source.name, "rv.timed": int(self.source.timed),
             "rv.has_operands": int(self.source.operands), "rv.has_next_pc": int(not self.source.next_pc_inferred),
             "rv.pipelined": int(self.pipeline is not None), "rv.bypass_window": self.bypass_window,
+            "rv.exact_timing": int(self.exact_timing),
+            "rv.memory_latency": self.ctx.parameters.get("memory_latency", _DEFAULTS["memory_latency"]),
+            "rv.checks_bus": f.get("bus_checks", 0),
         })
 
     def _on_retire(self, record: Record) -> None:
@@ -720,7 +777,9 @@ class _TraceParser:
         order = self.retired
         self.retired += 1
         attrs: dict[str, Any] = {name: f[key] for key, name in _RETIRE_ATTRS.items() if key in f}
-        attrs.update({"rv.op": d.mnemonic, "rv.kind": d.kind})
+        trapped = int(f.get("trap", 0))
+        attrs.update({"rv.op": d.mnemonic, "rv.kind": d.kind, "rv.trapped": trapped,
+                      "rv.trap_allowed": self._allowed_in_trap(f, d) if trapped else 0})
         self._count(f, d)
         attrs.update(self._dependences(order, f, d))
         if f.get("rd") and not f.get("trap"):
@@ -749,9 +808,32 @@ class _TraceParser:
             "rv.ref_trap": int(ref.trap) if ref else _SENTINEL,
         })
         attrs.update(self._expected(f, attrs))
+        if self.exact_timing and self.last_retire is not None:
+            attrs["rv.exp_cpi"] = self._expected_cpi(self.last_retire, f["insn"])
         self.last_retire = f
         self._event(record, "cpu.retire", "core", attrs,
                     Severity.WARNING if f.get("trap") else Severity.INFO, {"retire": str(order)})
+
+    def _allowed_in_trap(self, f: Mapping[str, int], d: Decoded) -> int:
+        """1 if this trapping instruction shows only an effect its profile declares (``trap_deviations``)."""
+        wrote, stored = f.get("rd", 0) != 0, f.get("wmask", 0) != 0
+        if wrote and not stored and d.kind in ("jal", "jalr") and "jump_link_write" in self.deviations:
+            return int(f["rd"] == d.rd and f.get("rdv") == (f["pc"] + 4) & 0xFFFF_FFFF)
+        if stored and not wrote and d.kind == "store" and "store_reaches_bus" in self.deviations:
+            base = f.get("rs1v")
+            return int(base is not None and (base + d.imm) % ACCESS_BYTES[d.mnemonic] != 0)
+        return 0
+
+    def _expected_cpi(self, before: Mapping[str, int], insn: int) -> int:
+        """Cycles since the previous retirement on a pipeline that stalls and
+        flushes exactly when it must, from the penalties its profile declares."""
+        assert self.pipeline is not None
+        cpi = 1
+        if redirects(before["insn"], before.get("rs1v", 0), before.get("rs2v", 0)):
+            cpi += self.pipeline["redirect_penalty"]
+        elif decode(before["insn"]).kind == "load" and reads_result_of(insn, before["insn"]):
+            cpi += self.pipeline["load_use_penalty"]
+        return cpi
 
     def _expected(self, f: Mapping[str, int], attrs: Mapping[str, Any]) -> dict[str, int]:
         """``rv.exp_*``: the result, next PC, and data access this instruction
@@ -783,6 +865,10 @@ class _TraceParser:
         self._event(record, "cpu.bus_error", "memory", {"rv.cycle": f["cyc"], "rv.addr": f["addr"]},
                     Severity.ERROR)
 
+    def _on_bus_protocol(self, record: Record) -> None:
+        f = record.fields
+        self._event(record, "cpu.bus_protocol", "lsu", {"rv.cycle": f["cyc"], "rv.rule": f["rule"]}, Severity.ERROR)
+
     def _on_halt(self, record: Record) -> None:
         f = record.fields
         last = self.last_retire
@@ -794,7 +880,9 @@ class _TraceParser:
             reason = "trap"
         self._event(record, "cpu.halt", "tb", {
             "rv.cycle": f["cyc"], "rv.retired": f["retired"], "rv.ref_retired": len(self.reference.retires),
-            "rv.halt_reason": reason, "rv.ref_halt_reason": self.reference.halt,
+            "rv.halt_reason": reason, "rv.expected_halt": self.expected_halt,
+            "rv.outputs": self.outputs, "rv.ref_outputs": len(self.reference.outputs),
+            "rv.ref_halt_reason": "trap" if self.reference.halt in ("misaligned", "illegal") else self.reference.halt,
         })
 
     def _on_timeout(self, record: Record) -> None:

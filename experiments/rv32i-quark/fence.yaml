@@ -1,0 +1,15 @@
+# yaml-language-server: $schema=../../schemas/experiment.schema.json
+schema_version: 1
+name: quark-fence
+description: >
+  A known non-conformance of the unmodified core, kept as an expected failure:
+  Quark decodes JAL by one bit (`isJAL = instr[3]`), which FENCE also has set,
+  so it executes FENCE, an RV32I instruction, as a jump. Ground truth: decoder.
+adapter: rv32i
+seed: 1
+timeout_s: 60
+parameters:
+  core: femtorv32-quark
+  program: fence
+  max_cycles: 5000
+ground_truth: {subsystem: decoder, interface: jump_target, note: "FENCE is decoded as JAL"}

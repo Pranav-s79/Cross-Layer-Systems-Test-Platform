@@ -25,7 +25,7 @@ EXPERIMENTS = Path(__file__).resolve().parents[2] / "experiments" / "rv32i"
 SELFTEST_SOURCE = (PACKAGE / "programs" / "selftest.s").read_text(encoding="utf-8")
 HAS_ICARUS = shutil.which("iverilog") is not None and shutil.which("vvp") is not None
 PICORV32_FAULTS = sorted(m.model_fault for m in load_profile("picorv32").mutants.values() if m.model_fault)
-HAZARD_CONTRACTS = {"rv32i.forwarded_operands", "rv32i.redirect_followed"}
+HAZARD_CONTRACTS = {"rv32i.forwarded_operands", "rv32i.redirect_followed", "rv32i.exact_timing"}
 """Pipeline-only contracts: SKIPPED on PicoRV32 and Quark, which are not pipelined."""
 
 
@@ -111,8 +111,9 @@ def test_normalized_clean_trace_passes_all_contracts(tmp_path: Path):
 
     assert normalized.diagnostics == []
     assert normalized.stats["retired"] == 626
-    assert {r.contract.id for r in results if r.verdict is Verdict.SKIPPED} == HAZARD_CONTRACTS
-    assert {r.verdict for r in results if r.contract.id not in HAZARD_CONTRACTS} == {Verdict.PASS}
+    skipped = HAZARD_CONTRACTS | {"rv32i.bus_protocol"}  # a model trace has no bus
+    assert {r.contract.id for r in results if r.verdict is Verdict.SKIPPED} == skipped
+    assert {r.verdict for r in results if r.contract.id not in skipped} == {Verdict.PASS}
 
 
 @pytest.mark.parametrize("fault", sorted(MODEL_FAULTS))

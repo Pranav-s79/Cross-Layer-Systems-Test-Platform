@@ -62,11 +62,12 @@ def test_random_instructions_round_trip(seed: int) -> None:
 def test_system_instructions_round_trip() -> None:
     _check(_one("ecall"), "ecall", "system")
     _check(_one("ebreak"), "ebreak", "system")
+    _check(_one("fence"), "fence", "fence")
 
 
 def test_every_modeled_mnemonic_is_covered() -> None:
     covered = {*_R_OPS, *_I_OPS, *_SHIFTS, *_LOADS, *_STORES, *_BRANCHES,
-               "lui", "auipc", "jal", "jalr", "ecall", "ebreak"}
+               "lui", "auipc", "jal", "jalr", "ecall", "ebreak", "fence"}
     assert covered == set(MNEMONICS)
 
 
@@ -94,7 +95,7 @@ def _reserved_words() -> list[tuple[str, int]]:
     for f3 in range(1, 8):  # JALR needs funct3 = 0
         words.append((f"JALR f3={f3}", (1 << 15) | (f3 << 12) | (1 << 7) | 0x67))
     words += [
-        ("fence", 0x0FF0000F),
+        ("fence.i (Zifencei)", 0x0000100F),
         ("csrrw", 0x3400_1073),
         ("csrrs", 0x3000_2073),
         ("mret", 0x3020_0073),

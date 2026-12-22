@@ -57,3 +57,96 @@ experiments:
     path: random_programs.yaml
     seeds: {count: 20}
     depends_on: [baseline]
+  - id: corner_cases
+    path: corner_cases.yaml
+    depends_on: [baseline]
+  - id: trap_ecall
+    path: traps/ecall.yaml
+    depends_on: [baseline]
+  - id: trap_illegal_branch
+    path: traps/illegal_branch.yaml
+    depends_on: [baseline]
+  - id: trap_illegal_jalr
+    path: traps/illegal_jalr.yaml
+    depends_on: [baseline]
+  - id: trap_illegal_load
+    path: traps/illegal_load.yaml
+    depends_on: [baseline]
+  - id: trap_illegal_mul
+    path: traps/illegal_mul.yaml
+    depends_on: [baseline]
+  - id: trap_illegal_ones
+    path: traps/illegal_ones.yaml
+    depends_on: [baseline]
+  - id: trap_illegal_slli
+    path: traps/illegal_slli.yaml
+    depends_on: [baseline]
+  - id: trap_illegal_srai
+    path: traps/illegal_srai.yaml
+    depends_on: [baseline]
+  - id: trap_illegal_store
+    path: traps/illegal_store.yaml
+    depends_on: [baseline]
+  - id: trap_illegal_sub_and
+    path: traps/illegal_sub_and.yaml
+    depends_on: [baseline]
+  - id: trap_illegal_zero
+    path: traps/illegal_zero.yaml
+    depends_on: [baseline]
+  - id: trap_misaligned_branch
+    path: traps/misaligned_branch.yaml
+    depends_on: [baseline]
+  - id: trap_misaligned_jal
+    path: traps/misaligned_jal.yaml
+    depends_on: [baseline]
+  - id: trap_misaligned_jalr
+    path: traps/misaligned_jalr.yaml
+    depends_on: [baseline]
+  - id: trap_misaligned_lh_1
+    path: traps/misaligned_lh_1.yaml
+    depends_on: [baseline]
+  - id: trap_misaligned_lh_3
+    path: traps/misaligned_lh_3.yaml
+    depends_on: [baseline]
+  - id: trap_misaligned_lhu_1
+    path: traps/misaligned_lhu_1.yaml
+    depends_on: [baseline]
+  - id: trap_misaligned_lw_1
+    path: traps/misaligned_lw_1.yaml
+    depends_on: [baseline]
+  - id: trap_misaligned_lw_2
+    path: traps/misaligned_lw_2.yaml
+    depends_on: [baseline]
+  - id: trap_misaligned_lw_3
+    path: traps/misaligned_lw_3.yaml
+    depends_on: [baseline]
+  - id: trap_misaligned_sh_1
+    path: traps/misaligned_sh_1.yaml
+    depends_on: [baseline]
+  - id: trap_misaligned_sh_3
+    path: traps/misaligned_sh_3.yaml
+    depends_on: [baseline]
+  - id: trap_misaligned_sw_1
+    path: traps/misaligned_sw_1.yaml
+    depends_on: [baseline]
+  - id: trap_misaligned_sw_2
+    path: traps/misaligned_sw_2.yaml
+    depends_on: [baseline]
+  - id: trap_misaligned_sw_3
+    path: traps/misaligned_sw_3.yaml
+    depends_on: [baseline]
+  - id: slow_memory
+    path: slow_memory.yaml
+    depends_on: [baseline]
+  - id: trap_misaligned_jalr_port
+    path: traps/misaligned_jalr_port.yaml
+    depends_on: [baseline]
+  - id: trap_illegal_custom0_a
+    path: traps/illegal_custom0_a.yaml
+    depends_on: [baseline]
+  - id: trap_illegal_custom0_b
+    path: traps/illegal_custom0_b.yaml
+    depends_on: [baseline]
+  - id: fence
+    path: fence.yaml
+    depends_on: [baseline]

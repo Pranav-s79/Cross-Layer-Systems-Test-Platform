@@ -43,3 +43,13 @@ experiments:
     path: random_programs.yaml
     seeds: {count: 20}
     depends_on: [baseline]
+  - id: corner_cases
+    path: corner_cases.yaml
+    depends_on: [baseline]
+  - id: slow_memory
+    path: slow_memory.yaml
+    depends_on: [baseline]
+  - id: fence
+    path: fence.yaml
+    expect: fail
+    depends_on: [baseline]

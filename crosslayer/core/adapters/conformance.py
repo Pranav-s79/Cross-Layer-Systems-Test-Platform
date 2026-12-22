@@ -71,7 +71,7 @@ def check_adapter_conformance(adapter: SystemAdapter) -> list[str]:
         if fault.name in seen_faults:
             problems.append(f"duplicate fault name '{fault.name}'")
         seen_faults.add(fault.name)
-        if fault.target_subsystem not in subsystems:
+        if fault.target_subsystem and fault.target_subsystem not in subsystems:
             problems.append(f"fault '{fault.name}' targets undeclared subsystem '{fault.target_subsystem}'")
         if fault.target_interface is not None and fault.target_interface not in interface_names:
             problems.append(f"fault '{fault.name}' targets undeclared interface '{fault.target_interface}'")

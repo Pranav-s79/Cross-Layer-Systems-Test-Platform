@@ -1,0 +1,15 @@
+# yaml-language-server: $schema=../../schemas/experiment.schema.json
+schema_version: 1
+name: rv32i-slow-memory
+description: >
+  The corner-case program with memory that answers 2 cycles late. The latency
+  is part of the environment here, not a fault: every functional contract must
+  pass, and cpi_budget does not apply.
+adapter: rv32i
+seed: 1
+timeout_s: 120
+parameters:
+  core: picorv32
+  program: corners
+  memory_latency: 2
+  max_cycles: 60000

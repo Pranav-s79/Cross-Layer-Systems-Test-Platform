@@ -6,7 +6,19 @@ description: >
   seeded random programs. Multi-cycle, no RVFI (waveform trace).
 battery:
   - {id: selftest, path: ../rv32i-quark/baseline.yaml}
+  - {id: corners, path: ../rv32i-quark/corner_cases.yaml}
+  - {id: slow, path: ../rv32i-quark/slow_memory.yaml}
   - {id: random, path: ../rv32i-quark/random_programs.yaml, seeds: {count: 4}}
-parameters: {max_cycles: 20000}   # the cheapest limit every unmodified run fits in
+parameters: {max_cycles: 60000}   # the cheapest limit every unmodified run fits in
 timeout_s: 30
 seed: 1
+challenge:   # reviewed equivalents must also match the original's every event here, cycles included
+  - {id: slower, path: ../rv32i-quark/fault_mem_wait_states.yaml}
+  - {id: random-more, path: ../rv32i-quark/random_programs.yaml, seeds: {count: 4, start: 101}}
+equivalent:   # reviewed one by one, then challenged with more programs and slow memory (docs/mutation-testing.md)
+  - id: "femtorv32_quark.v:133:71:index"
+    line: "wire        LT  = (aluIn1[31] ^ aluIn2[31]) ? aluIn1[31] : aluMinus[32];"
+    reason: "LT uses this bit only when both operands have the same sign; then |a - b| < 2^31, so bits 31 and 32 of the 33-bit difference are equal"
+  - id: "femtorv32_quark.v:227:28:sel_false"
+    line: "(isSYSTEM            ? cycles     : 32'b0) |  // SYSTEM"
+    reason: "the SYSTEM result mux; EBREAK and ECALL write no register: it differs only for a Zicsr instruction, which is outside RV32I and which the reference model does not execute"

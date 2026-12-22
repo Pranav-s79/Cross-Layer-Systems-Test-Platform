@@ -1,0 +1,15 @@
+# yaml-language-server: $schema=../../schemas/experiment.schema.json
+schema_version: 1
+name: rv32i-corner-cases
+description: >
+  A fixed program of corner cases that random programs rarely reach
+  (cornerprog.py): every register at every bypass distance, boundary operands,
+  the top bits of each immediate, both signs in every byte lane, and code
+  after EBREAK that must have no effect. All contracts that apply must pass.
+adapter: rv32i
+seed: 1
+timeout_s: 120
+parameters:
+  core: picorv32
+  program: corners
+  max_cycles: 60000

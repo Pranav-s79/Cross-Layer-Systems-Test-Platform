@@ -557,6 +557,12 @@ def _jobs(text: str) -> int:
     return jobs
 
 
+def _count(text: str) -> int:
+    if not text.isdecimal() or int(text) < 1:
+        raise argparse.ArgumentTypeError(f"expected a positive integer, got {text!r}")
+    return int(text)
+
+
 def _id_list(text: str) -> list[str]:
     names = [part.strip() for part in text.split(",")]
     if not all(names):
@@ -586,7 +592,7 @@ def _cmd_suite(args: argparse.Namespace) -> int:
 def _cmd_mutate(args: argparse.Namespace) -> int:
     from dataclasses import replace
 
-    from crosslayer.core.mutation.campaign import CampaignRunner, load_campaign, select
+    from crosslayer.core.mutation.campaign import CampaignRunner, load_campaign
 
     campaign = load_campaign(args.campaign)
     overrides = {k: v for k, v in (("sample", args.sample), ("seed", args.seed)) if v is not None}
@@ -594,7 +600,7 @@ def _cmd_mutate(args: argparse.Namespace) -> int:
     only = {name for group in args.only or [] for name in group}
     runner = CampaignRunner(args.out, jobs=args.jobs, only=only or None)
     if args.list:
-        for m in select(campaign, runner.population(campaign)):
+        for m in runner.chosen(campaign, runner.population(campaign)):
             print(f"{m.id:<44} {m.subsystem or '-':<10} {m.description}")
         return 0
 
@@ -610,9 +616,11 @@ def _cmd_mutate(args: argparse.Namespace) -> int:
     outcome = runner.run(campaign, on_result=show)
     summary = outcome.results["summary"]
     failed = args.min_score is not None and (summary["score"] is None or summary["score"] < args.min_score)
+    errors = summary["counts"]["error"]
+    status = 1 if failed or errors or outcome.conflicts else 0
     if args.json:
         print(json.dumps({"summary": summary, "conflicts": outcome.conflicts, "output": str(outcome.out_dir)}, indent=2))
-        return 1 if failed or outcome.conflicts else 0
+        return status
     counts, loc, diag = summary["counts"], summary["localization"], summary["diagnosis"]
     score = "n/a" if summary["score"] is None else f"{summary['score']:.1%}"
     raw = "n/a" if summary["score_unreviewed"] is None else f"{summary['score_unreviewed']:.1%}"
@@ -630,8 +638,10 @@ def _cmd_mutate(args: argparse.Namespace) -> int:
         print(f"CONFLICT  {conflict}")
     if failed:
         print(f"GATE      score {score} is below the minimum {args.min_score:.1%}")
+    if errors:
+        print(f"ERRORS    {errors} mutants could not be judged; they count as not detected")
     print(f"output    {outcome.out_dir}")
-    return 1 if failed or outcome.conflicts else 0
+    return status
 
 
 def _cmd_diff_contracts(args: argparse.Namespace) -> int:
@@ -838,7 +848,7 @@ def build_parser() -> argparse.ArgumentParser:
     mutate.add_argument("--out", type=Path, default=Path("runs"), help="output directory (default: runs/)")
     mutate.add_argument("-j", "--jobs", type=_jobs, default=1, metavar="N",
                         help="run up to N mutants at once; 'auto' uses every CPU (default: 1)")
-    mutate.add_argument("--sample", type=int, metavar="N", help="run a seeded random subset of N mutants")
+    mutate.add_argument("--sample", type=_count, metavar="N", help="run a seeded random subset of N mutants")
     mutate.add_argument("--seed", type=int, metavar="S", help="seed of the sample")
     mutate.add_argument("--only", action="append", type=_id_list, metavar="ID[,ID...]",
                         help="run only these mutants (repeatable)")

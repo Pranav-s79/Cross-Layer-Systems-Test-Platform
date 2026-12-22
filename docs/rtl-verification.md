@@ -47,10 +47,11 @@ records the candidates considered and why this one was chosen.
 Its testbench monitor reads the pipeline registers. It captures each
 instruction's operands in execute, after forwarding (the values the ALU
 actually used), and carries them in two shadow stages, which works because
-the core never stalls execute, memory, or write-back. An instruction
-retires when it leaves write-back, unless it is the core's bubble
-(`add x0, x0, x0`); the core's own `instret` counter uses the same rule. The
-monitor prints RVFI-style `RET` lines, so all three trace formats work. The
+the core never stalls execute, memory, or write-back. The core encodes a
+bubble as `add x0, x0, x0`, which is also a legal instruction, so the
+monitor carries its own valid bit from decode and retires what is valid or
+is not a bubble word (the corner-case program found that an earlier version
+dropped that instruction). The monitor prints RVFI-style `RET` lines, so all three trace formats work. The
 core has separate instruction and data memories that it loads itself from
 fixed file names (`memory_images` in the profile); both get the program
 image. It has no memory handshake, so `mem_wait_states` gates its clock

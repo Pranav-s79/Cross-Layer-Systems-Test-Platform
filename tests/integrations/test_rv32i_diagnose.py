@@ -4,6 +4,7 @@ and diagnoses that fix localization misses."""
 from __future__ import annotations
 
 import shutil
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -86,9 +87,21 @@ def _diagnosed(tmp_path: Path, path: Path):
 @pytest.mark.skipif(not HAS_ICARUS, reason="Icarus Verilog is not installed")
 def test_spacing_out_the_program_shows_a_missing_load_use_stall_is_hazard_logic(tmp_path: Path):
     run, diag = _diagnosed(tmp_path, ROOT / "experiments/rv32i-pipeline/fault_no_load_use_stall.yaml")
-    assert run.manifest["localization"]["top"][0]["subsystem"] == "lsu"  # observation latency (a Phase 7 miss)
+    found = run.manifest["localization"]  # exact_timing sees the missing stall, but the values alone fit other suspects
+    assert (found["top"][0]["subsystem"], found["status"]) == ("hazard", "ambiguous")
     assert [(s.action, s.outcome) for s in diag.steps] == [("space_instructions", "pass")]
-    assert diag.top == "hazard"
+    assert (diag.top, diag.status) == ("hazard", "confident")
+
+
+@pytest.mark.skipif(not HAS_ICARUS, reason="Icarus Verilog is not installed")
+def test_a_missing_stall_blamed_on_the_lsu_by_a_commit_log_is_corrected(tmp_path: Path):
+    experiment = load_experiment(ROOT / "experiments/rv32i-pipeline/fault_no_load_use_stall.yaml")
+    experiment = replace(experiment, parameters={**experiment.parameters, "trace": "commit-log"})
+    run = ExperimentRunner(tmp_path / "runs").run(experiment)
+    assert run.manifest["localization"]["top"][0]["subsystem"] == "lsu"  # no cycles and no operands to go by
+    diag = diagnose(run.bundle_dir, runner_for=lambda d: ExperimentRunner(d))
+    assert [(s.action, s.outcome) for s in diag.steps] == [("observe_operands", "hazard"), ("space_instructions", "pass")]
+    assert (diag.top, diag.status) == ("hazard", "confident")
 
 
 @pytest.mark.skipif(not HAS_ICARUS, reason="Icarus Verilog is not installed")

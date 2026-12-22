@@ -30,11 +30,12 @@ contracts:
     source: decoder
     destination: fetch
     severity: critical
+    version: 2
     rule:
       kind: invariant
       select:
         event_type: cpu.retire
-        where: e.attributes["rv.kind"] in ("branch", "jal")
+        where: e.attributes["rv.kind"] in ("branch", "jal") and e.attributes["rv.trapped"] == 0
       expect: >-
         e.attributes["rv.next_pc"] == e.attributes["rv.target"]
         if e.attributes["rv.kind"] == "jal"
@@ -83,7 +84,7 @@ contracts:
     source: regfile
     destination: alu
     severity: critical
-    version: 3
+    version: 4
     description: >
       SKIPPED for trace sources that do not record the values read (a
       commit log lists only results), never passed on missing data. On a
@@ -98,6 +99,7 @@ contracts:
       select: {event_type: cpu.retire}
       expect: >-
         e.attributes["rv.pc"] != e.attributes["rv.ref_pc"] or e.attributes["rv.insn"] != e.attributes["rv.ref_insn"]
+        or e.attributes["rv.trapped"] == 1 or e.attributes["rv.kind"] == "fence"
         or ((e.attributes["rv.rs1_fwd"] == 1 or e.attributes["rv.rs1_val"] == e.attributes["rv.ref_rs1_val"])
             and (e.attributes["rv.rs2_fwd"] == 1 or e.attributes["rv.rs2_val"] == e.attributes["rv.ref_rs2_val"]))
 
@@ -107,6 +109,7 @@ contracts:
     source: hazard
     destination: alu
     severity: critical
+    version: 2
     description: >
       A pipelined core reads these before the producer has written the
       register file, so their values come from the forwarding paths or a
@@ -122,6 +125,7 @@ contracts:
         where: e.attributes["rv.rs1_fwd"] == 1 or e.attributes["rv.rs2_fwd"] == 1
       expect: >-
         e.attributes["rv.pc"] != e.attributes["rv.ref_pc"] or e.attributes["rv.insn"] != e.attributes["rv.ref_insn"]
+        or e.attributes["rv.trapped"] == 1 or e.attributes["rv.kind"] == "fence"
         or ((e.attributes["rv.rs1_fwd"] == 0 or e.attributes["rv.rs1_val"] == e.attributes["rv.ref_rs1_val"])
             and (e.attributes["rv.rs2_fwd"] == 0 or e.attributes["rv.rs2_val"] == e.attributes["rv.ref_rs2_val"]))
 
@@ -147,13 +151,35 @@ contracts:
         and prev.attributes["rv.trap"] == 0
       expect: curr.attributes["rv.pc"] == prev.attributes["rv.next_pc"]
 
+  - id: rv32i.exact_timing
+    title: A pipeline stalls and flushes exactly when it must
+    owner: rtl-performance
+    source: hazard
+    destination: fetch
+    severity: major
+    description: >
+      Each instruction retires one cycle after the one before it, plus the
+      declared penalty after a taken jump or branch or a load whose result it
+      reads. A needless stall breaks no functional contract; this catches it.
+      Only for cores whose profile declares the penalties, on traces with
+      cycles and operand values, and with nominal memory.
+    precondition:
+      event_type: cpu.boot
+      where: e.attributes["rv.exact_timing"] == 1 and e.attributes["rv.wait_states"] == 0
+    rule:
+      kind: invariant
+      select:
+        event_type: cpu.retire
+        where: e.attributes["rv.order"] > 0
+      expect: e.attributes["rv.cpi"] == e.attributes["rv.exp_cpi"]
+
   - id: rv32i.lockstep_writeback
     title: Register writes are what the instruction computes from the operands it read
     owner: rtl-core
     source: alu
     destination: regfile
     severity: critical
-    version: 2
+    version: 3
     description: >
       The expected write (rv.exp_rd, rv.exp_rd_val) is the reference
       semantics applied to the operand values the core actually read, so an
@@ -165,7 +191,7 @@ contracts:
       kind: invariant
       select:
         event_type: cpu.retire
-        where: e.attributes["rv.kind"] != "load"
+        where: e.attributes["rv.kind"] != "load" and e.attributes["rv.trapped"] == 0
       expect: >-
         e.attributes["rv.rd"] == e.attributes["rv.exp_rd"]
         and e.attributes["rv.rd_val"] == e.attributes["rv.exp_rd_val"]
@@ -176,6 +202,7 @@ contracts:
     source: lsu
     destination: regfile
     severity: critical
+    version: 2
     description: >
       A load's value depends on memory, not only on its operands, so it is
       compared with the reference model's run: a wrong value means the load
@@ -185,7 +212,7 @@ contracts:
       kind: invariant
       select:
         event_type: cpu.retire
-        where: e.attributes["rv.kind"] == "load"
+        where: e.attributes["rv.kind"] == "load" and e.attributes["rv.trapped"] == 0
       expect: >-
         e.attributes["rv.rd"] == e.attributes["rv.exp_rd"]
         and e.attributes["rv.rd_val"] == e.attributes["rv.exp_rd_val"]
@@ -196,18 +223,54 @@ contracts:
     source: lsu
     destination: memory
     severity: critical
-    version: 2
+    version: 3
     description: >
       Expected from the base and data registers the core actually read
       (rv.exp_mem_*), like rv32i.lockstep_writeback; from the reference
       model's run for traces without operand values.
     rule:
       kind: invariant
-      select: {event_type: cpu.retire}
+      select: {event_type: cpu.retire, where: 'e.attributes["rv.trapped"] == 0'}
       expect: >-
         e.attributes["rv.mem_addr"] == e.attributes["rv.exp_mem_addr"]
         and e.attributes["rv.mem_wmask"] == e.attributes["rv.exp_mem_wmask"]
         and e.attributes["rv.mem_wdata"] == e.attributes["rv.exp_mem_wdata"]
+
+  - id: rv32i.trap_has_no_effect
+    title: An instruction that traps writes no register and no memory
+    owner: rtl-core
+    source: core
+    destination: tb
+    severity: critical
+    description: >
+      The other contracts do not compare a trapping instruction, so this one
+      requires it to have no effect. A core that departs from that must name
+      the departure in its profile (trap_deviations), which allows exactly
+      that effect and no other.
+    rule:
+      kind: invariant
+      select: {event_type: cpu.retire}
+      expect: >-
+        e.attributes["rv.trapped"] == 0 or e.attributes["rv.trap_allowed"] == 1
+        or (e.attributes["rv.rd"] == 0 and e.attributes["rv.mem_wmask"] == 0)
+
+  - id: rv32i.output_complete
+    title: The program produced as many outputs as the reference model by the time it stopped
+    owner: rtl-lsu
+    source: lsu
+    destination: mmio
+    severity: major
+    description: >
+      rv32i.program_output compares each output that arrived; this one notices
+      one that never did.
+    evidence:
+      - {event_type: [cpu.halt, cpu.timeout]}
+    rule:
+      kind: count
+      select:
+        event_type: cpu.halt
+        where: e.attributes["rv.outputs"] != e.attributes["rv.ref_outputs"]
+      max: 0
 
   - id: rv32i.program_output
     title: Each value written to the output port matches the reference model, in order
@@ -221,24 +284,28 @@ contracts:
       expect: e.attributes["rv.data"] == e.attributes["rv.ref_data"]
 
   - id: rv32i.clean_halt
-    title: The program stops at EBREAK after as many instructions as the reference model
+    title: The program stops the way it is meant to, after as many instructions as the reference model
     owner: rtl-core
     source: core
     destination: tb
     severity: major
+    version: 2
     description: >
-      Fails on a cycle-limit timeout, an unexpected trap (for example an
-      illegal instruction after a wrong jump), or a different instruction
-      count. The end-of-run marker is required evidence, so a truncated
-      trace is INCONCLUSIVE.
+      How it is meant to stop (ebreak unless the experiment says ecall or
+      trap) is stated, not taken from the reference model: that would also
+      accept a program that runs off its end into zeros. Fails on a cycle-limit timeout, an unexpected or missing
+      trap, or a different instruction count. The end-of-run marker is
+      required evidence, so a truncated trace is INCONCLUSIVE.
     evidence:
       - {event_type: [cpu.halt, cpu.timeout]}
     rule:
       kind: count
       select:
         event_type: cpu.halt
-        attributes: {rv.halt_reason: ebreak}
-        where: e.attributes["rv.retired"] == e.attributes["rv.ref_retired"]
+        where: >-
+          e.attributes["rv.halt_reason"] == e.attributes["rv.expected_halt"]
+          and e.attributes["rv.ref_halt_reason"] == e.attributes["rv.expected_halt"]
+          and e.attributes["rv.retired"] == e.attributes["rv.ref_retired"]
       min: 1
       max: 1
 
@@ -255,22 +322,44 @@ contracts:
       select: {event_type: cpu.bus_error}
       max: 0
 
+  - id: rv32i.bus_protocol
+    title: Every memory request follows the bus protocol, also after the halting trap
+    owner: rtl-lsu
+    source: lsu
+    destination: memory
+    severity: critical
+    description: >
+      A request holds its address, data and strobes until it is answered, is
+      withdrawn once it is, and is word-aligned. Checked by the testbench on
+      the bus itself, so it also sees what no retirement shows. SKIPPED for
+      cores whose testbench has no bus to check.
+    precondition:
+      event_type: cpu.boot
+      where: e.attributes["rv.checks_bus"] == 1
+    evidence:
+      - {event_type: [cpu.halt, cpu.timeout]}
+    rule:
+      kind: count
+      select: {event_type: cpu.bus_protocol}
+      max: 0
+
   - id: rv32i.cpi_budget
     title: 95th-percentile cycles per fixed-latency instruction is at most 8
     owner: rtl-performance
     source: memory
     destination: core
     severity: major
-    version: 3
+    version: 4
     description: >
       Timing, not correctness. PicoRV32 is multi-cycle, about 4 cycles for an
       ALU instruction with single-cycle memory. Slow memory raises it while
       every result stays correct. Shifts are excluded: both bundled cores
       shift in steps, so their latency grows with the shift amount by design.
-      SKIPPED for trace sources without cycle counts.
+      SKIPPED for trace sources without cycle counts, and when the experiment
+      itself declares slow memory (memory_latency).
     precondition:
       event_type: cpu.boot
-      where: e.attributes["rv.timed"] == 1
+      where: e.attributes["rv.timed"] == 1 and e.attributes["rv.memory_latency"] == 0
     rule:
       kind: threshold
       select:

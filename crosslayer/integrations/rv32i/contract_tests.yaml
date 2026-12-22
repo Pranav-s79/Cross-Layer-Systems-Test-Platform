@@ -21,13 +21,13 @@ cases:
     contract: rv32i.jump_target
     expect: pass
     events:
-      - {t_us: 1, type: cpu.retire, subsystem: core, attrs: {rv.kind: jal, rv.pc: 0, rv.target: 16, rv.next_pc: 16}}
+      - {t_us: 1, type: cpu.retire, subsystem: core, attrs: {rv.trap: 0, rv.trapped: 0, rv.kind: jal, rv.pc: 0, rv.target: 16, rv.next_pc: 16}}
   - name: jump misses its decoded target
     contract: rv32i.jump_target
     expect: fail
     expect_violations: 1
     events:
-      - {t_us: 1, type: cpu.retire, subsystem: core, attrs: {rv.kind: jal, rv.pc: 0, rv.target: 16, rv.next_pc: 4}}
+      - {t_us: 1, type: cpu.retire, subsystem: core, attrs: {rv.trap: 0, rv.trapped: 0, rv.kind: jal, rv.pc: 0, rv.target: 16, rv.next_pc: 4}}
 
   - name: the core is on the reference model's path
     contract: rv32i.reference_path
@@ -59,63 +59,63 @@ cases:
     expect: pass
     events:
       - {t_us: 0, type: cpu.boot, subsystem: tb, attrs: {rv.timed: 1, rv.has_operands: 1}}
-      - {t_us: 1, type: cpu.retire, subsystem: core, attrs: {rv.pc: 8, rv.ref_pc: 8, rv.insn: 51, rv.ref_insn: 51, rv.rs1_val: 10, rv.ref_rs1_val: 10, rv.rs2_val: 20, rv.ref_rs2_val: 20, rv.rs1_fwd: 0, rv.rs2_fwd: 0}}
+      - {t_us: 1, type: cpu.retire, subsystem: core, attrs: {rv.kind: alu, rv.trap: 0, rv.trapped: 0, rv.pc: 8, rv.ref_pc: 8, rv.insn: 51, rv.ref_insn: 51, rv.rs1_val: 10, rv.ref_rs1_val: 10, rv.rs2_val: 20, rv.ref_rs2_val: 20, rv.rs1_fwd: 0, rv.rs2_fwd: 0}}
   - name: operands of a different instruction are not compared (control flow already diverged)
     contract: rv32i.lockstep_operands
     expect: pass
     events:
       - {t_us: 0, type: cpu.boot, subsystem: tb, attrs: {rv.timed: 1, rv.has_operands: 1}}
-      - {t_us: 1, type: cpu.retire, subsystem: core, attrs: {rv.pc: 12, rv.ref_pc: 8, rv.insn: 51, rv.ref_insn: 51, rv.rs1_val: 11, rv.ref_rs1_val: 10, rv.rs2_val: 20, rv.ref_rs2_val: 20, rv.rs1_fwd: 0, rv.rs2_fwd: 0}}
+      - {t_us: 1, type: cpu.retire, subsystem: core, attrs: {rv.kind: alu, rv.trap: 0, rv.trapped: 0, rv.pc: 12, rv.ref_pc: 8, rv.insn: 51, rv.ref_insn: 51, rv.rs1_val: 11, rv.ref_rs1_val: 10, rv.rs2_val: 20, rv.ref_rs2_val: 20, rv.rs1_fwd: 0, rv.rs2_fwd: 0}}
   - name: register operand differs from the reference model
     contract: rv32i.lockstep_operands
     expect: fail
     expect_violations: 1
     events:
       - {t_us: 0, type: cpu.boot, subsystem: tb, attrs: {rv.timed: 1, rv.has_operands: 1}}
-      - {t_us: 1, type: cpu.retire, subsystem: core, attrs: {rv.pc: 8, rv.ref_pc: 8, rv.insn: 51, rv.ref_insn: 51, rv.rs1_val: 11, rv.ref_rs1_val: 10, rv.rs2_val: 20, rv.ref_rs2_val: 20, rv.rs1_fwd: 0, rv.rs2_fwd: 0}}
+      - {t_us: 1, type: cpu.retire, subsystem: core, attrs: {rv.kind: alu, rv.trap: 0, rv.trapped: 0, rv.pc: 8, rv.ref_pc: 8, rv.insn: 51, rv.ref_insn: 51, rv.rs1_val: 11, rv.ref_rs1_val: 10, rv.rs2_val: 20, rv.ref_rs2_val: 20, rv.rs1_fwd: 0, rv.rs2_fwd: 0}}
 
   - name: register write is what the operands read call for
     contract: rv32i.lockstep_writeback
     expect: pass
     events:
-      - {t_us: 1, type: cpu.retire, subsystem: core, attrs: {rv.kind: alu, rv.rd: 5, rv.exp_rd: 5, rv.rd_val: 42, rv.exp_rd_val: 42}}
-      - {t_us: 2, type: cpu.retire, subsystem: core, attrs: {rv.kind: load, rv.rd: 6, rv.exp_rd: 6, rv.rd_val: 1, rv.exp_rd_val: 2}}
+      - {t_us: 1, type: cpu.retire, subsystem: core, attrs: {rv.trap: 0, rv.trapped: 0, rv.kind: alu, rv.rd: 5, rv.exp_rd: 5, rv.rd_val: 42, rv.exp_rd_val: 42}}
+      - {t_us: 2, type: cpu.retire, subsystem: core, attrs: {rv.trap: 0, rv.trapped: 0, rv.kind: load, rv.rd: 6, rv.exp_rd: 6, rv.rd_val: 1, rv.exp_rd_val: 2}}
   - name: a result computed from a stale operand is consistent with it
     contract: rv32i.lockstep_writeback
     expect: pass
     events:
-      - {t_us: 1, type: cpu.retire, subsystem: core, attrs: {rv.kind: alu, rv.rd: 5, rv.exp_rd: 5, rv.rd_val: 41, rv.exp_rd_val: 41, rv.ref_rd_val: 42}}
+      - {t_us: 1, type: cpu.retire, subsystem: core, attrs: {rv.trap: 0, rv.trapped: 0, rv.kind: alu, rv.rd: 5, rv.exp_rd: 5, rv.rd_val: 41, rv.exp_rd_val: 41, rv.ref_rd_val: 42}}
   - name: register write differs from what the operands call for
     contract: rv32i.lockstep_writeback
     expect: fail
     expect_violations: 1
     events:
-      - {t_us: 1, type: cpu.retire, subsystem: core, attrs: {rv.kind: alu, rv.rd: 5, rv.exp_rd: 5, rv.rd_val: 41, rv.exp_rd_val: 42}}
+      - {t_us: 1, type: cpu.retire, subsystem: core, attrs: {rv.trap: 0, rv.trapped: 0, rv.kind: alu, rv.rd: 5, rv.exp_rd: 5, rv.rd_val: 41, rv.exp_rd_val: 42}}
 
   - name: loaded value matches the reference model
     contract: rv32i.load_data
     expect: pass
     events:
-      - {t_us: 1, type: cpu.retire, subsystem: core, attrs: {rv.kind: load, rv.rd: 6, rv.exp_rd: 6, rv.rd_val: 2, rv.exp_rd_val: 2}}
-      - {t_us: 2, type: cpu.retire, subsystem: core, attrs: {rv.kind: alu, rv.rd: 5, rv.exp_rd: 5, rv.rd_val: 1, rv.exp_rd_val: 9}}
+      - {t_us: 1, type: cpu.retire, subsystem: core, attrs: {rv.trap: 0, rv.trapped: 0, rv.kind: load, rv.rd: 6, rv.exp_rd: 6, rv.rd_val: 2, rv.exp_rd_val: 2}}
+      - {t_us: 2, type: cpu.retire, subsystem: core, attrs: {rv.trap: 0, rv.trapped: 0, rv.kind: alu, rv.rd: 5, rv.exp_rd: 5, rv.rd_val: 1, rv.exp_rd_val: 9}}
   - name: loaded value differs from the reference model
     contract: rv32i.load_data
     expect: fail
     expect_violations: 1
     events:
-      - {t_us: 1, type: cpu.retire, subsystem: core, attrs: {rv.kind: load, rv.rd: 6, rv.exp_rd: 6, rv.rd_val: 1, rv.exp_rd_val: 2}}
+      - {t_us: 1, type: cpu.retire, subsystem: core, attrs: {rv.trap: 0, rv.trapped: 0, rv.kind: load, rv.rd: 6, rv.exp_rd: 6, rv.rd_val: 1, rv.exp_rd_val: 2}}
 
   - name: memory write matches the reference model
     contract: rv32i.lockstep_memory
     expect: pass
     events:
-      - {t_us: 1, type: cpu.retire, subsystem: core, attrs: {rv.mem_addr: 4096, rv.exp_mem_addr: 4096, rv.mem_wmask: 15, rv.exp_mem_wmask: 15, rv.mem_wdata: 42, rv.exp_mem_wdata: 42}}
+      - {t_us: 1, type: cpu.retire, subsystem: core, attrs: {rv.trap: 0, rv.trapped: 0, rv.mem_addr: 4096, rv.exp_mem_addr: 4096, rv.mem_wmask: 15, rv.exp_mem_wmask: 15, rv.mem_wdata: 42, rv.exp_mem_wdata: 42}}
   - name: memory byte lanes differ from the reference model
     contract: rv32i.lockstep_memory
     expect: fail
     expect_violations: 1
     events:
-      - {t_us: 1, type: cpu.retire, subsystem: core, attrs: {rv.mem_addr: 4096, rv.exp_mem_addr: 4096, rv.mem_wmask: 1, rv.exp_mem_wmask: 2, rv.mem_wdata: 42, rv.exp_mem_wdata: 10752}}
+      - {t_us: 1, type: cpu.retire, subsystem: core, attrs: {rv.trap: 0, rv.trapped: 0, rv.mem_addr: 4096, rv.exp_mem_addr: 4096, rv.mem_wmask: 1, rv.exp_mem_wmask: 2, rv.mem_wdata: 42, rv.exp_mem_wdata: 10752}}
 
   - name: output value matches the reference model
     contract: rv32i.program_output
@@ -133,13 +133,31 @@ cases:
     contract: rv32i.clean_halt
     expect: pass
     events:
-      - {t_us: 1, type: cpu.halt, subsystem: tb, attrs: {rv.halt_reason: ebreak, rv.retired: 5, rv.ref_retired: 5}}
+      - {t_us: 1, type: cpu.halt, subsystem: tb, attrs: {rv.expected_halt: ebreak, rv.halt_reason: ebreak, rv.ref_halt_reason: ebreak, rv.retired: 5, rv.ref_retired: 5}}
   - name: program halts with the wrong retire count
     contract: rv32i.clean_halt
     expect: fail
     expect_violations: 1
     events:
-      - {t_us: 1, type: cpu.halt, subsystem: tb, attrs: {rv.halt_reason: ebreak, rv.retired: 4, rv.ref_retired: 5}}
+      - {t_us: 1, type: cpu.halt, subsystem: tb, attrs: {rv.expected_halt: ebreak, rv.halt_reason: ebreak, rv.ref_halt_reason: ebreak, rv.retired: 4, rv.ref_retired: 5}}
+
+  - name: program ends in the trap the reference model takes
+    contract: rv32i.clean_halt
+    expect: pass
+    events:
+      - {t_us: 1, type: cpu.halt, subsystem: tb, attrs: {rv.expected_halt: trap, rv.halt_reason: trap, rv.ref_halt_reason: trap, rv.retired: 5, rv.ref_retired: 5}}
+  - name: the program runs off its end, and so does the reference model
+    contract: rv32i.clean_halt
+    expect: fail
+    expect_violations: 1
+    events:
+      - {t_us: 1, type: cpu.halt, subsystem: tb, attrs: {rv.expected_halt: ebreak, rv.halt_reason: trap, rv.ref_halt_reason: trap, rv.retired: 5, rv.ref_retired: 5}}
+  - name: program runs past an instruction that must trap
+    contract: rv32i.clean_halt
+    expect: fail
+    expect_violations: 1
+    events:
+      - {t_us: 1, type: cpu.halt, subsystem: tb, attrs: {rv.expected_halt: trap, rv.halt_reason: ebreak, rv.ref_halt_reason: trap, rv.retired: 5, rv.ref_retired: 5}}
 
   - name: completed run has no bus errors
     contract: rv32i.no_bus_errors
@@ -158,7 +176,7 @@ cases:
     contract: rv32i.cpi_budget
     expect: pass
     events:
-      - {t_us: 0, type: cpu.boot, subsystem: tb, attrs: {rv.timed: 1, rv.has_operands: 1}}
+      - {t_us: 0, type: cpu.boot, subsystem: tb, attrs: {rv.memory_latency: 0, rv.timed: 1, rv.has_operands: 1}}
       - {t_us: 1, type: cpu.retire, subsystem: core, attrs: {rv.op: add, rv.cpi: 4}}
       - {t_us: 2, type: cpu.retire, subsystem: core, attrs: {rv.op: add, rv.cpi: 4}}
       - {t_us: 3, type: cpu.retire, subsystem: core, attrs: {rv.op: add, rv.cpi: 4}}
@@ -213,7 +231,7 @@ cases:
     contract: rv32i.cpi_budget
     expect: fail
     events:
-      - {t_us: 0, type: cpu.boot, subsystem: tb, attrs: {rv.timed: 1, rv.has_operands: 1}}
+      - {t_us: 0, type: cpu.boot, subsystem: tb, attrs: {rv.memory_latency: 0, rv.timed: 1, rv.has_operands: 1}}
       - {t_us: 1, type: cpu.retire, subsystem: core, attrs: {rv.op: add, rv.cpi: 4}}
       - {t_us: 2, type: cpu.retire, subsystem: core, attrs: {rv.op: add, rv.cpi: 4}}
       - {t_us: 3, type: cpu.retire, subsystem: core, attrs: {rv.op: add, rv.cpi: 4}}
@@ -265,33 +283,62 @@ cases:
       - {t_us: 49, type: cpu.retire, subsystem: core, attrs: {rv.op: add, rv.cpi: 12}}
       - {t_us: 50, type: cpu.retire, subsystem: core, attrs: {rv.op: add, rv.cpi: 12}}
 
+  - name: the operands of a trapping instruction are not compared (it has no effect)
+    contract: rv32i.lockstep_operands
+    expect: pass
+    events:
+      - {t_us: 0, type: cpu.boot, subsystem: tb, attrs: {rv.timed: 1, rv.has_operands: 1}}
+      - {t_us: 1, type: cpu.retire, subsystem: core, attrs: {rv.kind: alu, rv.trap: 1, rv.trapped: 1, rv.pc: 8, rv.ref_pc: 8, rv.insn: 51, rv.ref_insn: 51, rv.rs1_val: 11, rv.ref_rs1_val: 0, rv.rs2_val: 0, rv.ref_rs2_val: 0, rv.rs1_fwd: 0, rv.rs2_fwd: 0}}
+
   - name: a forwarded operand is left to the forwarding contract
     contract: rv32i.lockstep_operands
     expect: pass
     events:
       - {t_us: 0, type: cpu.boot, subsystem: tb, attrs: {rv.timed: 1, rv.has_operands: 1}}
-      - {t_us: 1, type: cpu.retire, subsystem: core, attrs: {rv.pc: 8, rv.ref_pc: 8, rv.insn: 51, rv.ref_insn: 51, rv.rs1_val: 11, rv.ref_rs1_val: 10, rv.rs2_val: 20, rv.ref_rs2_val: 20, rv.rs1_fwd: 1, rv.rs2_fwd: 0}}
+      - {t_us: 1, type: cpu.retire, subsystem: core, attrs: {rv.kind: alu, rv.trap: 0, rv.trapped: 0, rv.pc: 8, rv.ref_pc: 8, rv.insn: 51, rv.ref_insn: 51, rv.rs1_val: 11, rv.ref_rs1_val: 10, rv.rs2_val: 20, rv.ref_rs2_val: 20, rv.rs1_fwd: 1, rv.rs2_fwd: 0}}
 
   - name: forwarded operands match the reference model
     contract: rv32i.forwarded_operands
     expect: pass
     events:
       - {t_us: 0, type: cpu.boot, subsystem: tb, attrs: {rv.has_operands: 1, rv.bypass_window: 2}}
-      - {t_us: 1, type: cpu.retire, subsystem: core, attrs: {rv.pc: 8, rv.ref_pc: 8, rv.insn: 51, rv.ref_insn: 51, rv.rs1_val: 10, rv.ref_rs1_val: 10, rv.rs2_val: 7, rv.ref_rs2_val: 20, rv.rs1_fwd: 1, rv.rs2_fwd: 0}}
+      - {t_us: 1, type: cpu.retire, subsystem: core, attrs: {rv.kind: alu, rv.trap: 0, rv.trapped: 0, rv.pc: 8, rv.ref_pc: 8, rv.insn: 51, rv.ref_insn: 51, rv.rs1_val: 10, rv.ref_rs1_val: 10, rv.rs2_val: 7, rv.ref_rs2_val: 20, rv.rs1_fwd: 1, rv.rs2_fwd: 0}}
   - name: a forwarded operand is stale
     contract: rv32i.forwarded_operands
     expect: fail
     expect_violations: 1
     events:
       - {t_us: 0, type: cpu.boot, subsystem: tb, attrs: {rv.has_operands: 1, rv.bypass_window: 2}}
-      - {t_us: 1, type: cpu.retire, subsystem: core, attrs: {rv.pc: 8, rv.ref_pc: 8, rv.insn: 51, rv.ref_insn: 51, rv.rs1_val: 10, rv.ref_rs1_val: 10, rv.rs2_val: 7, rv.ref_rs2_val: 20, rv.rs1_fwd: 0, rv.rs2_fwd: 1}}
-      - {t_us: 2, type: cpu.retire, subsystem: core, attrs: {rv.pc: 8, rv.ref_pc: 8, rv.insn: 51, rv.ref_insn: 51, rv.rs1_val: 3, rv.ref_rs1_val: 4, rv.rs2_val: 0, rv.ref_rs2_val: 0, rv.rs1_fwd: 0, rv.rs2_fwd: 0}}
+      - {t_us: 1, type: cpu.retire, subsystem: core, attrs: {rv.kind: alu, rv.trap: 0, rv.trapped: 0, rv.pc: 8, rv.ref_pc: 8, rv.insn: 51, rv.ref_insn: 51, rv.rs1_val: 10, rv.ref_rs1_val: 10, rv.rs2_val: 7, rv.ref_rs2_val: 20, rv.rs1_fwd: 0, rv.rs2_fwd: 1}}
+      - {t_us: 2, type: cpu.retire, subsystem: core, attrs: {rv.kind: alu, rv.trap: 0, rv.trapped: 0, rv.pc: 8, rv.ref_pc: 8, rv.insn: 51, rv.ref_insn: 51, rv.rs1_val: 3, rv.ref_rs1_val: 4, rv.rs2_val: 0, rv.ref_rs2_val: 0, rv.rs1_fwd: 0, rv.rs2_fwd: 0}}
   - name: forwarding check does not apply to a core without a bypass
     contract: rv32i.forwarded_operands
     expect: skipped
     events:
       - {t_us: 0, type: cpu.boot, subsystem: tb, attrs: {rv.has_operands: 1, rv.bypass_window: 0}}
-      - {t_us: 1, type: cpu.retire, subsystem: core, attrs: {rv.pc: 8, rv.ref_pc: 8, rv.insn: 51, rv.ref_insn: 51, rv.rs1_val: 11, rv.ref_rs1_val: 10, rv.rs2_val: 0, rv.ref_rs2_val: 0, rv.rs1_fwd: 0, rv.rs2_fwd: 0}}
+      - {t_us: 1, type: cpu.retire, subsystem: core, attrs: {rv.kind: alu, rv.trap: 0, rv.trapped: 0, rv.pc: 8, rv.ref_pc: 8, rv.insn: 51, rv.ref_insn: 51, rv.rs1_val: 11, rv.ref_rs1_val: 10, rv.rs2_val: 0, rv.ref_rs2_val: 0, rv.rs1_fwd: 0, rv.rs2_fwd: 0}}
+
+  - name: a pipeline retires one instruction per cycle plus its penalties
+    contract: rv32i.exact_timing
+    expect: pass
+    events:
+      - {t_us: 0, type: cpu.boot, subsystem: tb, attrs: {rv.exact_timing: 1, rv.wait_states: 0}}
+      - {t_us: 1, type: cpu.retire, subsystem: core, attrs: {rv.order: 0, rv.cpi: 4}}
+      - {t_us: 2, type: cpu.retire, subsystem: core, attrs: {rv.order: 1, rv.cpi: 1, rv.exp_cpi: 1}}
+      - {t_us: 3, type: cpu.retire, subsystem: core, attrs: {rv.order: 2, rv.cpi: 2, rv.exp_cpi: 2}}
+  - name: a needless stall
+    contract: rv32i.exact_timing
+    expect: fail
+    expect_violations: 1
+    events:
+      - {t_us: 0, type: cpu.boot, subsystem: tb, attrs: {rv.exact_timing: 1, rv.wait_states: 0}}
+      - {t_us: 1, type: cpu.retire, subsystem: core, attrs: {rv.order: 1, rv.cpi: 2, rv.exp_cpi: 1}}
+  - name: exact timing is not checked with slow memory
+    contract: rv32i.exact_timing
+    expect: skipped
+    events:
+      - {t_us: 0, type: cpu.boot, subsystem: tb, attrs: {rv.exact_timing: 1, rv.wait_states: 3}}
+      - {t_us: 1, type: cpu.retire, subsystem: core, attrs: {rv.order: 1, rv.cpi: 4, rv.exp_cpi: 1}}
 
   - name: the instruction after a taken branch is its target
     contract: rv32i.redirect_followed
@@ -317,23 +364,81 @@ cases:
       - {t_us: 1, type: cpu.retire, subsystem: core, attrs: {rv.kind: branch, rv.trap: 0, rv.pc: 0, rv.next_pc: 32}}
       - {t_us: 2, type: cpu.retire, subsystem: core, attrs: {rv.kind: alu, rv.trap: 0, rv.pc: 4, rv.next_pc: 8}}
 
+  - name: a trapping instruction without effects, and an ordinary one with
+    contract: rv32i.trap_has_no_effect
+    expect: pass
+    events:
+      - {t_us: 1, type: cpu.retire, subsystem: core, attrs: {rv.trapped: 0, rv.trap_allowed: 0, rv.rd: 5, rv.mem_wmask: 0}}
+      - {t_us: 2, type: cpu.retire, subsystem: core, attrs: {rv.trapped: 1, rv.trap_allowed: 0, rv.rd: 0, rv.mem_wmask: 0}}
+  - name: an effect the core's profile declares
+    contract: rv32i.trap_has_no_effect
+    expect: pass
+    events:
+      - {t_us: 1, type: cpu.retire, subsystem: core, attrs: {rv.trapped: 1, rv.trap_allowed: 1, rv.rd: 1, rv.mem_wmask: 0}}
+  - name: a trapping instruction writes a register, another writes memory
+    contract: rv32i.trap_has_no_effect
+    expect: fail
+    expect_violations: 2
+    events:
+      - {t_us: 1, type: cpu.retire, subsystem: core, attrs: {rv.trapped: 1, rv.trap_allowed: 0, rv.rd: 5, rv.mem_wmask: 0}}
+      - {t_us: 2, type: cpu.retire, subsystem: core, attrs: {rv.trapped: 1, rv.trap_allowed: 0, rv.rd: 0, rv.mem_wmask: 15}}
+
+  - name: every output arrived before the halt
+    contract: rv32i.output_complete
+    expect: pass
+    events:
+      - {t_us: 1, type: cpu.halt, subsystem: tb, attrs: {rv.outputs: 3, rv.ref_outputs: 3}}
+  - name: the last output never arrived
+    contract: rv32i.output_complete
+    expect: fail
+    expect_violations: 1
+    events:
+      - {t_us: 1, type: cpu.halt, subsystem: tb, attrs: {rv.outputs: 2, rv.ref_outputs: 3}}
+
+  - name: a run without bus protocol violations
+    contract: rv32i.bus_protocol
+    expect: pass
+    events:
+      - {t_us: 0, type: cpu.boot, subsystem: tb, attrs: {rv.checks_bus: 1}}
+      - {t_us: 1, type: cpu.halt, subsystem: tb}
+  - name: a request withdrawn before it was answered
+    contract: rv32i.bus_protocol
+    expect: fail
+    expect_violations: 1
+    events:
+      - {t_us: 0, type: cpu.boot, subsystem: tb, attrs: {rv.checks_bus: 1}}
+      - {t_us: 1, type: cpu.bus_protocol, subsystem: lsu, attrs: {rv.rule: 2}}
+      - {t_us: 2, type: cpu.halt, subsystem: tb}
+  - name: a testbench without a bus to check
+    contract: rv32i.bus_protocol
+    expect: skipped
+    events:
+      - {t_us: 0, type: cpu.boot, subsystem: tb, attrs: {rv.checks_bus: 0}}
+      - {t_us: 1, type: cpu.halt, subsystem: tb}
+  - name: the CPI budget does not apply when the experiment declares slow memory
+    contract: rv32i.cpi_budget
+    expect: skipped
+    events:
+      - {t_us: 0, type: cpu.boot, subsystem: tb, attrs: {rv.timed: 1, rv.has_operands: 1, rv.memory_latency: 3}}
+      - {t_us: 1, type: cpu.retire, subsystem: core, attrs: {rv.op: add, rv.cpi: 20}}
+
   - name: operand check does not apply to a trace without operand values
     contract: rv32i.lockstep_operands
     expect: skipped
     events:
       - {t_us: 0, type: cpu.boot, subsystem: tb, attrs: {rv.timed: 0, rv.has_operands: 0}}
-      - {t_us: 1, type: cpu.retire, subsystem: core, attrs: {rv.rd: 5, rv.ref_rd: 5}}
+      - {t_us: 1, type: cpu.retire, subsystem: core, attrs: {rv.kind: alu, rv.trap: 0, rv.trapped: 0, rv.rd: 5, rv.ref_rd: 5}}
   - name: CPI budget does not apply to a trace without cycle counts
     contract: rv32i.cpi_budget
     expect: skipped
     events:
-      - {t_us: 0, type: cpu.boot, subsystem: tb, attrs: {rv.timed: 0, rv.has_operands: 0}}
+      - {t_us: 0, type: cpu.boot, subsystem: tb, attrs: {rv.memory_latency: 0, rv.timed: 0, rv.has_operands: 0}}
       - {t_us: 1, type: cpu.retire, subsystem: core, attrs: {rv.pc: 0}}
   - name: slow shifts do not count against the CPI budget
     contract: rv32i.cpi_budget
     expect: pass
     events:
-      - {t_us: 0, type: cpu.boot, subsystem: tb, attrs: {rv.timed: 1, rv.has_operands: 1}}
+      - {t_us: 0, type: cpu.boot, subsystem: tb, attrs: {rv.memory_latency: 0, rv.timed: 1, rv.has_operands: 1}}
       - {t_us: 1, type: cpu.retire, subsystem: core, attrs: {rv.op: slli, rv.cpi: 30}}
       - {t_us: 2, type: cpu.retire, subsystem: core, attrs: {rv.op: add, rv.cpi: 4}}
       - {t_us: 3, type: cpu.retire, subsystem: core, attrs: {rv.op: add, rv.cpi: 4}}

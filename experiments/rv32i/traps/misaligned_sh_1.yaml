@@ -1,0 +1,12 @@
+# yaml-language-server: $schema=../../../schemas/experiment.schema.json
+schema_version: 1
+name: rv32i-trap-misaligned-sh-1
+description: >
+  Ends in `sh x6, 1(x5)`, which must trap: the reference model stops there, and the
+  code after it must have no effect. All contracts that apply must pass.
+adapter: rv32i
+seed: 1
+timeout_s: 60
+parameters:
+  program: trap_misaligned_sh_1
+  max_cycles: 2000

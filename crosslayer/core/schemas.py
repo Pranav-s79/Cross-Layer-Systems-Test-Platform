@@ -275,6 +275,8 @@ def mutation_schema() -> dict[str, Any]:
             "operators": {"type": ["array", "null"], "items": {"type": "string"}, "minItems": 1},
             "diagnose": {"type": "boolean", "description": "Run guided follow-ups on every localized kill"},
             "equivalent": {"type": ["array", "null"], "items": equivalent},
+            "challenge": {"type": ["array", "null"], "items": item,
+                          "description": "More experiments, run only against reviewed equivalents (faults allowed)"},
         },
     })
 

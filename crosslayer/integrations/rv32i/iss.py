@@ -62,7 +62,7 @@ def lanes(wmask: int) -> int:
 class Decoded:
     mnemonic: str
     kind: str
-    """alu, upper, load, store, branch, jal, jalr, system, or illegal."""
+    """alu, upper, load, store, branch, jal, jalr, fence, system, or illegal."""
     rd: int
     rs1: int
     rs2: int
@@ -80,9 +80,10 @@ _BRANCHES = {0: "beq", 1: "bne", 4: "blt", 5: "bge", 6: "bltu", 7: "bgeu"}
 _SHIFTS_I = ("slli", "srli", "srai")
 MNEMONICS = (
     *_R.values(), *_I.values(), *_SHIFTS_I, *_LOADS.values(), *_STORES.values(), *_BRANCHES.values(),
-    "lui", "auipc", "jal", "jalr", "ecall", "ebreak",
+    "lui", "auipc", "jal", "jalr", "ecall", "ebreak", "fence",
 )
-"""Every RV32I mnemonic the model executes (FENCE is not modeled)."""
+"""Every RV32I mnemonic. FENCE orders memory accesses, which one in-order hart
+without caches already does, so it retires without any effect."""
 BRANCH_MNEMONICS = tuple(_BRANCHES.values())
 ACCESS_BYTES = {"lb": 1, "lbu": 1, "lh": 2, "lhu": 2, "lw": 4, "sb": 1, "sh": 2, "sw": 4}
 
@@ -123,6 +124,8 @@ def decode(insn: int) -> Decoded:
         return Decoded("jal", "jal", rd, 0, 0, imm, False, False)
     if opcode == 0x67 and f3 == 0:
         return Decoded("jalr", "jalr", rd, rs1, 0, imm_i, True, False)
+    if opcode == 0x0F and f3 == 0:
+        return Decoded("fence", "fence", 0, 0, 0, 0, False, False)
     if insn == EBREAK:
         return Decoded("ebreak", "system", 0, 0, 0, 0, False, False)
     if insn == 0x0000_0073:
@@ -247,10 +250,7 @@ class Model:
         ahead = self._slots[-1]
         if ahead is None or not ahead.load or "no_load_use_stall" in self.faults:
             return
-        opcode = insn & 0x7F
-        reads_rs1 = opcode not in (0x6F, 0x17, 0x37)  # every opcode but JAL, AUIPC, LUI
-        reads_rs2 = opcode in (0x33, 0x63, 0x23)  # register ALU ops, branches, stores
-        if (reads_rs1 and (insn >> 15) & 0x1F == ahead.rd_field) or (reads_rs2 and (insn >> 20) & 0x1F == ahead.rd_field):
+        if reads_result_of(insn, ahead.rd_field << 7):
             self._slots.append(None)
 
     def _read(self, r: int) -> int:
@@ -333,10 +333,14 @@ class Model:
                 mem_wmask = ((1 << size) - 1) << (shift // 8)
                 mem_wdata = ((b & ((1 << (8 * size)) - 1)) << shift) & lanes(mem_wmask)
                 self._write_word(mem_addr, mem_wdata, mem_wmask)
+        elif d.kind == "fence":
+            pass
         elif d.kind == "system":
             trap = d.mnemonic
         else:
             trap = "illegal"
+        if trap is None and next_pc & 3:  # reported on the jump or branch itself, not on its target
+            trap = "misaligned"
 
         if trap is not None:
             record = Retire(order, pc, insn, d.mnemonic, d.kind, 0, 0, 0, 0, 0, 0, pc, 0, 0, 0, True)
@@ -446,7 +450,7 @@ def local_effects(insn: int, pc: int, a: int, b: int) -> Effects | None:
         value = (d.imm if d.mnemonic == "lui" else pc + d.imm) & MASK32
     elif d.kind in ("jal", "jalr"):
         value = (pc + 4) & MASK32
-    elif d.kind == "branch":
+    elif d.kind in ("branch", "fence"):
         value = 0
     elif d.kind in ("load", "store"):
         addr = (a + d.imm) & MASK32
@@ -461,6 +465,21 @@ def local_effects(insn: int, pc: int, a: int, b: int) -> Effects | None:
     else:
         return None
     return Effects(rd, value if rd else 0, next_pc, 0, 0, 0)
+
+
+def redirects(insn: int, a: int, b: int) -> bool:
+    """Does this instruction change the fetch address, given its operands? (A
+    taken branch to the next instruction still does.)"""
+    d = decode(insn)
+    return d.kind in ("jal", "jalr") or d.kind == "branch" and _CLEAN._taken(d.mnemonic, a, b)
+
+
+def reads_result_of(insn: int, load: int) -> bool:
+    """Does ``insn`` name the register ``load`` writes as a source? By field, x0
+    included, as a pipeline's interlock compares them."""
+    rd, opcode = (load >> 7) & 0x1F, insn & 0x7F
+    return (opcode not in (0x6F, 0x17, 0x37) and (insn >> 15) & 0x1F == rd
+            or opcode in (0x33, 0x63, 0x23) and (insn >> 20) & 0x1F == rd)
 
 
 def with_inferred_next_pc(retires: Sequence[Retire]) -> list[Retire]:

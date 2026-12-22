@@ -26,7 +26,7 @@ def localized(*ranked, status="confident"):
 
 
 def example():
-    """One mutant of every status: 4 valid of 8, 2 of them detected, 1 reviewed equivalent."""
+    """One mutant of every status: 5 valid of 8, 2 of them detected, 1 reviewed equivalent."""
     return {
         "schema_version": 1, "method": "mutation-campaign-v1", "campaign": "demo", "description": "Small demo.",
         "adapter": "rv32i", "system": "picorv32", "source": "experiments/demo.yaml", "seed": 7,
@@ -49,10 +49,10 @@ def example():
         "summary": {
             "counts": {"killed": 1, "timeout": 1, "survived": 1, "inconclusive": 1, "stillborn": 1, "identical": 1,
                        "equivalent": 1, "error": 1},
-            "valid": 4, "detected": 2, "score": 0.5, "score_unreviewed": 0.4,
-            "by_operator": {"relop": {"valid": 3, "detected": 2, "score": 0.6667},
+            "valid": 5, "detected": 2, "score": 0.4, "score_unreviewed": 0.3333,
+            "by_operator": {"relop": {"valid": 4, "detected": 2, "score": 0.5},
                             "const": {"valid": 1, "detected": 0, "score": 0.0}},
-            "by_subsystem": {"alu": {"valid": 2, "detected": 1, "score": 0.5},
+            "by_subsystem": {"alu": {"valid": 3, "detected": 1, "score": 0.3333},
                              "decode": {"valid": 2, "detected": 1, "score": 0.5}},
             "by_battery": {"smoke": 1, "deep": 1},
             "contracts": {"alu.result": {"detects": 1, "only": 0}, "bus.ready": {"detects": 0, "only": 0},
@@ -157,9 +157,9 @@ class Page(HTMLParser):
 @pytest.mark.parametrize("render", [render_markdown, lambda r: "".join(Page(render_html(r)).text)])
 def test_headline_shows_both_scores_with_denominators_and_every_exclusion(render):
     text = render(example())
-    for part in ("Mutation score 50.0% (2/4)", "Unreviewed score 40.0% (2/5)", "8 of 20 selected and run (seed 7)",
-                 "Excluded from the score: 4 of 8 run", "1 equivalent (reviewed: no test can detect it)",
-                 "1 identical (built to the same artifact as the original)", "1 stillborn (did not build)",
+    for part in ("Mutation score 40.0% (2/5)", "Unreviewed score 33.3% (2/6)", "8 of 20 selected and run (seed 7)",
+                 "Excluded from the score: 3 of 8 run", "1 equivalent (reviewed: no test can detect it)",
+                 "1 identical (built to the same artifact as the original)", "1 stillborn (the compiler rejected it)",
                  "1 error (the harness failed)", "not the 12 that were not run", "picorv32", "rv32i", "Small demo."):
         assert part in text
 
@@ -191,7 +191,7 @@ def test_sections_come_in_order_with_survivors_before_scores():
     headings = re.findall(r"^#+ (.*)$", render_markdown(example()), re.M)
     assert headings == ["Mutation campaign `demo`", "Survivors", "Inconclusive mutants", "Error mutants", "Scores",
                         "By subsystem", "By operator", "By battery experiment", "Contract effectiveness",
-                        "Localization on held-out faults", "Diagnosis", "Confusion table", "Excluded mutants"]
+                        "Localization on generated faults", "Diagnosis", "Confusion table", "Excluded mutants"]
     tags = Page(render_html(example())).tags
     ids = [a["id"] for tag, a in tags if tag == "h2"]
     assert ids == ["survivors", "inconclusive", "errors", "scores", "contracts", "localization", "excluded", "mutants"]
@@ -344,7 +344,7 @@ def test_excluded_mutants_list_reasons_counts_and_stillborn_ids():
     assert [(row[0], row[-1]) for row in rows[1:]] == [("`q1`", "the upper bit is always zero here"),
                                                        ("`q2`", "(none recorded)")]
     assert "- Identical: 1 (built to the same artifact as the original, so proven equivalent)\n" in md
-    assert "- Stillborn: 2 (did not build): `b2`, `b1`\n" in md
+    assert "- Stillborn: 2 (the compiler rejected it): `b2`, `b1`\n" in md
 
 
 # -- escaping ----------------------------------------------------------------
@@ -468,3 +468,16 @@ def test_reports_are_deterministic_and_leave_their_input_alone(build):
     shuffled = {**copy.deepcopy(r), "mutants": list(reversed(copy.deepcopy(r["mutants"])))}
     assert (render_markdown(shuffled), render_html(shuffled)) == (md, page)
     Page(page)
+
+
+def test_a_review_that_did_not_hold_is_called_out_under_the_headline():
+    r = example()
+    r["conflicts"] = ["q1 was reviewed as equivalent but behaves differently in <slow>"]
+    for text in (render_markdown(r), render_html(r)):
+        assert text.index("This campaign failed") < text.index("Survivors")
+    assert "behaves differently in &lt;slow&gt;" in render_html(r)
+    assert "This campaign failed" not in render_markdown(example())
+
+
+def test_a_harness_error_is_listed_as_not_detected():
+    assert "1 inconclusive, 1 error (the harness failed)" in render_markdown(example())
