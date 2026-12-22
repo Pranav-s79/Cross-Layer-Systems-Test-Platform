@@ -60,7 +60,7 @@ def test_run_exit_code_per_threshold(tmp_path, capsys, fault, threshold, code):
 def test_unknown_severity_names_valid_ones(capsys):
     with pytest.raises(SystemExit) as exc:
         main(["run", str(REF / "baseline.yaml"), "--fail-on", "fatal"])
-    assert exc.value.code == 2
+    assert exc.value.code == 4
     assert "critical, major, minor" in capsys.readouterr().err
 
 

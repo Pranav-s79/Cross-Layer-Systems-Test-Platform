@@ -195,7 +195,7 @@ def test_suite_command_and_file_kinds(tmp_path, capsys):
 def test_suite_jobs_must_be_a_positive_integer_or_auto(value, capsys):
     with pytest.raises(SystemExit) as info:
         main(["suite", str(EXPERIMENTS / "suite.yaml"), "--jobs", value])
-    assert info.value.code == 2
+    assert info.value.code == 4
     assert "positive integer or 'auto'" in capsys.readouterr().err
 
 
@@ -220,7 +220,7 @@ def test_suite_only_unknown_id_is_a_config_error(tmp_path, capsys):
 def test_suite_only_rejects_an_empty_name(capsys):
     with pytest.raises(SystemExit) as info:
         main(["suite", str(EXPERIMENTS / "suite.yaml"), "--only", "baseline,"])
-    assert info.value.code == 2
+    assert info.value.code == 4
 
 
 def test_diff_contracts_command(tmp_path, capsys):
@@ -749,7 +749,7 @@ def test_suite_since_ref_errors_are_config_errors(tmp_path, capsys):
 def test_suite_retries_rejects_bad_values_naming_the_range(value, capsys):
     with pytest.raises(SystemExit) as exc:
         main(["suite", str(EXPERIMENTS / "suite.yaml"), "--retries", value])
-    assert exc.value.code == 2
+    assert exc.value.code == 4
     assert "expected an integer from 0 to 20" in capsys.readouterr().err
 
 

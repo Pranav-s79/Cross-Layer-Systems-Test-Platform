@@ -70,7 +70,7 @@ step-to-step relations such as `PC + 4`. → [Contract language](docs/contract-l
 - **Adapters:** any system plugs in through one interface. The core never
   imports a target (enforced by a test).
 - **Contract engine:** seven rule kinds, a sandboxed expression language, and
-  PASS / FAIL / INCONCLUSIVE verdicts with no vacuous passes.
+  PASS / FAIL / INCONCLUSIVE verdicts; missing evidence is never a PASS.
 - **Reproducible runs:** seeded experiments, hashed run bundles, replay, and
   repeatability checks.
 - **CI-ready:** JUnit output, exit codes, regression diffs, and suites with

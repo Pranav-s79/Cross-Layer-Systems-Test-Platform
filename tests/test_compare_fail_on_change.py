@@ -90,13 +90,36 @@ def test_violation_count_only_difference(bundles, tmp_path, capsys):
     twin = _copy(base, tmp_path / "twin")
 
     def add_violation(doc):
-        doc["contracts"][0]["result"]["findings"].append({"kind": "violation", "message": "synthetic"})
+        doc["contracts"][0]["result"]["stats"]["violations"] = 1
 
     _edit(twin, "contracts.json", add_violation)
     assert compare_bundles(base, twin).changed("verdict") is False
     assert compare_bundles(base, twin).changed("any") is True
     assert _compare(capsys, base, twin, "--fail-on-change")[0] == 0
     assert _compare(capsys, base, twin, "--fail-on-change=any")[0] == 1
+
+
+def test_violations_past_the_stored_findings_are_compared(bundles, tmp_path):
+    """A bundle keeps 50 findings per kind, so 60 and 600 violations store the same list."""
+    base, cand = (_copy(bundles[0], tmp_path / name) for name in ("few", "many"))
+    for bundle, total in ((base, 60), (cand, 600)):
+        def fill(doc, total=total):
+            result = doc["contracts"][0]["result"]
+            result["findings"] = [{"kind": "violation", "message": "synthetic"}] * 50
+            result["stats"]["violations"] = total
+        _edit(bundle, "contracts.json", fill)
+    assert compare_bundles(base, cand).changed("any") is True
+
+
+def test_bundles_without_a_violation_count_use_their_findings(bundles, tmp_path):
+    base, twin = bundles[0], _copy(bundles[0], tmp_path / "twin")
+
+    def fill(doc):
+        result = doc["contracts"][0]["result"]
+        result["stats"].pop("violations", None)
+        result["findings"] = [{"kind": "violation", "message": "synthetic"}]
+    _edit(twin, "contracts.json", fill)
+    assert compare_bundles(base, twin).changed("any") is True
 
 
 def test_contract_present_on_one_side_only_is_a_verdict_change(bundles, tmp_path, capsys):
@@ -124,7 +147,7 @@ def test_unknown_mode_is_rejected_at_parse_time(bundles, capsys):
     base, faulted = bundles
     with pytest.raises(SystemExit) as exc:
         main(["compare", str(base), str(faulted), "--fail-on-change=sometimes"])
-    assert exc.value.code == 2
+    assert exc.value.code == 4
     assert "verdict" in capsys.readouterr().err
 
 

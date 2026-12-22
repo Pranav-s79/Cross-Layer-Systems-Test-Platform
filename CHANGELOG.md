@@ -17,6 +17,10 @@ All notable changes are recorded here, in the
 - `crosslayer dashboard` lists every experiment with its latest verdict and its last runs, failing ones first; `--json` gains `series`.
 - The mutation score is no longer rounded before it is printed or compared with `--min-score`: 283 of 284 printed as 99.7% in the terminal and 99.6% in the report.
 - The mutation report no longer says that mutants the harness failed on are outside the score; they count as not detected.
+- Fix the exit code of a mistyped option or command: 4 (config error), not argparse's 2, which means INCONCLUSIVE here. **CI that tested for 2 on a usage error must test for 4.**
+- Fix `crosslayer contracts unused` listing healthy "this never happens" contracts: a `count` that allows zero is now listed only when it names no `evidence` or that evidence is missing.
+- Fix `crosslayer compare` counting only the 50 violations a bundle stores per contract; it now compares the number the rule counted.
+- Fix `crosslayer lint` suggesting `on_fail: fail`; the valid value is `fail_run`.
 - Add `crosslayer test-contracts --junit PATH`: one JUnit file with a test case per contract test (`contract_id::name`, owner and severity as properties); a missed expectation is a `<failure>` with the expected and actual verdict.
 - Add `crosslayer verify PATH...`: verify several bundles, zips or directories of bundles in one call with a line per bundle and a total (`--json`: `ok` and `bundles`); exit 1 on any tampered bundle, 4 on an unreadable path.
 - Add `crosslayer compare --fail-on-change[=verdict|any]`: exit 1 when the candidate differs from the baseline (a contract verdict, or with `any` also the run verdict, a violation count, or the event fingerprint); `--json` gains `changed`.

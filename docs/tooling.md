@@ -65,7 +65,7 @@ and a `suggestion` field in `--json` (files are never edited):
 | Code | Suggestion |
 |---|---|
 | CL001 | the declared subsystem the name is closest to |
-| CL002 | set `on_fail: fail`, or lower `severity` |
+| CL002 | set `on_fail: fail_run`, or lower `severity` |
 | CL006 | add `within_ms`, or an `evidence` selector for an end-of-run event |
 | CL008 | remove the state from `final`, or add a transition into it |
 | CL010 | the catalog event type a misspelled pattern is closest to |
@@ -380,7 +380,7 @@ crosslayer run experiments/reference/baseline.yaml --set packets=800 --dry-run
 sets the exit code from failing contracts at or above that severity only.
 A FAIL whose failing contracts are all lower prints `verdict FAIL` as usual
 plus a `fail-on` line, and exits 0. ERROR and INCONCLUSIVE are unchanged, as
-are the bundle, report and manifest. An unknown severity exits 2 (argument error).
+are the bundle, report and manifest. An unknown severity exits 4, like every wrong argument.
 
 ```
 crosslayer run experiments/reference/fault_reorder.yaml --fail-on critical   # exit 0: only a major contract fails
@@ -388,12 +388,13 @@ crosslayer run experiments/reference/fault_reorder.yaml --fail-on critical   # e
 
 ## Unused contracts
 
-A contract whose selectors match no event passes without checking anything. After
-a run, gate on it:
+A contract whose selectors match no event checks nothing. Most rules then say
+INCONCLUSIVE; a `count` that allows zero passes, which is right only if its
+`evidence` shows that the event would have been seen. After a run, gate on both:
 
 ```bash
 crosslayer run experiment.yaml --out runs
-crosslayer contracts unused runs/<bundle> contracts.yaml   # exit 1 lists the vacuous ones
+crosslayer contracts unused runs/<bundle> contracts.yaml   # exit 1 lists the ones with nothing to check
 ```
 
 Pass the same contract files the experiment uses. Details:
