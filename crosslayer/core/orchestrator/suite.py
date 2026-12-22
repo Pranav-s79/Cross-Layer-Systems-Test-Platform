@@ -41,6 +41,11 @@ sweep means every seed of it, except between two sweeps over the same seeds,
 where seed ``n`` depends only on seed ``n``. Runs whose normalization stats
 carry ``coverage`` bins (``{group: {bin: hits}}``) are summed per sweep, and
 the suite report lists bins no seed hit.
+
+``resources: {bench: 1}`` says what an entry occupies while it runs. Entries
+that use the same resource never overlap beyond what the largest of them needs
+under ``-j``, stay on one shard under ``--shard``, and take turns between
+workers of a job queue, which also match ``labels`` (``core/jobs``).
 """
 
 from __future__ import annotations
@@ -62,15 +67,17 @@ from crosslayer.core.contracts.waivers import Waiver, WaiverUse, judge, waiver_m
 from crosslayer.core.errors import ConfigError
 from crosslayer.core.orchestrator.experiment import ExperimentConfig, load_experiment
 from crosslayer.core.orchestrator.runner import ExperimentRunner
+from crosslayer.core.orchestrator.shard import Shard, assign, digest, load_durations
 from crosslayer.core.verdict import Verdict
 
 SCHEMA_VERSION = 1
 _ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
 _DOC_KEYS = {"schema_version", "name", "description", "experiments"}
-_ENTRY_KEYS = {"id", "path", "expect", "expect_contracts", "depends_on", "seeds"}
+_ENTRY_KEYS = {"id", "path", "expect", "expect_contracts", "depends_on", "seeds", "resources", "labels"}
 MAX_SEEDS = 1000
 FAIL_FAST = "fail-fast"
 NOT_SELECTED = "not selected"
+OTHER_SHARD = "other shard"
 SATISFIED = ("met", "flaky")
 """Statuses that satisfy the expectation, and so do not block what depends on them."""
 STATUSES = ("met", "flaky", "unmet", "blocked", "skipped")
@@ -87,6 +94,10 @@ class SuiteEntry:
     """The declared id when this entry is one seed of a sweep."""
     expect_contracts: tuple[str, ...] = ()
     """Contracts that must FAIL for an ``expect: fail`` entry to be met."""
+    resources: Mapping[str, int] = field(default_factory=dict)
+    """Named things it occupies while it runs, and how many of each."""
+    labels: tuple[str, ...] = ()
+    """What a queue worker must offer to run it."""
 
 
 @dataclass(frozen=True)
@@ -172,6 +183,8 @@ class SuiteEntryResult:
             "adapter": self.entry.experiment.adapter,
             "expect": str(self.entry.expect),
             "expect_contracts": list(self.entry.expect_contracts),
+            "resources": dict(self.entry.resources),
+            "labels": list(self.entry.labels),
             "verdict": str(self.verdict) if self.verdict else None,
             "status": self.status,
             "run_id": self.run_id,
@@ -180,6 +193,7 @@ class SuiteEntryResult:
             "blocked_by": self.blocked_by,
             "skip_reason": self.skip_reason,
             "note": self.note,
+            "seconds": round(self.seconds, 3),
             "attempts": [a.to_dict() for a in self.attempts],
         }
 
@@ -202,12 +216,15 @@ class SuiteResult:
     """The git ref the selection was computed against (``--since-ref``)."""
     waivers: list[tuple[Waiver, str]] = field(default_factory=list)
     """Every waiver given, with what became of it (``waiver_state``)."""
+    shard: dict[str, Any] | None = None
+    """Which part of the suite this is (``index``, ``count``) and what ``crosslayer merge``
+    compares: digests of the ``inputs`` and of the ``assignment``, and the wall-clock ``seconds``."""
 
     @property
     def passed(self) -> bool:
-        """Every selected experiment met its expectation, possibly on a retry (unselected ones do
-        not count), and no waiver has expired."""
-        return (all(r.status in SATISFIED or r.skip_reason == NOT_SELECTED for r in self.results)
+        """Every selected experiment met its expectation, possibly on a retry (unselected ones and
+        those of other shards do not count), and no waiver has expired."""
+        return (all(r.status in SATISFIED or r.skip_reason in (NOT_SELECTED, OTHER_SHARD) for r in self.results)
                 and not any(state == "expired" for _, state in self.waivers))
 
 
@@ -314,8 +331,12 @@ def load_suite(path: Path) -> Suite:
         if named and expect is not Verdict.FAIL:
             raise ConfigError("only an entry with 'expect: fail' has contracts that must fail",
                               location=f"{where}.expect_contracts")
+        labels = raw.get("labels", [])
+        if not isinstance(labels, list) or not all(isinstance(x, str) and _ID_RE.match(x) for x in labels):
+            raise ConfigError("must be a list of names (lowercase letters, digits, '_' or '-')", location=f"{where}.labels")
         declared.append((SuiteEntry(entry_id, load_experiment(path.parent / raw["path"]), expect, tuple(depends),
-                                    expect_contracts=tuple(named)), seeds))
+                                    expect_contracts=tuple(named), labels=tuple(labels),
+                                    resources=parse_resources(raw.get("resources", {}), f"{where}.resources")), seeds))
 
     ids = [e.id for e, _ in declared]
     duplicates = sorted({i for i in ids if ids.count(i) > 1})
@@ -332,6 +353,18 @@ def load_suite(path: Path) -> Suite:
     suite = Suite(name.strip(), tuple(entries), str(doc.get("description") or "").strip(), path)
     execution_order(suite.entries)  # reject cycles at load time
     return suite
+
+
+def parse_resources(raw: Any, where: str) -> dict[str, int]:
+    """``{name: how many}``, each a positive integer."""
+    if not isinstance(raw, Mapping):
+        raise ConfigError("must be a mapping such as {bench: 1}", location=where)
+    for name, amount in raw.items():
+        if not isinstance(name, str) or not _ID_RE.match(name):
+            raise ConfigError(f"resource name {name!r} must be lowercase letters, digits, '_' or '-'", location=where)
+        if isinstance(amount, bool) or not isinstance(amount, int) or not 1 <= amount <= 1_000_000:
+            raise ConfigError("must be a positive integer", location=f"{where}.{name}")
+    return dict(raw)
 
 
 def _parse_seeds(raw: Any, where: str) -> tuple[int, ...]:
@@ -418,6 +451,28 @@ def dependency_closure(suite: Suite, ids: Iterable[str]) -> set[str]:
                 chosen.add(dep)
                 stack.append(dep)
     return chosen
+
+
+def split_suite(suite: Suite, selected: Collection[str] | None, count: int,
+                durations: Path | None = None) -> dict[str, int]:
+    """Selected entry id -> the shard that runs it.
+
+    Entries that name the same resource stay together, because shards cannot
+    see each other and would otherwise use one bench at the same time.
+    Dependencies may cross shards: each shard runs its own entries as if those
+    elsewhere had met their expectation, and the merge applies what really happened.
+    """
+    entries = [e for e in execution_order(suite.entries) if selected is None or e.id in selected]
+    seconds = load_durations(durations, {e.id for e in entries}, {
+        e.id: (e.experiment.name, e.experiment.seed) for e in entries}) if durations else {}
+    units: list[tuple[set[str], list[str]]] = []  # (resource names, ids)
+    for e in entries:
+        names, ids = set(e.resources), [e.id]
+        for unit in [u for u in units if u[0] & names]:
+            units.remove(unit)
+            names, ids = names | unit[0], unit[1] + ids
+        units.append((names, ids))
+    return assign([ids for _, ids in units], seconds, count)
 
 
 def plan_entries(suite: Suite, selected: Collection[str] | None = None) -> list[dict[str, Any]]:
@@ -527,7 +582,8 @@ def settle(entry: SuiteEntry, done: Mapping[str, SuiteEntryResult], attempts: Se
     """
     if skip_reason is not None:
         return SuiteEntryResult(entry, "skipped", skip_reason=skip_reason)
-    blockers = [d for d in entry.depends_on if d not in done or done[d].status not in SATISFIED]
+    blockers = [d for d in entry.depends_on if d not in done
+                or (done[d].status not in SATISFIED and done[d].skip_reason != OTHER_SHARD)]
     if blockers:
         return SuiteEntryResult(entry, "blocked", blocked_by=blockers)
     if not attempts:
@@ -546,6 +602,24 @@ def settle(entry: SuiteEntry, done: Mapping[str, SuiteEntryResult], attempts: Se
     status = "unmet" if not met else "met" if len(attempts) == 1 else "flaky"
     return SuiteEntryResult(entry, status, last.verdict, last.run_id, last.bundle_dir,
                             coverage=_coverage_of(last.bundle_dir), attempts=list(attempts), note=note)
+
+
+def claim_dir(root: Path, base: str) -> Path:
+    """A new directory ``base`` (or ``base-1``, ...) under ``root``. Creating it is the
+    claim, so commands started in the same second, such as two shards, never share one."""
+    n = 0
+    while True:
+        try:
+            candidate = root / (f"{base}-{n}" if n else base)
+            candidate.mkdir(parents=True)
+            return candidate
+        except FileExistsError:
+            n += 1
+
+
+def suite_dir(root: Path, name: str, now: datetime, shard: Mapping[str, Any] | None = None) -> Path:
+    part = f"-shard{shard['index']}of{shard['count']}" if shard and shard["count"] > 1 else ""
+    return claim_dir(root, f"suite-{_slug(name)}-{now:%Y%m%dT%H%M%SZ}{part}")
 
 
 class SuiteRunner:
@@ -578,15 +652,6 @@ class SuiteRunner:
         self.waivers = tuple(waivers)
         self.policy = Policy(fail_on, retries, tuple(w for w in self.waivers if not w.expired(today)))
 
-    def _suite_dir(self, suite: Suite) -> Path:
-        base = f"suite-{_slug(suite.name)}-{self._clock():%Y%m%dT%H%M%SZ}"
-        candidate, n = self.output_root / base, 1
-        while candidate.exists():
-            candidate = self.output_root / f"{base}-{n}"
-            n += 1
-        candidate.mkdir(parents=True)
-        return candidate
-
     def run(
         self,
         suite: Suite,
@@ -595,10 +660,13 @@ class SuiteRunner:
         fail_fast: bool = False,
         only: Iterable[str] | None = None,
         since: ChangeSelection | None = None,
+        shard: Shard | None = None,
+        durations: Path | None = None,
     ) -> SuiteResult:
         """``only`` runs the named experiments and what they depend on (see
         ``select_entries``); ``since`` runs the ones a git change affects; the
-        rest are reported as skipped. The two exclude each other."""
+        rest are reported as skipped. The two exclude each other. ``shard`` runs
+        one part of that selection (``split_suite``), balanced by ``durations``."""
         if only is not None and since is not None:
             raise ConfigError("'only' and a change selection cannot be combined")
         only_names = tuple(only) if only is not None else None
@@ -608,45 +676,44 @@ class SuiteRunner:
         # Validate every experiment that will run (adapter, faults, contracts) before
         # running any of them, so a mistake in the last entry cannot leave a half-run suite.
         planner = self._runner_factory(self.output_root)
-        for entry in suite.entries:
-            if selected is not None and entry.id not in selected:
-                continue
-            try:
-                plan = planner.plan(entry.experiment)
-                unknown = sorted(set(entry.expect_contracts) - {c.id for c in plan.contracts})
-                if unknown:
-                    raise ConfigError(f"expect_contracts names contracts it does not evaluate: {unknown}")
-            except ConfigError as exc:
-                raise ConfigError(f"experiment '{entry.id}': {exc}") from exc
+        inputs = check_entries(planner, suite, selected, hashed=shard is not None)
+        record: dict[str, Any] | None = None
+        mine: set[str] | None = None
+        if shard is not None:
+            assignment = split_suite(suite, selected, shard.count, durations)
+            mine = {i for i, n in assignment.items() if n == shard.index}
+            record = shard_record(shard, assignment, inputs, self.policy, self.waivers)
 
-        suite_dir = self._suite_dir(suite)
+        started = time.monotonic()
+        out = suite_dir(self.output_root, suite.name, self._clock(), record)
         order = execution_order(suite.entries)
-        if self.jobs == 1:
-            results = self._run_sequential(order, suite_dir / "runs", on_result, fail_fast, selected)
-        else:
-            results = self._run_parallel(order, suite_dir / "runs", on_result, fail_fast, selected)
-        outcome = SuiteResult(suite, suite_dir, results, only_names, since.ref if since else None)
-        outcome.waivers = _waiver_states(outcome, self.waivers, set(self.waivers) - set(self.policy.waivers),
-                                         partial=selected is not None)
-        _write_outputs(outcome)
+        run = self._run_sequential if self.jobs == 1 else self._run_parallel
+        results = run(order, out / "runs", on_result, fail_fast, selected, mine)
+        if record is not None:
+            record["seconds"] = round(time.monotonic() - started, 3)
+        outcome = SuiteResult(suite, out, results, only_names, since.ref if since else None, shard=record)
+        outcome.waivers = waiver_states(outcome, self.waivers, set(self.waivers) - set(self.policy.waivers))
+        write_outputs(outcome)
         return outcome
 
     @staticmethod
-    def _skip_reason(entry: SuiteEntry, stopped: bool, selected: set[str] | None) -> str | None:
+    def _skip_reason(entry: SuiteEntry, stopped: bool, selected: set[str] | None, mine: set[str] | None) -> str | None:
         if selected is not None and entry.id not in selected:
             return NOT_SELECTED
+        if mine is not None and entry.id not in mine:
+            return OTHER_SHARD
         return FAIL_FAST if stopped else None
 
     def _run_sequential(
         self, order: list[SuiteEntry], runs_dir: Path,
         on_result: Callable[[SuiteEntryResult], None] | None, fail_fast: bool,
-        selected: set[str] | None,
+        selected: set[str] | None, mine: set[str] | None,
     ) -> list[SuiteEntryResult]:
         runner = self._runner_factory(runs_dir)
         done: dict[str, SuiteEntryResult] = {}
         stopped = False
         for entry in order:
-            result = settle(entry, done, skip_reason=self._skip_reason(entry, stopped, selected))
+            result = settle(entry, done, skip_reason=self._skip_reason(entry, stopped, selected, mine))
             if result is None:
                 result = settle(entry, done, _run_attempts(runner, entry, self.policy))
                 assert result is not None
@@ -659,13 +726,22 @@ class SuiteRunner:
     def _run_parallel(
         self, order: list[SuiteEntry], runs_dir: Path,
         on_result: Callable[[SuiteEntryResult], None] | None, fail_fast: bool,
-        selected: set[str] | None,
+        selected: set[str] | None, mine: set[str] | None,
     ) -> list[SuiteEntryResult]:
-        """Start each entry once every dependency has finished; report in ``order``."""
+        """Start each entry once every dependency has finished and its resources are free; report in ``order``."""
         done: dict[str, SuiteEntryResult] = {}
         pending = list(order)
         running: dict[Future[list[Attempt]], SuiteEntry] = {}
         stopped = False
+        # How many benches there are is not known here, only what one entry may hold at once.
+        capacity: dict[str, int] = {}
+        for e in order:
+            for name, amount in e.resources.items():
+                capacity[name] = max(amount, capacity.get(name, 0))
+
+        def free(entry: SuiteEntry) -> bool:
+            return all(amount + sum(e.resources.get(name, 0) for e in running.values()) <= capacity[name]
+                       for name, amount in entry.resources.items())
 
         def record(result: SuiteEntryResult) -> None:
             nonlocal stopped
@@ -692,8 +768,10 @@ class SuiteRunner:
                         continue  # a dependency is still pending or running
                     if not stopped and len(running) >= self.jobs:
                         break
+                    result = settle(entry, done, skip_reason=self._skip_reason(entry, stopped, selected, mine))
+                    if result is None and not free(entry):
+                        continue
                     pending.remove(entry)
-                    result = settle(entry, done, skip_reason=self._skip_reason(entry, stopped, selected))
                     if result is not None:
                         record(result)
                     else:
@@ -708,11 +786,43 @@ class SuiteRunner:
         return [done[entry.id] for entry in order]
 
 
-def _waiver_states(outcome: SuiteResult, waivers: Sequence[Waiver], expired: Collection[Waiver], *,
-                   partial: bool) -> list[tuple[Waiver, str]]:
-    """What became of each waiver over the whole suite; ``partial`` if some experiments did not run."""
+def check_entries(planner: ExperimentRunner, suite: Suite, selected: Collection[str] | None, *,
+                  hashed: bool) -> list[Any]:
+    """Validate every selected entry without running it. With ``hashed``, also return what
+    identifies the suite wherever its files live, which includes each experiment's config hash
+    and the version of the system under test."""
+    inputs: list[Any] = [suite.name, [e.id for e in suite.entries]]
+    for entry in suite.entries:
+        if selected is not None and entry.id not in selected:
+            continue
+        try:
+            plan = planner.plan(entry.experiment)
+            unknown = sorted(set(entry.expect_contracts) - {c.id for c in plan.contracts})
+            if unknown:
+                raise ConfigError(f"expect_contracts names contracts it does not evaluate: {unknown}")
+        except ConfigError as exc:
+            raise ConfigError(f"experiment '{entry.id}': {exc}") from exc
+        if hashed:
+            system = plan.adapter.describe_for(entry.experiment.parameters, entry.experiment.base_dir)
+            inputs.append([entry.id, entry.expect, entry.expect_contracts, entry.depends_on,
+                           entry.experiment.config_hash(plan.adapter_contracts), system.adapter_version,
+                           system.system_version])
+    return inputs
+
+
+def shard_record(shard: Shard, assignment: Mapping[str, int], inputs: list[Any], policy: Policy,
+                 waivers: Sequence[Waiver]) -> dict[str, Any]:
+    """What an output says about itself so that a merge can tell whether the parts belong together."""
+    return {"index": shard.index, "count": shard.count, "assignment": digest(assignment), "inputs": digest(
+        [inputs, policy.fail_on, policy.retries, [w.to_dict() for w in waivers]])}
+
+
+def waiver_states(outcome: SuiteResult, waivers: Sequence[Waiver],
+                  expired: Collection[Waiver]) -> list[tuple[Waiver, str]]:
+    """What became of each waiver over the whole suite."""
     if not waivers:
         return []
+    partial = any(r.status == "skipped" for r in outcome.results)
     ran = [(r, r.bundle_dir) for r in outcome.results if r.bundle_dir and r.entry.expect is Verdict.PASS]
     judged = {(c["result"]["contract_id"], r.entry.experiment.name) for r, bundle in ran
               for c in json.loads((bundle / "contracts.json").read_text(encoding="utf-8"))["contracts"]}
@@ -904,7 +1014,8 @@ def render_suite_summary_md(outcome: SuiteResult, wall_seconds: float) -> str:
     return "\n".join(lines) + "\n"
 
 
-def _write_outputs(outcome: SuiteResult) -> None:
+def write_outputs(outcome: SuiteResult) -> None:
+    """``summary.json``, ``report.md`` and ``junit.xml`` of a finished suite, in its directory."""
     d = outcome.suite_dir
     sweeps = sweep_summaries(outcome.results)
     summary = {
@@ -913,6 +1024,7 @@ def _write_outputs(outcome: SuiteResult) -> None:
         "passed": outcome.passed,
         "only": list(outcome.only) if outcome.only is not None else None,
         "since_ref": outcome.since_ref,
+        "shard": outcome.shard,
         "counts": {s: sum(r.status == s for r in outcome.results) for s in STATUSES},
         "waivers": _waiver_rows(outcome),
         "experiments": [r.to_dict() for r in outcome.results],
@@ -923,6 +1035,9 @@ def _write_outputs(outcome: SuiteResult) -> None:
     lines = [f"# Suite `{outcome.suite.name}`: {'PASSED' if outcome.passed else 'FAILED'}\n"]
     if outcome.since_ref is not None:
         lines.append(f"Selected by changes since `{outcome.since_ref}`; the other experiments are skipped.\n")
+    if outcome.shard is not None and outcome.shard["count"] > 1:
+        lines.append(f"This is shard {outcome.shard['index']} of {outcome.shard['count']}, so this result covers only part "
+                     "of the suite, and dependencies on other shards are assumed met. `crosslayer merge` decides.\n")
     lines += ["| Experiment | Expected | Verdict | Status | Bundle |", "|---|---|---|---|---|"]
     for r in outcome.results:
         bundle = (f"`runs/{r.bundle_dir.name}`" if r.bundle_dir

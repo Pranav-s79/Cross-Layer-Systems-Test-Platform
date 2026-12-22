@@ -54,8 +54,9 @@ found through the `crosslayer.adapters` entry point or a `module:Class` path.
 * `compare.py`: per-contract diff of two bundles, plus a fingerprint check
   for repeatability.
 * `suite.py`: experiments in dependency order with expected verdicts.
+* `shard.py`, `merge.py`: one part of a suite or campaign, and one result from all parts.
 
-Container and distributed execution are planned (Phase 12).
+Suites and campaigns can be spread over machines: [distributed.md](distributed.md).
 
 **Contracts.** A `BoundaryContract` has an owner, a `source -> destination`
 boundary, a rule, a severity, `on_fail` (`fail_run` or `warn`), an optional

@@ -1,7 +1,7 @@
 """Command-line entry point.
 
     crosslayer run EXPERIMENT [--out DIR] [--seed N] [--fail-on SEVERITY] [--waivers FILE] [--json | --watch]
-    crosslayer suite SUITE [--out DIR] [--fail-fast] [--retries N] [--fail-on SEVERITY] [--waivers FILE] [--only ID[,ID...] | --since-ref REF] [--junit PATH] [--summary-json PATH] [--summary-md PATH] [-j N]
+    crosslayer suite SUITE [--out DIR] [--fail-fast] [--retries N] [--fail-on SEVERITY] [--waivers FILE] [--only ID[,ID...] | --since-ref REF] [--junit PATH] [--summary-json PATH] [--summary-md PATH] [--shard I/N [--durations FILE]] [-j N]
                                       experiments in dependency order, with expected verdicts
     crosslayer suite SUITE --list [--only ID[,ID...] | --since-ref REF] [--json]   print the plan, run nothing
     crosslayer replay BUNDLE [--out DIR] [--json]   re-run a bundle's configuration and compare hashes
@@ -10,8 +10,10 @@
                                       ranked fault hypotheses; --score: accuracy against fault labels
     crosslayer diagnose BUNDLE|DIR... [--budget N] [--threshold P] [--all] [--min-top1 R] [--json]
                                       run the follow-up experiments that best separate the suspects
-    crosslayer mutate CAMPAIGN [-j N] [--sample N] [--seed S] [--only ID,...] [--min-score R] [--list] [--json]
+    crosslayer mutate CAMPAIGN [-j N] [--sample N] [--seed S] [--only ID,...] [--min-score R] [--shard I/N [--durations FILE]] [--list] [--json]
                                       inject many small faults; how many does the battery catch?
+    crosslayer merge DIR... [--out DIR] [--min-score R] [--junit PATH] [--summary-json PATH] [--summary-md PATH] [--json]
+                                      one result from the outputs of every --shard; a missing one is an error
     crosslayer metrics BUNDLE | --index [DB] [--out FILE]   verdicts and numbers as Prometheus text exposition
     crosslayer compare BASELINE_BUNDLE CANDIDATE_BUNDLE [--json] [--explain] [--fail-on-change[=verdict|any]]
     crosslayer adapters [--json] [--check]
@@ -60,7 +62,7 @@ import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Sequence
+from typing import TYPE_CHECKING, Any, Callable, Sequence
 
 from crosslayer.commands import register_all
 from crosslayer.core.adapters.conformance import check_adapter_conformance
@@ -95,12 +97,16 @@ from crosslayer.core.errors import ConfigError
 from crosslayer.core.orchestrator.compare import CHANGE_MODES, compare_bundles, explain_comparison, render_comparison
 from crosslayer.core.orchestrator.experiment import ExperimentConfig, load_experiment, parse_overrides
 from crosslayer.core.orchestrator.runner import ExperimentRunner, RunResult
+from crosslayer.core.orchestrator.shard import Shard
 from crosslayer.core.orchestrator.changes import changed_files, select_changed
 from crosslayer.core.orchestrator.suite import (
     MAX_RETRIES,
+    NOT_SELECTED,
+    OTHER_SHARD,
     ChangeSelection,
     Suite,
     SuiteEntryResult,
+    SuiteResult,
     SuiteRunner,
     load_suite,
     plan_entries,
@@ -108,6 +114,7 @@ from crosslayer.core.orchestrator.suite import (
     render_suite_summary,
     render_suite_summary_md,
     select_entries,
+    split_suite,
 )
 from crosslayer.core.diagnosis.scoring import score_paths, summarize
 from crosslayer.core.results.presets import PRESETS, get_preset
@@ -133,6 +140,9 @@ from crosslayer.core.orchestrator.watch import POLL_SECONDS, WatchRun, watch
 from crosslayer.core.schemas import SCHEMAS
 from crosslayer.scaffold import create_adapter_project
 from crosslayer.core.verdict import EXIT_CODES, EXIT_CONFIG_ERROR, Verdict
+
+if TYPE_CHECKING:
+    from crosslayer.core.mutation.campaign import CampaignResult
 
 
 @dataclass(frozen=True)
@@ -980,6 +990,13 @@ def _retries(text: str) -> int:
     return retries
 
 
+def shard_arg(text: str) -> Shard:
+    try:
+        return Shard.parse(text)
+    except ConfigError as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from None
+
+
 def _id_list(text: str) -> list[str]:
     names = [part.strip() for part in text.split(",")]
     if not all(names):
@@ -999,6 +1016,9 @@ def _list_suite(suite: Suite, args: argparse.Namespace) -> int:
         selected = select_entries(suite, [n for group in args.only for n in group])
     elif args.since_ref is not None:
         selected = set(_select_changed(suite, args.since_ref).ids)
+    if args.shard is not None:
+        assignment = split_suite(suite, selected, args.shard.count, args.durations)
+        selected = {i for i, n in assignment.items() if n == args.shard.index}
     entries = plan_entries(suite, selected)
     count = sum(1 for e in entries if e["selected"])
     if args.json:
@@ -1028,29 +1048,36 @@ def _check_writable(path: Path, flag: str) -> None:
         raise ConfigError(f"{flag}: cannot write {path}: {exc.strerror or exc}") from None
 
 
+def check_report_paths(args: argparse.Namespace) -> None:
+    """Refuse an unusable ``--junit``, ``--summary-json`` or ``--summary-md`` before anything runs."""
+    if args.junit is not None and args.junit.is_dir():
+        raise ConfigError(f"--junit: {args.junit} is a directory; give a file path")
+    if args.summary_json is not None:
+        _check_writable(args.summary_json, "--summary-json")
+    if args.summary_md is not None:
+        _check_writable(args.summary_md, "--summary-md")
+
+
 def _cmd_suite(args: argparse.Namespace) -> int:
     suite = load_suite(args.suite)
     if args.since_ref is not None and args.only:
         raise ConfigError("--since-ref and --only cannot be combined")
-    if args.junit is not None and args.junit.is_dir():
-        raise ConfigError(f"--junit: {args.junit} is a directory; give a file path")
     if args.json and not args.list:
         raise ConfigError("--json is only valid with --list")
     if args.list and args.junit is not None:
         raise ConfigError("--list runs nothing, so it writes no --junit file")
-    if args.summary_json is not None:
-        if args.list:
-            raise ConfigError("--list runs nothing, so it writes no --summary-json file")
-        _check_writable(args.summary_json, "--summary-json")
-    if args.summary_md is not None:
-        if args.list:
-            raise ConfigError("--list runs nothing, so it writes no --summary-md file")
-        _check_writable(args.summary_md, "--summary-md")
+    if args.summary_json is not None and args.list:
+        raise ConfigError("--list runs nothing, so it writes no --summary-json file")
+    if args.summary_md is not None and args.list:
+        raise ConfigError("--list runs nothing, so it writes no --summary-md file")
+    check_report_paths(args)
     if args.list:
         return _list_suite(suite, args)
     print(f"suite     {suite.name} ({len(suite.entries)} experiments)")
 
     def show(r: SuiteEntryResult) -> None:
+        if r.skip_reason == OTHER_SHARD:
+            return
         verdict = r.verdict.upper() if r.verdict else "-"
         detail = f"blocked by {', '.join(r.blocked_by)}" if r.blocked_by else (r.run_id or "")
         if r.status == "flaky":
@@ -1062,6 +1089,8 @@ def _cmd_suite(args: argparse.Namespace) -> int:
         detail += "".join(f"; waived {u.waiver.contract}" for u in r.waived) + (f"; {r.note}" if r.note else "")
         print(f"  {r.status.upper():<8} {r.entry.id:<24} expect {r.entry.expect.upper():<12} got {verdict:<12} {detail}")
 
+    if args.durations is not None and args.shard is None:
+        raise ConfigError("--durations balances shards; give --shard I/N as well")
     since = None
     if args.since_ref is not None:
         since = _select_changed(suite, args.since_ref)
@@ -1070,22 +1099,35 @@ def _cmd_suite(args: argparse.Namespace) -> int:
     waivers = load_waivers(args.waivers) if args.waivers else ()
     outcome = SuiteRunner(args.out, jobs=args.jobs, fail_on=args.fail_on, retries=args.retries, waivers=waivers).run(
         suite, on_result=show, fail_fast=args.fail_fast,
-        only=[n for group in args.only for n in group] if args.only else None, since=since)
+        only=[n for group in args.only for n in group] if args.only else None, since=since,
+        shard=args.shard, durations=args.durations)
+    return report_suite(outcome, time.monotonic() - started, args)
+
+
+def report_suite(outcome: SuiteResult, seconds: float, args: argparse.Namespace, *, quiet: bool = False) -> int:
+    """Write the files asked for, print the outcome, and return the exit code (suite, merge, jobs)."""
     if args.summary_json is not None:
-        args.summary_json.write_text(render_suite_summary(outcome, time.monotonic() - started),
+        args.summary_json.write_text(render_suite_summary(outcome, seconds),
                                      encoding="utf-8", newline="\n")
     if args.summary_md is not None:
-        args.summary_md.write_text(render_suite_summary_md(outcome, time.monotonic() - started),
+        args.summary_md.write_text(render_suite_summary_md(outcome, seconds),
                                    encoding="utf-8", newline="\n")
     if args.junit is not None:
         args.junit.parent.mkdir(parents=True, exist_ok=True)
         args.junit.write_text(render_suite_junit(outcome), encoding="utf-8", newline="\n")
+    if quiet:
+        return 0 if outcome.passed else 1
     for r in outcome.results:
         for use in r.waived:
             print(f"waived    {r.entry.id}: {use.waiver.describe()}: {use.violations} violations")
     for message in waiver_messages(outcome.waivers):
         print(message)
-    print(f"result    {'PASSED' if outcome.passed else 'FAILED'}")
+    part = outcome.shard is not None and outcome.shard["count"] > 1
+    if part and outcome.shard:
+        mine = sum(r.skip_reason not in (OTHER_SHARD, NOT_SELECTED) for r in outcome.results)
+        print(f"shard     {outcome.shard['index']}/{outcome.shard['count']}: {mine} of {len(outcome.results)} experiments")
+    print(f"result    {'PASSED' if outcome.passed else 'FAILED'}"
+          + (" (this shard only; crosslayer merge decides the suite)" if part else ""))
     print(f"output    {outcome.suite_dir}")
     if args.junit is not None:
         print(f"junit     {args.junit}")
@@ -1105,9 +1147,17 @@ def _cmd_mutate(args: argparse.Namespace) -> int:
     overrides = {k: v for k, v in (("sample", args.sample), ("seed", args.seed)) if v is not None}
     campaign = replace(campaign, **overrides)
     only = {name for group in args.only or [] for name in group}
-    runner = CampaignRunner(args.out, jobs=args.jobs, only=only or None)
+    if args.durations is not None and args.shard is None:
+        raise ConfigError("--durations balances shards; give --shard I/N as well")
+    if args.shard is not None and args.min_score is not None:
+        raise ConfigError("a shard's score is not the campaign's; give --min-score to `crosslayer merge`")
+    runner = CampaignRunner(args.out, jobs=args.jobs, only=only or None, shard=args.shard, durations=args.durations)
     if args.list:
-        for m in runner.chosen(campaign, runner.population(campaign)):
+        chosen = runner.chosen(campaign, runner.population(campaign))
+        parts = runner.split(chosen, args.shard) if args.shard else {}
+        for m in chosen:
+            if args.shard and parts[m.id] != args.shard.index:
+                continue
             print(f"{m.id:<44} {m.subsystem or '-':<10} {m.description}")
         return 0
 
@@ -1121,6 +1171,11 @@ def _cmd_mutate(args: argparse.Namespace) -> int:
             print(f"  ... {sum(tally.values())} mutants: " + ", ".join(f"{n} {s}" for s, n in sorted(tally.items())))
 
     outcome = runner.run(campaign, on_result=show)
+    return report_campaign(outcome, args)
+
+
+def report_campaign(outcome: CampaignResult, args: argparse.Namespace) -> int:
+    """Print a campaign's outcome and return the exit code (mutate, merge)."""
     summary = outcome.results["summary"]
     failed = args.min_score is not None and (summary["score"] is None or summary["score"] < args.min_score)
     errors = summary["counts"]["error"]
@@ -1131,6 +1186,10 @@ def _cmd_mutate(args: argparse.Namespace) -> int:
     counts, loc, diag = summary["counts"], summary["localization"], summary["diagnosis"]
     score = "n/a" if summary["score"] is None else f"{summary['score']:.1%}"
     raw = "n/a" if summary["score_unreviewed"] is None else f"{summary['score_unreviewed']:.1%}"
+    shard = outcome.results["shard"]
+    if shard:
+        print(f"shard     {shard['index']}/{shard['count']}: {outcome.results['selected']} of {shard['selected']} selected "
+              "mutants; crosslayer merge gives the campaign's score")
     print(f"mutants   {outcome.results['selected']} of {outcome.results['population']}: "
           + ", ".join(f"{n} {s}" for s, n in counts.items() if n))
     print(f"score     {score} ({summary['detected']}/{summary['valid']} detected); "
@@ -1514,6 +1573,25 @@ def _installed_version() -> str:
         return "unknown"
 
 
+def add_report_args(parser: argparse.ArgumentParser) -> None:
+    """The report files of a suite outcome (suite, merge, jobs)."""
+    parser.add_argument("--junit", type=Path, metavar="PATH",
+                        help="also write one JUnit file for the whole suite: a test suite per experiment")
+    parser.add_argument("--summary-json", type=Path, metavar="PATH",
+                        help="also write the suite summary as JSON: per experiment (sweeps as id@seed) the "
+                             "verdict, expected verdict, status, bundle path and seconds, plus totals")
+    parser.add_argument("--summary-md", type=Path, metavar="PATH",
+                        help="also write the suite summary as a Markdown table (for CI step summaries): per "
+                             "experiment the status, verdicts, failing contract ids and top hypothesis")
+
+
+def _add_shard_args(parser: argparse.ArgumentParser, source: str) -> None:
+    parser.add_argument("--shard", type=shard_arg, metavar="I/N",
+                        help="run only part I of N, for N machines; `crosslayer merge` combines the outputs")
+    parser.add_argument("--durations", type=Path, metavar="FILE",
+                        help=f"with --shard: balance the parts by the durations in {source} (the same file for every part)")
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="crosslayer", description="Cross-stack verification platform")
     parser.add_argument("--version", action="version", version=f"crosslayer {_installed_version()}")
@@ -1563,17 +1641,11 @@ def build_parser() -> argparse.ArgumentParser:
                          help="print the plan (execution order, adapter, dependencies, expected verdict) "
                               "without running anything; with --only or --since-ref, mark what would run")
     suite_p.add_argument("--json", action="store_true", help="with --list: machine-readable output")
-    suite_p.add_argument("--junit", type=Path, metavar="PATH",
-                         help="also write one JUnit file for the whole suite: a test suite per experiment")
-    suite_p.add_argument("--summary-json", type=Path, metavar="PATH",
-                         help="also write the suite summary as JSON: per experiment (sweeps as id@seed) the "
-                              "verdict, expected verdict, status, bundle path and seconds, plus totals")
-    suite_p.add_argument("--summary-md", type=Path, metavar="PATH",
-                         help="also write the suite summary as a Markdown table (for CI step summaries): per "
-                              "experiment the status, verdicts, failing contract ids and top hypothesis")
+    add_report_args(suite_p)
     suite_p.add_argument("-j", "--jobs", type=_jobs, default=1, metavar="N",
                          help="run up to N experiments at once once their dependencies are done; "
                               "'auto' uses every CPU (default: 1)")
+    _add_shard_args(suite_p, "a run index, or an earlier summary.json or --summary-json file")
     suite_p.set_defaults(func=_cmd_suite)
 
     mutate = sub.add_parser("mutate", help="mutation testing: how many injected faults does a battery catch?")
@@ -1588,6 +1660,7 @@ def build_parser() -> argparse.ArgumentParser:
     mutate.add_argument("--min-score", type=_rate, metavar="R", help="exit 1 if the mutation score is below R (0-1)")
     mutate.add_argument("--list", action="store_true", help="list the selected mutants without running them")
     mutate.add_argument("--json", action="store_true", help="print one JSON document")
+    _add_shard_args(mutate, "an earlier results.json of the campaign")
     mutate.set_defaults(func=_cmd_mutate)
 
     replay = sub.add_parser("replay", help="re-run a bundle's configuration and compare hashes")

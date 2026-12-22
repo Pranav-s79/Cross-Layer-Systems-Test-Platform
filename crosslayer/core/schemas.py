@@ -295,6 +295,10 @@ def suite_schema() -> dict[str, Any]:
                                  "description": "With expect: fail, contracts that must be among the FAILs"},
             "depends_on": _STR_OR_LIST,
             "seeds": _SEEDS,
+            "resources": {"type": "object", "additionalProperties": {"type": "integer", "minimum": 1},
+                          "description": "What it occupies while it runs, e.g. {bench: 1}; never used twice at once"},
+            "labels": {"type": "array", "items": {"type": "string", "pattern": r"^[a-z0-9][a-z0-9_-]*$"},
+                       "description": "What a queue worker must offer to run it, e.g. [linux, iverilog]"},
         },
     }
     return _document("suite", "CrossLayer experiment suite", {
