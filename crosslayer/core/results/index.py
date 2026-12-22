@@ -128,7 +128,8 @@ def parse_since(text: str) -> str:
     return moment.strftime("%Y-%m-%dT%H:%M:%S.") + f"{moment.microsecond // 1000:03d}Z"
 
 
-def _find_bundles(path: Path) -> list[Path]:
+def find_bundles(path: Path) -> list[Path]:
+    """The bundle at ``path``, or every bundle under it (follow-up runs of a diagnosis excluded)."""
     if not path.exists():
         raise ConfigError("no such file or directory", location=str(path))
     if (path / MANIFEST).is_file():
@@ -231,7 +232,7 @@ class RunIndex:
         """Index every bundle at or under ``paths``. All bundles are read before any row is written."""
         bundles: list[Path] = []
         for path in paths:
-            found = _find_bundles(Path(path))
+            found = find_bundles(Path(path))
             if not found:
                 raise ConfigError(f"no run bundles found (looked for {MANIFEST})", location=str(path))
             bundles.extend(found)
@@ -259,7 +260,7 @@ class RunIndex:
         directory = Path(directory)
         if directory.exists() and not directory.is_dir():
             raise ConfigError("not a directory (import-suite takes a suite output directory)", location=str(directory))
-        bundles = _find_bundles(directory)
+        bundles = find_bundles(directory)
         if not bundles:
             raise ConfigError(f"no run bundles found (looked for {MANIFEST})", location=str(directory))
         added: list[AddOutcome] = []

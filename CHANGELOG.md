@@ -5,6 +5,7 @@ All notable changes are recorded here, in the
 
 ## [Unreleased]
 
+- Add `crosslayer verify PATH...`: verify several bundles, zips or directories of bundles in one call with a line per bundle and a total (`--json`: `ok` and `bundles`); exit 1 on any tampered bundle, 4 on an unreadable path.
 - Add `crosslayer compare --fail-on-change[=verdict|any]`: exit 1 when the candidate differs from the baseline (a contract verdict, or with `any` also the run verdict, a violation count, or the event fingerprint); `--json` gains `changed`.
 - Add `crosslayer contracts unused BUNDLE FILE... [--json]`: lists contracts whose rule selected no event in a bundle (or whose response trigger matched none), so vacuous passes are visible; exit 1 when any are listed.
 - Add three capability items to the backlog (`contracts unused`, `compare --fail-on-change`, `run --set`).

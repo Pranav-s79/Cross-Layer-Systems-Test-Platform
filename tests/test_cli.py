@@ -1090,3 +1090,75 @@ def test_suite_summary_md_with_list_is_a_config_error(tmp_path, capsys):
                  "--summary-md", str(tmp_path / "s.md")]) == 4
     assert "--list runs nothing, so it writes no --summary-md file" in capsys.readouterr().err
     assert not (tmp_path / "s.md").exists()
+
+
+def _two_bundles(tmp_path):
+    for name in ("a", "b"):
+        main(["run", str(EXPERIMENTS / "baseline.yaml"), "--out", str(tmp_path / "runs" / name), "--quiet"])
+    return _bundle(tmp_path / "runs" / "a"), _bundle(tmp_path / "runs" / "b")
+
+
+def test_verify_directory_of_good_bundles(tmp_path, capsys):
+    a, b = _two_bundles(tmp_path)
+    capsys.readouterr()
+    assert main(["verify", str(tmp_path / "runs")]) == 0
+    out = capsys.readouterr().out
+    assert f"ok      {a}" in out and f"ok      {b}" in out
+    assert "2 bundle(s): 2 intact, 0 failed, 0 unreadable" in out
+
+
+def test_verify_many_names_the_tampered_bundle(tmp_path, capsys):
+    a, b = _two_bundles(tmp_path)
+    (b / "violations.json").write_text("{}")
+    capsys.readouterr()
+    assert main(["verify", str(tmp_path / "runs"), "--json"]) == 1
+    doc = json.loads(capsys.readouterr().out)
+    assert doc["ok"] is False
+    by_path = {r["bundle"]: r for r in doc["bundles"]}
+    assert by_path[str(a)]["intact"] is True
+    assert by_path[str(b)]["problems"] == ["modified: violations.json"]
+    assert main(["verify", str(a), str(b)]) == 1
+    out = capsys.readouterr().out
+    assert f"FAIL    {b}" in out and "modified: violations.json" in out
+    assert "2 bundle(s): 1 intact, 1 failed, 0 unreadable" in out
+
+
+def test_verify_many_json_ok_and_dedupes(tmp_path, capsys):
+    a, _ = _two_bundles(tmp_path)
+    capsys.readouterr()
+    assert main(["verify", str(a), str(tmp_path / "runs"), "--json"]) == 0
+    doc = json.loads(capsys.readouterr().out)
+    assert doc["ok"] is True and len(doc["bundles"]) == 2
+
+
+def test_verify_many_checks_zip_archives(tmp_path, capsys):
+    a, b = _two_bundles(tmp_path)
+    assert main(["export", str(a), "--out", str(tmp_path / "a.zip")]) == 0
+    capsys.readouterr()
+    assert main(["verify", str(tmp_path / "a.zip"), str(b)]) == 0
+    assert "2 bundle(s): 2 intact" in capsys.readouterr().out
+
+
+def test_verify_many_unreadable_inputs_exit_4(tmp_path, capsys):
+    a, b = _two_bundles(tmp_path)
+    capsys.readouterr()
+    assert main(["verify", str(a), str(tmp_path / "missing")]) == 4
+    assert "no such file or directory" in capsys.readouterr().err
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    assert main(["verify", str(empty)]) == 4
+    assert "no run bundles found" in capsys.readouterr().err
+    junk = tmp_path / "junk.zip"
+    junk.write_text("not a zip")
+    assert main(["verify", str(a), str(junk), "--json"]) == 4
+    doc = json.loads(capsys.readouterr().out)
+    assert doc["ok"] is False and "not a readable zip" in [r for r in doc["bundles"] if r["error"]][0]["error"]
+
+
+def test_verify_single_bundle_output_is_unchanged(tmp_path, capsys):
+    a, _ = _two_bundles(tmp_path)
+    capsys.readouterr()
+    assert main(["verify", str(a)]) == 0
+    assert capsys.readouterr().out == "bundle intact\n"
+    assert main(["verify", str(a), "--json"]) == 0
+    assert json.loads(capsys.readouterr().out) == {"intact": True, "problems": []}

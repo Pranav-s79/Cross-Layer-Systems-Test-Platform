@@ -21,7 +21,7 @@
     crosslayer schema [NAME]          JSON Schemas for editors (--write DIR)
     crosslayer diff-contracts OLD NEW [--json] per-owner changelog; fails on unversioned semantic changes
     crosslayer new adapter NAME       scaffold a working adapter project (--dir DIR)
-    crosslayer verify BUNDLE|ZIP [--json]  check bundle files against manifest hashes
+    crosslayer verify BUNDLE|ZIP|DIR... [--json]  check bundle files against manifest hashes
     crosslayer export BUNDLE [--out FILE|DIR] [--no-verify] [--json]  pack a verified bundle and a README into one .zip
     crosslayer index add PATH... [--db FILE] [--json]   record bundles in a SQLite run index
     crosslayer index import-suite DIR [--db FILE] [--json]   index a suite's bundles; unreadable ones are listed
@@ -1077,8 +1077,60 @@ def _cmd_schema(args: argparse.Namespace) -> int:
     return 0
 
 
+def _verify_one(path: Path) -> list[str]:
+    return verify_archive(path) if path.is_file() else verify_bundle(path)
+
+
+def _verify_targets(paths: list[Path]) -> list[Path]:
+    """Bundles, zip archives and every bundle under a directory, in argument order, without repeats."""
+    from crosslayer.core.results.index import find_bundles
+
+    targets: list[Path] = []
+    for path in paths:
+        if path.is_file():
+            found = [path]
+        else:
+            found = find_bundles(path)
+            if not found:
+                raise ConfigError(f"no run bundles found (no {MANIFEST} under it)", location=str(path))
+        targets += [t for t in found if t not in targets]
+    return targets
+
+
+def _cmd_verify_many(args: argparse.Namespace) -> int:
+    results: list[dict[str, Any]] = []
+    for target in _verify_targets(args.bundle):
+        try:
+            results.append({"bundle": str(target), "intact": False, "problems": _verify_one(target), "error": None})
+        except ConfigError as exc:
+            results.append({"bundle": str(target), "intact": False, "problems": [], "error": str(exc)})
+        entry = results[-1]
+        entry["intact"] = not entry["problems"] and entry["error"] is None
+    failed = sum(1 for r in results if r["problems"])
+    errors = sum(1 for r in results if r["error"] is not None)
+    code = 4 if errors else 1 if failed else 0
+    if args.json:
+        print(json.dumps({"ok": code == 0, "bundles": results}, indent=2))
+        return code
+    for entry in results:
+        if entry["error"] is not None:
+            print(f"error   {entry['bundle']}: {entry['error']}")
+        elif entry["problems"]:
+            print(f"FAIL    {entry['bundle']}")
+            for problem in entry["problems"]:
+                print(f"          {problem}")
+        else:
+            print(f"ok      {entry['bundle']}")
+    print(f"{len(results)} bundle(s): {len(results) - failed - errors} intact, {failed} failed, {errors} unreadable")
+    return code
+
+
 def _cmd_verify(args: argparse.Namespace) -> int:
-    problems = verify_archive(args.bundle) if args.bundle.is_file() else verify_bundle(args.bundle)
+    single = len(args.bundle) == 1 and (args.bundle[0].is_file() or (args.bundle[0] / MANIFEST).is_file()
+                                        or not args.bundle[0].is_dir())
+    if not single:
+        return _cmd_verify_many(args)
+    problems = _verify_one(args.bundle[0])
     if args.json:
         print(json.dumps({"intact": not problems, "problems": problems}, indent=2))
         return 1 if problems else 0
@@ -1504,7 +1556,8 @@ def build_parser() -> argparse.ArgumentParser:
     schema.set_defaults(func=_cmd_schema)
 
     verify = sub.add_parser("verify", help="verify a bundle against its manifest hashes")
-    verify.add_argument("bundle", type=Path, help="a bundle directory or an exported .zip")
+    verify.add_argument("bundle", type=Path, nargs="+",
+                        help="a bundle directory, an exported .zip, or several (a directory is searched for bundles)")
     verify.add_argument("--json", action="store_true", help="print one JSON document")
     verify.set_defaults(func=_cmd_verify)
 
