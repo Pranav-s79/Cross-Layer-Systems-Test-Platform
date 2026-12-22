@@ -9,12 +9,14 @@ from __future__ import annotations
 
 import json
 import re
-from pathlib import Path
-from typing import Any
+from pathlib import Path, PureWindowsPath
+from typing import Any, Iterator
 
 from crosslayer.core.artifacts.bundle import load_json
 
-_RAW_REF = re.compile(r"^(?P<path>.+)#L(?P<line>\d+)$")
+_RAW_REF = re.compile(r"^(?P<path>.+)#L(?P<line>\d{1,12})$")
+_MAX_LINE = 64 * 1024
+"""Longest part of one raw line that is shown; a file with no newlines must not be read whole."""
 
 
 def pair_attributes(attributes: dict[str, Any]) -> list[dict[str, Any]]:
@@ -36,19 +38,30 @@ def pair_attributes(attributes: dict[str, Any]) -> list[dict[str, Any]]:
     return sorted(pairs, key=lambda p: p["match"])
 
 
+def raw_lines(path: Path, first: int, last: int) -> Iterator[tuple[int, str]]:
+    """Lines ``first`` to ``last`` (1-based) of a raw artifact, each cut at a bounded length."""
+    number, at_start = 1, True
+    with path.open(encoding="utf-8", errors="replace") as handle:
+        while number <= last and (chunk := handle.readline(_MAX_LINE)):
+            if at_start and number >= first:
+                yield number, chunk.rstrip("\n")
+            at_start = chunk.endswith("\n")
+            number += at_start
+
+
 def _raw_line(bundle: Path, ref: str | None) -> str | None:
     match = _RAW_REF.match(ref or "")
     if not match:
         return None
-    path = bundle / match["path"]
+    # A bundle may come from someone else: its references must not name files outside it.
+    rel = PureWindowsPath(match["path"])
+    if rel.drive or rel.root or ".." in rel.parts:
+        return None
+    line = int(match["line"])
     try:
-        with path.open(encoding="utf-8", errors="replace") as handle:
-            for number, line in enumerate(handle, start=1):
-                if number == int(match["line"]):
-                    return line.rstrip("\n")
+        return next((text for _, text in raw_lines(bundle / match["path"], line, line)), None)
     except OSError:
         return None
-    return None
 
 
 def _load_event(bundle: Path, event_id: str) -> dict[str, Any] | None:
