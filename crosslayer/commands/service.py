@@ -167,7 +167,9 @@ def _cmd_contracts_remote(args: argparse.Namespace) -> int:
             return 0
         doc = client.pull(args.name, args.version)
         if args.out is None:
-            sys.stdout.write(doc["document"])
+            sys.stdout.flush()
+            sys.stdout.buffer.write(doc["document"].encode("utf-8"))  # the exact text, whatever the console's encoding
+            sys.stdout.flush()
         else:
             try:
                 args.out.write_bytes(doc["document"].encode("utf-8"))

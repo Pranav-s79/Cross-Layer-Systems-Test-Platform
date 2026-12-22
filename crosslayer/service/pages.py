@@ -8,6 +8,8 @@ resource that slipped through.
 
 from __future__ import annotations
 
+import difflib
+import hashlib
 import secrets
 from html import escape
 from pathlib import PurePosixPath
@@ -26,6 +28,7 @@ from crosslayer.service.web import HttpError, Request, Response, Route, local_pa
 if TYPE_CHECKING:
     from crosslayer.service.server import Service
 
+_STYLE_URL = "/style.css?" + hashlib.sha256(CSS.encode("utf-8")).hexdigest()[:12]  # so browsers fetch a changed sheet at once
 SESSION_COOKIE = "crosslayer_session"
 LOGIN_COOKIE = "crosslayer_login"
 FINDINGS_SHOWN = 10
@@ -70,7 +73,7 @@ def page(title: str, body: str, who: Principal | None = None, csrf: str = "", he
                f'<input type="hidden" name="csrf" value="{h(csrf)}"><span>{h(who.name)} ({who.role.name.lower()}{scope})</span> '
                '<button type="submit">Log out</button></form>')
     html = ('<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
-            f'<title>{h(title)} · CrossLayer</title><link rel="stylesheet" href="/style.css"></head><body>'
+            f'<title>{h(title)} · CrossLayer</title><link rel="stylesheet" href="{_STYLE_URL}"></head><body>'
             f'<a class="skip" href="#main">Skip to content</a><header><span class="brand">CrossLayer</span>{nav}</header>'
             f'<main id="main"><h1>{h(title)}</h1>{body}</main></body></html>\n')
     return Response(html.encode("utf-8", "replace"), status)
@@ -102,14 +105,14 @@ def _seed(seed: Any) -> str:
 
 
 def _ms(ns: int | None, start: int = 0) -> str:
-    return "–" if ns is None else f"{(ns - start) / 1e6:.3f} ms"
+    return "–" if ns is None else f"{(ns - start) / 1e6:.3f}&nbsp;ms"
 
 
 # -- login -----------------------------------------------------------------
 
 
 def style(service: "Service", request: Request) -> Response:
-    return Response(CSS.encode("utf-8"), content_type="text/css; charset=utf-8", headers=[("Cache-Control", "public, max-age=300")])
+    return Response(CSS.encode("utf-8"), content_type="text/css; charset=utf-8", headers=[("Cache-Control", "public, max-age=86400")])
 
 
 def cookie(service: "Service", name: str, value: str, max_age: int) -> tuple[str, str]:
@@ -228,7 +231,7 @@ def _first_failure(run_id: str, view: RunView, failure: dict[str, Any] | None) -
 def _suspects(view: RunView) -> str:
     status, reason = view.localization
     rows = [(str(i), f"<code>{h(s.subsystem)}</code>", h(s.interface or "–"), f"{s.probability:.0%}",
-             "<br>".join(f'<a href="#{h(_anchor(cid))}">{h(cid)}</a> ({h(role)})' for cid, role in s.evidence[:FINDINGS_SHOWN]))
+             "<br>".join(f'<a href="#{h(_anchor(cid))}">{h(cid)}</a>, {h(role)}' for cid, role in s.evidence[:FINDINGS_SHOWN]))
             for i, s in enumerate(view.suspects[:5], start=1)]
     if not rows:
         return ""
@@ -420,11 +423,22 @@ def show_version(service: "Service", request: Request) -> Response:
     return _page(request, doc["name"], body, "/registry")
 
 
+def _text_change(old: str, new: str) -> str:
+    whole = f'<pre tabindex="0">{h(new)}</pre>'
+    before, after = old.splitlines(), new.splitlines()
+    if not old or max(len(before), len(after)) > 3000:  # comparing far longer texts could hold the request for minutes
+        return f"<h2>Proposed document</h2>{whole}"
+    lines = "\n".join(list(difflib.unified_diff(before, after, "approved", "proposed", lineterm=""))[2:])
+    return (f'<h2>Text difference</h2><p class="muted">Lines starting with - are removed, + are added.</p><pre tabindex="0">{h(lines)}</pre>'
+            f"<details><summary>Whole proposed document</summary>{whole}</details>")
+
+
 def show_proposal(service: "Service", request: Request) -> Response:
     number = request.params["id"]
     with service.store.read() as db:
         doc = registry.proposal(db, number)
         row = db.execute("SELECT document, author_token FROM proposals WHERE id = ?", (doc["id"],)).fetchone()
+        base = registry.version_document(db, doc["name"], str(doc["base_version"]))["document"] if doc["base_version"] else ""
     reason = registry.why_not(doc, request.who, row["author_token"])
     changes = table("Changes", ("Contract", "Owner", "Change"),
                     [(f"<code>{h(c['contract_id'])}</code>", h(c["owner"]) + (f" (was {h(c['previous_owner'])})" if c["previous_owner"] else ""),
@@ -443,7 +457,7 @@ def show_proposal(service: "Service", request: Request) -> Response:
     decided = f", {_when(doc['decided_at'])} by {h(doc['decided_by'])}" if doc["decided_at"] else ""
     body = (f"<p>A change to <strong>{h(doc['name'])}</strong> (from version {doc['base_version']}) by {h(doc['author'])}, {_when(doc['created_at'])}. "
             f"Status: <strong>{h(doc['status'])}</strong>{decided}.</p><h2>What changes</h2>{changes}<h2>Approvals</h2>{approvals}{action}"
-            f'<h2>Proposed document</h2><pre tabindex="0">{h(row["document"])}</pre>')
+            + _text_change(base, row["document"]))
     return _page(request, f"Proposal {doc['id']}", body, "/registry")
 
 

@@ -42,7 +42,7 @@ figure{margin:8px 0;overflow-x:auto;background:var(--surface);border:1px solid v
 .d1{fill:var(--d1)}.d2{fill:var(--d2)}.d3{fill:var(--d3)}.d4{fill:var(--d4)}
 .violation line{stroke:var(--bad);stroke-width:2}.violation path{fill:var(--bad)}.violation text{font-size:11px;font-weight:600}
 .edge{fill:none;stroke:var(--soft);stroke-width:1.5}.edge.contract{stroke-dasharray:5 4}.edge.failing{stroke:var(--bad);stroke-width:3}
-.head{fill:var(--soft)}
+.head{fill:var(--soft)}.bad-head{fill:var(--bad)}
 .node rect{fill:var(--page);stroke:var(--soft);stroke-width:1.5}
 .suspect1 rect,.suspect2 rect,.suspect3 rect{stroke:var(--bad)}.suspect1 rect{stroke-width:4}.suspect2 rect{stroke-width:2.5}
 @media(forced-colors:active){.verdict,.violation path,.edge{forced-color-adjust:auto}}

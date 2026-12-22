@@ -114,7 +114,7 @@ def _tick_values(span_ns: int) -> tuple[list[int], str, float]:
 
 
 def timeline_svg(t: Timeline) -> str:
-    left, width, lane_h, top = 150, 960, 30, 24
+    left, width, lane_h, top = 150, 960, 38, 12
     plot = width - left - 16
     height = top + lane_h * len(t.lanes) + 34
     span = max(t.end_ns - t.start_ns, 1)
@@ -130,14 +130,14 @@ def timeline_svg(t: Timeline) -> str:
                    f'<text class="axis" x="{x:.1f}" y="{base + 16}" text-anchor="middle">{tick / size:g} {unit}</text>')
     for lane, count in t.lanes:
         y = top + lane_h * row[lane]
-        out.append(f'<text class="lane" x="{left - 10}" y="{y + 19}" text-anchor="end">{_label(lane, 20)}'
+        out.append(f'<text class="lane" x="{left - 10}" y="{y + 29}" text-anchor="end">{_label(lane, 20)}'
                    f'<title>{escape(lane)}: {count} events</title></text>'
                    f'<line class="grid" x1="{left}" y1="{y + lane_h}" x2="{width - 16}" y2="{y + lane_h}"/>')
     slot_w = plot / _SLOTS
     for (lane, slot), count in sorted(t.density.items(), key=lambda kv: (row[kv[0][0]], kv[0][1])):
         level = 1 + min(3, int(4 * math.log1p(count) / (math.log1p(peak) + 1e-9)))  # four steps of one hue
         begin = slot * span / _SLOTS / size
-        out.append(f'<rect class="d{level}" x="{left + slot * slot_w:.1f}" y="{top + lane_h * row[lane] + 9}" '
+        out.append(f'<rect class="d{level}" x="{left + slot * slot_w:.1f}" y="{top + lane_h * row[lane] + 18}" '
                    f'width="{max(slot_w - 1, 1):.1f}" height="14"><title>{escape(lane)}: {count} event(s) from {begin:.4g} {unit}'
                    "</title></rect>")
     groups: dict[tuple[str, int], list[Mark]] = {}
@@ -150,9 +150,9 @@ def timeline_svg(t: Timeline) -> str:
         numbers = str(marks[0].number) + (f"–{marks[-1].number}" if len(marks) > 1 else "")
         detail = "; ".join(f"{m.number}. {m.contract_id}: {m.message}" for m in marks[:5])
         end = x > width - 60
-        out.append(f'<g class="violation"><line x1="{x:.1f}" y1="{y + 4}" x2="{x:.1f}" y2="{y + 26}"/>'
-                   f'<path d="M{x - 5:.1f} {y}h10l-5 8z"/>'
-                   f'<text x="{x + (-8 if end else 8):.1f}" y="{y + 9}"{" text-anchor=" + chr(34) + "end" + chr(34) if end else ""}>✕ {numbers}</text>'
+        out.append(f'<g class="violation"><line x1="{x:.1f}" y1="{y + 8}" x2="{x:.1f}" y2="{y + 35}"/>'
+                   f'<path d="M{x - 5:.1f} {y + 5}h10l-5 8z"/>'
+                   f'<text x="{x + (-8 if end else 8):.1f}" y="{y + 14}"{" text-anchor=" + chr(34) + "end" + chr(34) if end else ""}>✕ {numbers}</text>'
                    f"<title>{escape(detail)}</title></g>")
     out.append("</svg>")
     return "".join(out)
@@ -200,13 +200,14 @@ def graph_svg(view: RunView) -> str | None:
         r = rows.get(column[n], 0)
         rows[column[n]] = r + 1
         place[n] = (12 + column[n] * (box_w + gap_x), 24 + r * (box_h + gap_y))
-    width = 24 + (max(column.values()) + 1) * (box_w + gap_x) - gap_x
+    width = 24 + (max(column.values()) + 1) * (box_w + gap_x) - gap_x + 40  # room for arrows within the last column
     height = 24 + max(rows.values()) * (box_h + gap_y) + 20
     rank = {s.subsystem: i for i, s in reversed(list(enumerate(view.suspects[:3], start=1)))}
     out = [f'<svg class="chart graph" viewBox="0 0 {max(width, 480)} {height}" role="img" aria-label="System graph: {len(nodes)} '
            f'subsystems, {len(links)} boundaries. The same data is in the table below.">'
-           '<defs><marker id="arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">'
-           '<path class="head" d="M0 0L8 4L0 8z"/></marker></defs>']
+           '<defs>' + "".join(f'<marker id="{name}" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="11" markerHeight="11" '
+                              f'markerUnits="userSpaceOnUse" orient="auto"><path class="{name}" d="M0 0L8 4L0 8z"/></marker>'
+                              for name in ("head", "bad-head")) + "</defs>"]
     for e in links:
         (x1, y1), (x2, y2) = place[e.source], place[e.destination]
         bad = failing.get((e.source, e.destination), [])
@@ -224,7 +225,7 @@ def graph_svg(view: RunView) -> str | None:
             path = f"M{a[0]} {a[1]}C{a[0]} {low} {b[0]} {low} {b[0]} {b[1]}"
         kind = " failing" if bad else "" if e.interface else " contract"
         note = f"{e.source} to {e.destination} ({e.name})" + (f": failing {', '.join(bad)}" if bad else "")
-        out.append(f'<path class="edge{kind}" d="{path}" marker-end="url(#arrow)"><title>{escape(note)}</title></path>')
+        out.append(f'<path class="edge{kind}" d="{path}" marker-end="url(#{"bad-head" if bad else "head"})"><title>{escape(note)}</title></path>')
     for n in nodes:
         x, y = place[n]
         suspect = next((s for s in view.suspects[:3] if s.subsystem == n), None)
