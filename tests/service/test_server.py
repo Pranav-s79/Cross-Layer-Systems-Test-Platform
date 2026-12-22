@@ -20,7 +20,7 @@ from crosslayer.core.errors import ConfigError
 from crosslayer.service import client
 from crosslayer.service.server import Server, Service
 
-from .conftest import RX, running, variant
+from .conftest import RX, eventually, running, variant
 
 HEADERS = {
     "Content-Security-Policy": "default-src 'none'; style-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
@@ -107,7 +107,14 @@ def test_a_head_request_has_headers_and_no_body(shared):
 
 def test_the_access_log_names_the_person_but_never_a_query_or_a_token(shared, capfd):
     shared.api("GET", "/runs?experiment=hush-hush", "vera")
-    line = next(ln for ln in capfd.readouterr().err.splitlines() if "/api/v1/runs" in ln)
+    seen: list[str] = []
+
+    def logged() -> bool:  # the line is written after the answer was sent
+        seen.extend(ln for ln in capfd.readouterr().err.splitlines() if "/api/v1/runs" in ln)
+        return bool(seen)
+
+    eventually(logged)
+    line = seen[0]
     assert "vera" in line and "hush-hush" not in line and shared.tokens["vera"].split("_", 2)[2] not in line
 
 
@@ -131,7 +138,12 @@ def test_metrics_carry_what_the_objectives_need(live, bundles):
     live.push(b"junk")
     live.api("GET", "/overview", "wrong-token")
     live.api("GET", "/runs/no-such-run", "vera")
-    text = live.request("GET", "/metrics", headers={"Authorization": f"Bearer {live.tokens['vera']}"}).text
+
+    def read() -> str:
+        return live.request("GET", "/metrics", headers={"Authorization": f"Bearer {live.tokens['vera']}"}).text
+
+    eventually(lambda: 'route="/api/v1/runs/{run_id}",status="404"' in read())  # counted after the answer was sent
+    text = read()
     for line in ('uploads_total{outcome="stored"} 1', 'uploads_total{outcome="duplicate"} 1', 'uploads_total{outcome="rejected"} 1',
                  "webhook_queue_depth 0", "webhook_dead 0", "webhook_oldest_pending_seconds 0", "runs_stored 1",
                  'requests_total{method="POST",route="/api/v1/bundles",status="201"} 1',

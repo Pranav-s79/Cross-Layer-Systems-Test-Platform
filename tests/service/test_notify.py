@@ -174,8 +174,12 @@ def test_a_failed_attempt_is_repeated_with_the_same_delivery_number(routed, bund
     assert _statuses(live) == ["delivered", "delivered"] and len(rx.got) == 4
     numbers = [h["X-CrossLayer-Delivery"] for h, _ in rx.got]
     assert len(set(numbers)) == 2, "a receiver can tell a repeat from news"
-    metrics = live.request("GET", "/metrics", headers={"Authorization": f"Bearer {live.tokens['root']}"}).text
-    assert 'webhook_attempts_total{outcome="retry"} 2' in metrics and 'webhook_attempts_total{outcome="delivered"} 2' in metrics
+
+    def counted() -> bool:  # just after the delivery is recorded
+        text = live.request("GET", "/metrics", headers={"Authorization": f"Bearer {live.tokens['root']}"}).text
+        return all(f'webhook_attempts_total{{outcome="{o}"}} 2' in text for o in ("retry", "delivered"))
+
+    eventually(counted)
 
 
 def test_recovered_never_overtakes_a_failing_that_is_still_waiting(tmp_path, bundles, receiver):
