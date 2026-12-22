@@ -1,0 +1,60 @@
+schema_version: 1
+name: ueransim_ue
+description: UERANSIM v3.3.0 UE messages about registration and PDU sessions.
+source_system: ueransim
+subsystem: ue
+timestamp:
+  group: ts
+  format: "%Y-%m-%d %H:%M:%S.%f"
+clock:
+  source: UE host wall clock
+  sync: capture-specific
+  resolution_ms: 1
+unmatched: diagnostic
+rules:
+  - name: rrc_connected
+    match: '^\[(?P<ts>[^\]]+)\] \[rrc\] \[info\] RRC connection established$'
+    event_type: rrc.connected
+
+  - name: registration_sent
+    match: '^\[(?P<ts>[^\]]+)\] \[nas\] \[debug\] Sending Initial Registration$'
+    event_type: registration.sent
+
+  - name: registration_accepted
+    match: '^\[(?P<ts>[^\]]+)\] \[nas\] \[info\] Initial Registration is successful$'
+    event_type: registration.accepted
+
+  - name: registration_failed
+    match: '^\[(?P<ts>[^\]]+)\] \[nas\] \[error\] Initial Registration failed \[(?P<cause>[^\]]+)\]$'
+    event_type: registration.failed
+    severity: error
+    attributes: {ran.cause: cause}
+
+  - name: network_not_authenticated
+    description: The UE's key and the core's key for this subscriber differ.
+    match: '^\[(?P<ts>[^\]]+)\] \[nas\] \[(?:error|debug)\] (?P<cause>AUTN validation MAC mismatch.*)$'
+    event_type: authentication.mac_mismatch
+    severity: error
+    attributes: {ran.cause: cause}
+
+  - name: pdu_session_requested
+    match: '^\[(?P<ts>[^\]]+)\] \[nas\] \[debug\] Sending PDU Session Establishment Request$'
+    event_type: pdu_session.requested
+
+  - name: pdu_session_established
+    match: '^\[(?P<ts>[^\]]+)\] \[nas\] \[info\] PDU Session establishment is successful PSI\[(?P<psi>\d+)\]$'
+    event_type: pdu_session.established
+    correlation: {pdu_session: psi}
+
+  - name: pdu_session_up
+    match: '^\[(?P<ts>[^\]]+)\] \[app\] \[info\] Connection setup for PDU session\[(?P<psi>\d+)\] is successful, TUN interface\[(?P<device>[^,\]]+), (?P<address>[^\]]+)\] is up\.$'
+    event_type: pdu_session.up
+    attributes: {ran.interface: device, ran.ue_address: address}
+    correlation: {pdu_session: psi}
+
+  - name: session_message_not_forwarded
+    description: The core could not hand the session request to an SMF.
+    match: '^\[(?P<ts>[^\]]+)\] \[nas\] \[error\] SM forwarding failure for message type\[\d+\] with cause\[(?P<cause>[^\]]+)\]$'
+    event_type: pdu_session.not_forwarded
+    severity: error
+    attributes: {ran.cause: cause}

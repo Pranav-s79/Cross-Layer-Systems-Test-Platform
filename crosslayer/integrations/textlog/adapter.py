@@ -67,6 +67,7 @@ from crosslayer.integrations.textlog.profile import (
     CONTINUATION_ATTRIBUTE,
     LINES_ATTRIBUTE,
     SOURCE_ATTRIBUTE,
+    UNMATCHED,
     LogProfile,
     TimestampParser,
     builtin_profiles,
@@ -78,7 +79,9 @@ from crosslayer.integrations.textlog.profile import (
 )
 
 _PARAMETERS = {"sources", "joins", "subsystems"}
-_SOURCE_KEYS = {"input", "profile", "offset_ms", "utc_offset", "year"}
+_SOURCE_KEYS = {"input", "profile", "offset_ms", "utc_offset", "year", "unmatched"}
+_ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+"""Terminal colours, which many programs also write to a container's log."""
 _JOIN_KEYS = {"name", "keys", "fallback_window_ms"}
 _CORRELATION_NAME_RE = re.compile(r"^[a-z][a-z0-9_]*$")
 _DROPPED = object()
@@ -95,6 +98,8 @@ class Source:
     offset_ms: int | float = 0
     utc_offset: str | None = None
     year: int | None = None
+    unmatched: str | None = None
+    """Overrides the profile: what to do with the lines of this capture that no rule matches."""
 
     @property
     def compressed(self) -> bool:
@@ -176,7 +181,10 @@ def parse_sources(parameters: Mapping[str, Any]) -> list[Source]:
             raise ConfigError(str(exc), location=f"{loc}.offset_ms") from None
         utc_offset = check_utc_offset(entry["utc_offset"], f"{loc}.utc_offset") if "utc_offset" in entry else None
         year = check_year(entry["year"], f"{loc}.year") if "year" in entry else None
-        source = Source(i, entry["input"], entry["profile"], offset, utc_offset, year)
+        unmatched = entry.get("unmatched")
+        if "unmatched" in entry and unmatched not in UNMATCHED:
+            raise ConfigError(f"must be one of {list(UNMATCHED)}", location=f"{loc}.unmatched")
+        source = Source(i, entry["input"], entry["profile"], offset, utc_offset, year, unmatched)
         if not source.artifact or source.artifact.startswith("."):
             raise ConfigError(f"{source.input!r} has no file name once .gz is removed", location=f"{loc}.input")
         for other in sources:
@@ -243,14 +251,21 @@ def resolve_sources(parameters: Mapping[str, Any], base_dir: Path) -> list[Resol
             if other.source.artifact == source.artifact:
                 raise ConfigError(f"file name {source.artifact!r} is also used by {other.source.loc}; "
                                   "raw artifacts are stored by file name, so rename one", location=f"{source.loc}.input")
-        profile = load_profile(source.profile, base_dir, loc=f"{source.loc}.profile")
-        parser = timestamp_parser(profile, source.utc_offset, source.year, source.loc)
-        resolved.append(ResolvedSource(source, path, profile, parser, ms_to_ns(source.offset_ms)))
-    _validate_joins(parse_joins(parameters), resolved)
+        resolved.append(resolve_source(source, path, base_dir))
+    validate_joins(parse_joins(parameters), resolved)
     return resolved
 
 
-def _validate_joins(joins: Sequence[Join], sources: Sequence[ResolvedSource]) -> None:
+def resolve_source(source: Source, path: Path, base_dir: Path) -> ResolvedSource:
+    """Load one source's profile, to read the log at ``path``."""
+    profile = load_profile(source.profile, base_dir, loc=f"{source.loc}.profile")
+    parser = timestamp_parser(profile, source.utc_offset, source.year, source.loc)
+    if source.unmatched is not None:
+        profile = replace(profile, unmatched=source.unmatched)
+    return ResolvedSource(source, path, profile, parser, ms_to_ns(source.offset_ms))
+
+
+def validate_joins(joins: Sequence[Join], sources: Sequence[ResolvedSource]) -> None:
     for join in joins:
         profiles = [source.profile for source in sources]
         declared = [profile.name for profile in profiles if join.name in profile.derived_correlation]
@@ -377,20 +392,23 @@ class TextLogAdapter(SystemAdapter):
         return artifacts
 
     def normalize(self, ctx: RunContext, artifacts: Sequence[Artifact]) -> NormalizationResult:
-        by_name = {a.name: a for a in artifacts}
-        events: list[NormalizedEvent] = []
-        diagnostics: list[ParseDiagnostic] = []
-        per_source = [
-            _read_source(ctx, r, by_name[r.source.artifact].path, events, diagnostics)
-            for r in resolve_sources(ctx.parameters, ctx.base_dir)
-        ]
-        ordered = order_events(events)
-        joined, join_stats = _apply_joins(ordered, parse_joins(ctx.parameters))
-        return NormalizationResult(
-            events=joined,
-            diagnostics=diagnostics,
-            stats={"sources": per_source, "joins": join_stats, "events": len(events), "diagnostics": len(diagnostics)},
-        )
+        by_name = {a.name: a.path for a in artifacts}
+        return read_logs(ctx, resolve_sources(ctx.parameters, ctx.base_dir), by_name, parse_joins(ctx.parameters))
+
+
+def read_logs(
+    ctx: RunContext, sources: Sequence[ResolvedSource], paths: Mapping[str, Path], joins: Sequence[Join],
+) -> NormalizationResult:
+    """Read every source's stored log (``paths``: artifact name -> file) into time-ordered, joined events."""
+    events: list[NormalizedEvent] = []
+    diagnostics: list[ParseDiagnostic] = []
+    per_source = [_read_source(ctx, r, paths[r.source.artifact], events, diagnostics) for r in sources]
+    joined, join_stats = _apply_joins(order_events(events), joins)
+    return NormalizationResult(
+        events=joined,
+        diagnostics=diagnostics,
+        stats={"sources": per_source, "joins": join_stats, "events": len(events), "diagnostics": len(diagnostics)},
+    )
 
 
 def _apply_joins(events: Sequence[NormalizedEvent], joins: Sequence[Join]) -> tuple[list[NormalizedEvent], list[dict[str, Any]]]:
@@ -505,7 +523,7 @@ def _read_source(
             if lineno == 1:
                 raw = raw.removeprefix(codecs.BOM_UTF8)
             try:
-                line = raw.decode("utf-8").rstrip("\r\n")
+                line = _ANSI_RE.sub("", raw.decode("utf-8")).rstrip("\r\n")
             except UnicodeDecodeError as exc:
                 flush()
                 problem(lineno, f"not valid UTF-8 ({exc.reason} at byte {exc.start})")

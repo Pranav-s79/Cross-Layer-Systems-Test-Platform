@@ -1,0 +1,13 @@
+schema_version: 1
+name: iperf3
+description: iperf3 client totals in Mbit/s (`-f m`), each line stamped by the compose adapter.
+source_system: iperf3
+subsystem: user_plane
+timestamp: {group: ts, format: "%Y-%m-%dT%H:%M:%S.%f%z"}
+clock: {source: compose driver, scale: container host}
+unmatched: ignore
+rules:
+  - name: received
+    match: '^(?P<ts>\S+) \[\s*\d+\]\s+[\d.]+-\s*[\d.]+\s+sec\s+[\d.]+ MBytes\s+(?P<rate>[\d.]+) Mbits/sec\s+receiver$'
+    event_type: throughput.measured
+    attributes: {net.received_mbps: {group: rate, type: float}}

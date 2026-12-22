@@ -53,6 +53,7 @@ _FIELD_KEYS = {"group", "type"}
 _YEAR_DIRECTIVES = frozenset("YyG")
 _UNSUPPORTED_DIRECTIVES = {"Z": "time zone names are ambiguous; use utc_offset or %z",
                            "c": "locale-dependent", "x": "locale-dependent", "X": "locale-dependent"}
+_NANOS_RE = re.compile(r"(\.\d{6})(\d{1,3})(?!\d)")
 _EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 
 
@@ -115,7 +116,15 @@ class TimestampParser:
     year: int | None
 
     def parse(self, text: str) -> int:
-        """Raise ``ValueError`` if ``text`` does not match the format."""
+        """Raise ``ValueError`` if ``text`` does not match the format.
+
+        ``%f`` stops at microseconds; a fraction with 7 to 9 digits (RFC 3339
+        with nanoseconds, as container runtimes write it) is read in full.
+        """
+        extra_ns = 0
+        if "%f" in self.format and (m := _NANOS_RE.search(text)):
+            extra_ns = int(m[2].ljust(3, "0"))
+            text = text[:m.end(1)] + text[m.end():]
         if self.year is not None:  # prepend the year: strptime cannot default it safely (Feb 29)
             moment = datetime.strptime(f"{self.year} {text}", f"%Y {self.format}")
         else:
@@ -125,7 +134,7 @@ class TimestampParser:
                 raise ValueError("no UTC offset known for this timestamp")
             moment = moment.replace(tzinfo=_timezone(self.utc_offset))
         delta = moment - _EPOCH
-        ns = (delta.days * 86_400 + delta.seconds) * NS_PER_S + delta.microseconds * 1_000
+        ns = (delta.days * 86_400 + delta.seconds) * NS_PER_S + delta.microseconds * 1_000 + extra_ns
         if ns < 0:
             raise ValueError("timestamp is before 1970-01-01T00:00:00Z")
         return ns

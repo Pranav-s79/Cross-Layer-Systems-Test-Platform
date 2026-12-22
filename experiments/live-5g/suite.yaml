@@ -1,0 +1,37 @@
+# yaml-language-server: $schema=../../schemas/suite.schema.json
+schema_version: 1
+name: live-5g
+description: >
+  A live 5G network: the clean run must pass and every injected fault must be
+  caught. Each experiment starts its own 14 containers and removes them.
+experiments:
+  - id: baseline
+    path: baseline.yaml
+  - id: smf_outage
+    path: smf_outage.yaml
+    expect: fail
+    depends_on: [baseline]
+  - id: wrong_key
+    path: wrong_key.yaml
+    expect: fail
+    depends_on: [baseline]
+  - id: slow_udm
+    path: slow_udm.yaml
+    expect: fail
+    depends_on: [baseline]
+  - id: radio_loss
+    path: radio_loss.yaml
+    expect: fail
+    depends_on: [baseline]
+  - id: slow_radio
+    path: slow_radio.yaml
+    expect: fail
+    depends_on: [baseline]
+  - id: upf_congested
+    path: upf_congested.yaml
+    expect: fail
+    depends_on: [baseline]
+  - id: upf_crash
+    path: upf_crash.yaml
+    expect: fail
+    depends_on: [baseline]

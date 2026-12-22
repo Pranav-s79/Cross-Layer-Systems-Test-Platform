@@ -1,0 +1,30 @@
+GNB_IP: 172.20.0.14
+Launching ue: nr-ue -c ue.yaml
+UERANSIM v3.3.0
+[2026-12-22 21:53:42.123] [nas] [info] UE switches to state [MM-DEREGISTERED/PLMN-SEARCH]
+[2026-12-22 21:53:42.126] [rrc] [debug] New signal detected for cell[1], total [1] cells in coverage
+[2026-12-22 21:53:42.126] [nas] [info] Selected plmn[999/70]
+[2026-12-22 21:53:42.126] [rrc] [info] Selected cell plmn[999/70] tac[1] category[SUITABLE]
+[2026-12-22 21:53:42.126] [nas] [info] UE switches to state [MM-DEREGISTERED/PS]
+[2026-12-22 21:53:42.126] [nas] [info] UE switches to state [MM-DEREGISTERED/NORMAL-SERVICE]
+[2026-12-22 21:53:42.126] [nas] [debug] Initial registration required due to [MM-DEREG-NORMAL-SERVICE]
+[2026-12-22 21:53:42.126] [nas] [debug] UAC access attempt is allowed for identity[0], category[MO_sig]
+[2026-12-22 21:53:42.126] [nas] [debug] Sending Initial Registration
+[2026-12-22 21:53:42.126] [nas] [info] UE switches to state [MM-REGISTER-INITIATED]
+[2026-12-22 21:53:42.127] [rrc] [debug] Sending RRC Setup Request
+[2026-12-22 21:53:42.142] [rrc] [info] RRC connection established
+[2026-12-22 21:53:42.142] [rrc] [info] UE switches to state [RRC-CONNECTED]
+[2026-12-22 21:53:42.142] [nas] [info] UE switches to state [CM-CONNECTED]
+[2026-12-22 21:53:42.192] [nas] [debug] Authentication Request received
+[2026-12-22 21:53:42.192] [nas] [debug] Received SQN [6FEE67451148]
+[2026-12-22 21:53:42.192] [nas] [debug] SQN-MS [000000000000]
+[2026-12-22 21:53:42.192] [nas] [error] AUTN validation MAC mismatch. expected [A622BF975CFF5123] received [188BD1ACAD74560B]
+[2026-12-22 21:53:42.192] [nas] [error] Sending Authentication Failure with cause [MAC_FAILURE]
+[2026-12-22 21:53:42.205] [rrc] [debug] RRC Release received
+[2026-12-22 21:53:42.205] [nas] [error] Authentication Reject received
+[2026-12-22 21:53:42.205] [nas] [info] UE switches to state [5U3-ROAMING-NOT-ALLOWED]
+[2026-12-22 21:53:42.205] [nas] [info] UE switches to state [MM-DEREGISTERED/PS]
+[2026-12-22 21:53:42.205] [nas] [info] UE switches to state [MM-DEREGISTERED/NO-SUPI]
+[2026-12-22 21:53:42.205] [nas] [info] UE switches to state [CM-IDLE]
+[2026-12-22 21:53:58.154] [nas] [debug] NAS timer[3520] expired [1]
+[2026-12-22 21:53:58.154] [nas] [error] Network failing the authentication check
