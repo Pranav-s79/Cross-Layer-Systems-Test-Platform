@@ -6,8 +6,9 @@ network resources; charts are inline SVG with a table beside each, so every
 number is readable without rendering the chart.
 
 Sections: suite health per day, failing contracts of each experiment's latest
-run grouped by owner, regressions, flaky contracts, and localization accuracy
-per day. Localization is scored from the indexed top hypotheses against the
+run grouped by owner, regressions, KPI regressions of the newest build, failing
+runs grouped by likely fault, flaky contracts, and localization accuracy per
+day. Localization is scored from the indexed top hypotheses against the
 ground truth (or, failing that, the first labeled fault), the same rule as
 ``crosslayer localize --score``; the index keeps three hypotheses, so top-3 is
 the widest rank it can score.
@@ -20,11 +21,14 @@ from html import escape
 from typing import Any, Mapping, Sequence
 
 from crosslayer.core.results.flaky import RUN_SUBJECT, find_flaky, repeated_series
+from crosslayer.core.results.kpi import compare_builds, format_value
 from crosslayer.core.results.regressions import analyze
+from crosslayer.core.results.triage import group_failures
 
 VERDICTS = ("pass", "fail", "error", "inconclusive")
 BAD = ("fail", "error")
 NO_OWNER = "(no owner)"
+MAX_GROUPS = 20
 
 _STYLE = """
 :root{color-scheme:light dark;--bg:#fff;--fg:#14202e;--muted:#5b6b7c;--line:#d5dde6;--panel:#f5f8fb;
@@ -188,6 +192,29 @@ def _regressions_section(regressions: Sequence[dict[str, Any]]) -> str:
             + _table(["Experiment", "Subject", "Change", "First seen in", "At", "Runs since"], rows, "No regressions."))
 
 
+def _kpi_section(kpi: Mapping[str, Any]) -> str:
+    rows = [[escape(k["experiment"]), f"<code>{escape(k['contract_id'])}</code> {escape(k['kpi'])}", escape(k["owner"] or "-"),
+             escape(f"{format_value(k['baseline_median'], k['unit'])} -> {format_value(k['candidate_median'], k['unit'])}"),
+             escape(format_value(k["worse_by"], k["unit"])), f"{k['adjusted_p']:.2g}",
+             f"{escape(k['first_bad']['build'])} (<code>{escape(k['first_bad']['run_id'])}</code>)"]
+            for k in kpi["regressions"]]
+    note = f"{kpi['tested']} KPI(s) tested, {kpi['inconclusive']} could not be judged, {kpi['not_compared']} experiment(s) not compared."
+    return ("<h2>KPI regressions</h2><p class=\"muted\">Measured values of each experiment's newest build that are "
+            f"significantly worse than its oldest build's. {escape(note)} Details: crosslayer kpi.</p>"
+            + _table(["Experiment", "KPI", "Owner", "Median", "Worse by", "Adjusted p", "First bad build"], rows,
+                     "No KPI regressions." if kpi["tested"] else "No KPI was tested."))
+
+
+def _groups_section(groups: Sequence[dict[str, Any]]) -> str:
+    rows = [[f"<code>{escape(g['id'])}</code>", str(g["size"]), escape("; ".join(g["why"])), escape(g["owner"] or "-"),
+             escape(f"{g['first_seen_at'] or '-'} .. {g['last_seen_at'] or '-'}"), f"<code>{escape(g['representative'])}</code>"]
+            for g in groups[:MAX_GROUPS]]
+    more = f" The {MAX_GROUPS} largest of {len(groups)} groups." if len(groups) > MAX_GROUPS else ""
+    return ("<h2>Failure groups</h2><p class=\"muted\">Failing runs that started to fail the same way, so probably one fault "
+            f"each.{more} Details: crosslayer triage.</p>"
+            + _table(["Group", "Runs", "Why together", "Owner", "Seen", "Example run"], rows, "No failing runs."))
+
+
 def _flaky_section(flaky: Mapping[str, Any]) -> str:
     findings = flaky["findings"]
     rows = []
@@ -230,6 +257,8 @@ def dashboard_data(runs: Sequence[dict[str, Any]], *, title: str = "CrossLayer d
     """
     latest = latest_per_series(runs)
     reports = analyze(runs)
+    builds = compare_builds(runs)
+    statuses = [k.status for r in builds for k in r.kpis]
     flaky = find_flaky(runs)
     days, counts = health_by_day(runs)
     regressions = [{"experiment": r.experiment, "seed": r.seed, "subject": f.subject, "summary": f.summary,
@@ -246,6 +275,11 @@ def dashboard_data(runs: Sequence[dict[str, Any]], *, title: str = "CrossLayer d
         "failing_by_owner": [{"owner": owner, "contracts": items}
                              for owner, items in failing_by_owner(latest).items()],
         "regressions": regressions,
+        "kpi": {"tested": len(statuses) - statuses.count("inconclusive"), "inconclusive": statuses.count("inconclusive"),
+                "not_compared": sum(bool(r.reason) for r in builds),
+                "regressions": [{"experiment": r.experiment, **k.to_dict()}
+                                for r in builds for k in r.kpis if k.status == "regression"]},
+        "failure_groups": [g.to_dict() for g in group_failures(runs)],
         "flaky": {"checked": repeated_series(runs), "findings": [f.to_dict() for f in flaky]},
         "localization": {"scored": sum(r["scored"] for r in loc_days), "top1": sum(r["top1"] for r in loc_days),
                          "top3": sum(r["top3"] for r in loc_days), "days": loc_days},
@@ -262,10 +296,11 @@ def render_dashboard_data(data: Mapping[str, Any]) -> str:
     title, summary = data["title"], data["summary"]
     cards = [("Runs indexed", summary["runs"]), ("Experiment series", summary["series"]),
              ("Series failing now", summary["failing_series"]), ("Regressions", summary["regressions"]),
-             ("Flaky", summary["flaky"])]
+             ("KPI regressions", len(data["kpi"]["regressions"])), ("Flaky", summary["flaky"])]
     card_html = "".join(f'<div class="card">{escape(k)}<strong>{v}</strong></div>' for k, v in cards)
     body = "".join([_health_section(data["health"]), _owners_section(data["failing_by_owner"]),
-                    _regressions_section(data["regressions"]), _flaky_section(data["flaky"]),
+                    _regressions_section(data["regressions"]), _kpi_section(data["kpi"]),
+                    _groups_section(data["failure_groups"]), _flaky_section(data["flaky"]),
                     _localization_section(data["localization"])])
     return (f'<!doctype html><html lang="en"><head><meta charset="utf-8">'
             f'<meta name="viewport" content="width=device-width,initial-scale=1"><title>{escape(title)}</title>'

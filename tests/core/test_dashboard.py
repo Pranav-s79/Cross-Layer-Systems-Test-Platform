@@ -80,7 +80,8 @@ def test_page_has_every_section_and_is_self_contained():
             with_extras(run(2, "fail", {"a": ("fail", 5)}), owners={"a": "alice"}, day="2026-11-02",
                         truth={"target_subsystem": "tx"}, hyps=["tx"])]
     page = render_dashboard(runs)
-    for heading in ("Suite health", "Failing contracts by owner", "Regressions", "Flaky contracts", "Localization accuracy"):
+    for heading in ("Suite health", "Failing contracts by owner", "Regressions", "KPI regressions", "Failure groups", "Flaky contracts",
+                    "Localization accuracy"):
         assert f"<h2>{heading}</h2>" in page
     assert "<code>a</code>" in page and "alice" in page and "run verdict pass -&gt; fail" in page
     assert "<script" not in page and not re.search(r"(src|href)=", page) and "http" not in page.replace("http-equiv", "")
@@ -90,7 +91,7 @@ def test_page_has_every_section_and_is_self_contained():
 
 def test_empty_sections_say_so():
     page = render_dashboard([with_extras(run(1, contracts={"a": ("pass", None)}))])
-    for text in ("No failing contracts in the latest runs.", "No regressions.", "Nothing flaky.",
+    for text in ("No failing contracts in the latest runs.", "No regressions.", "Nothing flaky.", "No KPI was tested.", "No failing runs.",
                  "No indexed run has both a labeled fault and a localization."):
         assert text in page
 
@@ -101,6 +102,27 @@ def test_flaky_rows_and_untrusted_text_are_escaped():
     page = render_dashboard([a, b], title="<script>x</script>")
     assert "<b>x</b>" not in page and "<i>me</i>" not in page and "<script>x" not in page
     assert "&lt;b&gt;x&lt;/b&gt;" in page and "2 flaky." in page
+
+
+def test_kpi_regressions_and_failure_groups_are_shown_escaped():
+    def measured(n, value, build, message=None):
+        r = with_extras(run(n, *(("fail", {"<b>lat</b>": ("fail", 5)}) if message else ("pass", {"<b>lat</b>": ("pass", None)}))),
+                        owners={"<b>lat</b>": "<i>me</i>"})
+        r["contracts"][0]["message"] = message
+        return {**r, "build": build, "kpis": [{"contract_id": "<b>lat</b>", "kpi": "p99", "value": value, "unit": "us",
+                                                "better": "lower", "bound": None}]}
+
+    healthy = [measured(n, 100.0 + n % 6, f"<b{n > 6}>") for n in range(1, 13)]
+    page = render_dashboard(healthy)
+    assert "No KPI regressions." in page and "1 KPI(s) tested, 0 could not be judged" in page and "No failing runs." in page
+    slower = [measured(n, 200.0 + n, "<v2>", "<u>late</u> by 5 ms") for n in range(13, 19)]
+    data = dashboard_data(healthy + slower)
+    assert [k["first_bad"]["build"] for k in data["kpi"]["regressions"]] == ["<v2>"]
+    assert [g["size"] for g in data["failure_groups"]] == [6]
+    page = render_dashboard_data(data)
+    assert "KPI regressions<strong>1</strong>" in page and "&lt;v2&gt; (<code>r13</code>)" in page
+    assert "&lt;b&gt;lat&lt;/b&gt; failed first: &lt;u&gt;late&lt;/u&gt;" in page
+    assert not re.search(r"<(b|i|u|v2|bTrue)>", page)
 
 
 @pytest.fixture(scope="module")
