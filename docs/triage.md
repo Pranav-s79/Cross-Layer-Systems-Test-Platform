@@ -101,5 +101,4 @@ To measure your own system, label the injected faults (`faults:` or
   suspect are worth reading together.
 * It is only as specific as the contracts. One contract that checks everything
   puts every fault in one group.
-* Messages without a violation time (an incomplete run) use all failing
-  contracts instead of the first.
+* If no failing contract has a violation time, all of them count as first.
