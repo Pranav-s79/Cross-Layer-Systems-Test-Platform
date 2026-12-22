@@ -120,7 +120,7 @@ def test_normalized_clean_trace_passes_all_contracts(tmp_path: Path):
 def test_lockstep_reports_each_mutant_at_its_first_divergence(tmp_path: Path, fault: str):
     image = assemble(SELFTEST_SOURCE).image()
     clean = Model(image).run()
-    faulty = Model(image, faults={fault}).run()
+    faulty = Model(image, faults={fault}).run(max_steps=2_000)  # some never halt; all diverge within the clean 626
     divergence = first_divergence(clean.retires, faulty.retires)
     assert divergence is not None
 
