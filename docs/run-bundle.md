@@ -16,10 +16,31 @@ Every run writes `<output>/<run_id>/`, where
 | `localization.json` | Ranked fault hypotheses: subsystem, interface, probability, evidence, counter-evidence, status and its reason ([fault localization](fault-localization.md)). |
 | `timings.json` | Seconds per runner stage: plan, build, execute, collect, normalize, evaluate, write (`write` covers events, normalization, contracts, violations). Stages that did not run are 0. Not part of the fingerprint. |
 | `report.md` | Summary: contract table, stage timings, owners needing attention, violations in order, inconclusive contracts, and coverage bins hit and never hit. |
-| `report.html` | Self-contained interactive report: run walkthrough (a sixth step ranks fault hypotheses when `localization.json` exists), pipeline timings, searchable contract results, expandable evidence, and replay instructions. It loads no network resources. |
+| `report.html` | The run on one page, readable offline ([The run report](#the-run-report)). |
 | `junit.xml` | One test case per contract. FAIL → `failure`, ERROR → `error`, INCONCLUSIVE, SKIPPED, and warn-only FAIL → `skipped`. Each case has `severity`, `boundary` (`source -> destination`) and `version` properties. |
 | `replay.sh` | POSIX shell version of `crosslayer replay`; its header lists the expected verdict, fingerprint, and unbundled dependencies. |
 | `work/` | Scratch space. Not indexed. |
+
+## The run report
+
+`report.html` is one file: no server, no network, and complete without its
+script, which only adds a filter to the list of contracts. It opens with the
+outcome in a sentence, and then shows, in this order:
+
+| Section | Shows |
+|---|---|
+| What failed | Each contract that failed, errored or could not be decided, in the order it went wrong, with the raw line behind it |
+| Where it likely started | The [localization](fault-localization.md) ranking, with the contracts that speak for and against each subsystem |
+| Timeline | Events per subsystem over the run, each violation numbered as in the table below it |
+| System map | Subsystems and the boundaries between them; boundaries with a failing contract are thick and red |
+| All contracts | Every contract with its verdict, boundary, owner and result |
+| Run details | Versions, seed, configuration hash, injected faults, time per stage, and the command that replays the run |
+
+Sections with nothing to show are left out. Every number in a picture is also in
+a table. A verdict is always an icon and a word, text has a contrast of at least
+4.5:1 in light and dark mode, and the page works from the keyboard, on a phone
+and on paper. The dashboard, the mutation report and the web service use the same
+style (`crosslayer/core/artifacts/web.py`).
 
 ## Hashes
 

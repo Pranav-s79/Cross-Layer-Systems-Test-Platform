@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from crosslayer.core.artifacts.bundle import load_json
-from crosslayer.core.artifacts.first_failure import _raw_line
+from crosslayer.core.artifacts.first_failure import evidence_line
 from crosslayer.core.errors import ConfigError
 
 
@@ -62,7 +62,7 @@ def contract_detail(bundle: Path, contract_id: str, limit: int | None = None) ->
     for f in shown:
         evidence = []
         for e in f.get("evidence", []):
-            raw = _raw_line(bundle, e.get("raw_artifact_ref"))
+            raw = evidence_line(bundle, e.get("raw_artifact_ref"))
             entry = {k: e.get(k) for k in ("event_id", "event_type", "subsystem", "timestamp_ns", "raw_artifact_ref")}
             entry["raw_line"] = raw
             if raw is None:

@@ -112,14 +112,11 @@ Each mutant experiment declares
 `expect: fail` and depends on the baseline, so a broken clean run blocks mutant
 claims instead of producing misleading fault-detection results.
 
-Every run bundle contains `report.html`. Open it locally and move through the
-five numbered steps:
-
-1. Confirm the overall verdict and run scope.
-2. Check the adapter, system hash, seed, configuration, and injected fault.
-3. Follow build, execute, collect, normalize, evaluate, and write timings.
-4. Search or filter the contract results.
-5. Expand the first failure, follow its raw trace reference, and replay the run.
+Every run bundle contains `report.html`. Open it locally. It says in one
+sentence whether the run passed, then shows each failed contract with the raw
+trace line behind it, the likely origin of the fault, a timeline, a map of the
+subsystems, all contracts, and the system hash, seed and stage times
+([The run report](run-bundle.md#the-run-report)).
 
 The report is self-contained, loads no network resources, supports Previous /
 Next and left/right keyboard navigation, and leaves every section visible when

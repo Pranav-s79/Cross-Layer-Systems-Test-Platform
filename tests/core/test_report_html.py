@@ -1,23 +1,26 @@
-"""The localization step of report.html: ranked hypotheses, evidence links, older bundles."""
+"""report.html: the answer first, then evidence, origin, timeline, map, contracts and details."""
 
 from __future__ import annotations
 
 import json
+import re
+
+import pytest
 
 from crosslayer.cli import main
-from crosslayer.core.artifacts.report_html import render_html
+from crosslayer.core.artifacts.report_html import _raw, render_html
 from crosslayer.core.diagnosis import localize
 from crosslayer.core.verdict import Verdict
 from tests.core.test_localize import DESCRIPTION, result
 from tests.core.test_runner import FakeAdapter, experiment, runner
 
 
-def _manifest(verdict: str = "fail") -> dict:
-    return {
-        "run_id": "r1", "verdict": verdict, "mode": "run", "config_hash": "0" * 16,
-        "experiment": {"name": "demo", "seed": 1},
-        "adapter": {"name": "fake", "adapter_version": "1", "system": "demo"},
-    }
+def _page(tmp_path, results=(), verdict="fail", localization=None, **manifest) -> str:
+    """A report over an empty bundle: what the page says without any evidence to read."""
+    (tmp_path / "contracts.json").write_text(json.dumps({"contracts": []}), encoding="utf-8")
+    doc = {"run_id": "r1", "verdict": verdict, "mode": "execute", "config_hash": "0" * 16, "started_at": "2026-12-01T10:00:00.000Z",
+           "experiment": {"name": "demo", "seed": 1}, "adapter": {"name": "fake", "adapter_version": "1", "system": "demo"}, **manifest}
+    return render_html(doc, results, {"execute": 1.0}, localization, bundle=tmp_path, system=DESCRIPTION)
 
 
 def _results():
@@ -28,44 +31,52 @@ def _results():
     ]
 
 
-def test_localization_step_ranks_hypotheses_and_links_contracts():
+def _anchors(page: str) -> list[str]:
+    return re.findall(r'<h2 id="([^"]+)">', page)
+
+
+def test_a_failing_report_ranks_the_origin_and_links_contracts_to_their_rows(tmp_path):
     results = _results()
-    loc = localize(DESCRIPTION, results).to_dict()
-    page = render_html(_manifest(), results, None, loc)
-    assert page.count("data-step-panel=") == 6 and "--steps:6" in page
-    assert "Step 5 of 6" in page and "Locate the fault" in page
-    assert "#1 <code>b</code>" in page
-    # evidence and counter-evidence link to rows of the contract table
-    assert 'data-contract-link="contract-bc_2e_count"' in page
-    assert 'id="contract-bc_2e_count"' in page and 'id="contract-ab_2e_ok"' in page
-    assert "passed (" in page and "Not weighed (inconclusive)" in page
+    page = _page(tmp_path, results, localization=localize(DESCRIPTION, results).to_dict())
+    assert _anchors(page) == ["failures", "origin", "timeline", "map", "contracts", "details"]
+    assert "1 of 3 contracts failed." in page and "The fault most likely started in b" in page
+    assert "Not weighed, because they were inconclusive" in page
+    targets, links = set(re.findall(r' id="([^"]+)"', page)), set(re.findall(r'href="#([^"]+)"', page))
+    assert {"contract-bc.count", "contract-ab.ok"} <= links <= targets
 
 
-def test_localization_values_are_escaped():
+@pytest.mark.parametrize("verdict, results, says", [
+    ("pass", [result("ab.ok", "a", "b", Verdict.PASS)], "1 of 1 contract held"),
+    ("inconclusive", [result("ab.ok", "a", "b", Verdict.INCONCLUSIVE)], "This is not a pass."),
+    ("error", [], "This says nothing about the system.")])
+def test_other_verdicts_say_what_they_mean_and_name_no_origin(tmp_path, verdict, results, says):
+    page = _page(tmp_path, results, verdict, errors=[{"stage": "build", "message": "no <compiler>"}] if verdict == "error" else [])
+    assert says in page and "most likely started" not in page and "origin" not in _anchors(page)
+    assert ("no &lt;compiler&gt;" in page) == (verdict == "error")
+
+
+def test_values_are_escaped(tmp_path):
     loc = {"method": "m", "status": "confident", "reason": "<b>x</b>", "hypotheses": [
         {"subsystem": "<i>", "interface": None, "probability": 1.0,
          "evidence": [{"contract": "<c>", "role": "source", "boundary": "<i> -> y"}], "counter_evidence": []}]}
-    page = render_html(_manifest(), [], None, loc)
-    assert "<b>x</b>" not in page and "<i>" not in page.split("<main", 1)[1].replace("<i></i>", "")
+    page = _page(tmp_path, [result("x.y", "<i>", "<u>", Verdict.FAIL, at=1)], localization=loc)
+    assert not re.search(r"<(b|c|i|u)>", page)
     assert "&lt;b&gt;x&lt;/b&gt;" in page and "&lt;i&gt;" in page
 
 
-def test_run_without_failures_says_nothing_to_rank():
-    loc = localize(DESCRIPTION, [result("ab.ok", "a", "b", Verdict.PASS)]).to_dict()
-    page = render_html(_manifest("pass"), [], None, loc)
-    assert "nothing to rank" in page and "no_failures" in page
+@pytest.mark.parametrize("ref, link", [
+    ("raw_artifacts/a b.log#L3", 'href="raw_artifacts/a%20b.log"'), ("raw_artifacts/../../x#L1", None), ("javascript:alert(1)", None),
+    ("https://example.com/raw_artifacts/x", None), ("raw_artifacts/..\\x", None)])
+def test_only_raw_files_of_the_bundle_become_links(ref, link):
+    assert (link in _raw(ref)) if link else ("<a" not in _raw(ref))
 
 
-def test_report_without_localization_keeps_five_steps():
-    page = render_html(_manifest(), _results(), None)
-    assert page.count("data-step-panel=") == 5 and "--steps:5" in page
-    assert "Locate the fault" not in page and "Step 5 of 5" in page
-
-
-def test_runner_writes_localization_step(tmp_path):
-    res = runner(tmp_path, FakeAdapter()).run(experiment(tmp_path))
+def test_a_real_failing_run_shows_the_raw_line_of_its_first_failure(tmp_path):
+    res = runner(tmp_path, FakeAdapter()).run(experiment(tmp_path, faults=["lose_ack"]))
     page = (res.bundle_dir / "report.html").read_text(encoding="utf-8")
-    assert page.count("data-step-panel=") == 6 and "Locate the fault" in page
+    line = (res.bundle_dir / "raw_artifacts" / "app.log").read_text(encoding="utf-8").splitlines()[0]
+    assert f'<pre tabindex="0">{line}</pre>' in page and 'href="raw_artifacts/app.log"' in page
+    assert "Injected fault: lose_ack in server" in page and "<svg class=\"chart wide\"" in page
 
 
 def test_show_prints_top_three_and_tolerates_older_bundles(tmp_path, capsys):

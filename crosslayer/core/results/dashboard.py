@@ -5,9 +5,10 @@ the same index always gives the same page. The page has no scripts and loads no
 network resources; charts are inline SVG with a table beside each, so every
 number is readable without rendering the chart.
 
-Sections: suite health per day, failing contracts of each experiment's latest
-run grouped by owner, regressions, flaky contracts, and localization accuracy
-per day. Localization is scored from the indexed top hypotheses against the
+What needs action comes first: regressions, then the failing contracts of each
+experiment's latest run grouped by owner. The experiments with their recent
+runs, health per day, flaky contracts and localization accuracy per day follow.
+Localization is scored from the indexed top hypotheses against the
 ground truth (or, failing that, the first labeled fault), the same rule as
 ``crosslayer localize --score``; the index keeps three hypotheses, so top-3 is
 the widest rank it can score.
@@ -16,9 +17,9 @@ the widest rank it can score.
 from __future__ import annotations
 
 from collections import defaultdict
-from html import escape
 from typing import Any, Mapping, Sequence
 
+from crosslayer.core.artifacts.web import badge, contents, document, h, legend, plural, section, segments, strip, table, tiles, when
 from crosslayer.core.results.flaky import RUN_SUBJECT, find_flaky, repeated_series
 from crosslayer.core.results.regressions import analyze
 
@@ -26,26 +27,8 @@ VERDICTS = ("pass", "fail", "error", "inconclusive")
 BAD = ("fail", "error")
 NO_OWNER = "(no owner)"
 
-_STYLE = """
-:root{color-scheme:light dark;--bg:#fff;--fg:#14202e;--muted:#5b6b7c;--line:#d5dde6;--panel:#f5f8fb;
---pass:#1a8f4c;--fail:#c9304a;--error:#8a45c7;--inconclusive:#b27a00;--accent:#1f6fb2;
-font-family:system-ui,sans-serif}
-@media(prefers-color-scheme:dark){:root{--bg:#0b1522;--fg:#e6eef7;--muted:#9bacbf;--line:#243750;--panel:#101e30;
---pass:#4ade80;--fail:#fb7185;--error:#c084fc;--inconclusive:#fbbf24;--accent:#60a5fa}}
-body{margin:0;background:var(--bg);color:var(--fg);line-height:1.45}
-main{max-width:1040px;margin:auto;padding:24px 16px 48px}
-h1{margin:0 0 4px}h2{margin:36px 0 8px;border-bottom:1px solid var(--line);padding-bottom:4px}
-.muted{color:var(--muted)}code{font-family:ui-monospace,Consolas,monospace;overflow-wrap:anywhere}
-.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:16px 0}
-.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 14px}
-.card strong{display:block;font-size:1.5rem}
-.wrap{overflow-x:auto}table{border-collapse:collapse;width:100%;font-size:.9rem}
-th,td{text-align:left;padding:6px 10px;border-bottom:1px solid var(--line);vertical-align:top}
-th{color:var(--muted);font-size:.75rem;text-transform:uppercase;letter-spacing:.06em}
-.v-pass{color:var(--pass)}.v-fail{color:var(--fail)}.v-error{color:var(--error)}.v-inconclusive{color:var(--inconclusive)}
-.chart{width:100%;height:auto;max-height:240px}.chart text{fill:var(--muted);font-size:10px}
-.legend span{margin-right:14px}.legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:4px}
-"""
+HISTORY = 12
+"""Runs shown in an experiment's history."""
 
 
 def _day(run: dict[str, Any]) -> str:
@@ -56,45 +39,39 @@ def _pct(hits: int, total: int) -> str:
     return f"{100 * hits / total:.0f}%" if total else "-"
 
 
-def _verdict(v: str) -> str:
-    return f'<span class="v-{escape(v)}">{escape(v)}</span>'
+def _name(row: Mapping[str, Any]) -> str:
+    return h(row["experiment"]) + ("" if row["seed"] is None else f' <span class="muted nowrap">seed {h(row["seed"])}</span>')
 
 
-def _table(headers: Sequence[str], rows: Sequence[Sequence[str]], empty: str) -> str:
-    if not rows:
-        return f'<p class="muted">{escape(empty)}</p>'
-    head = "".join(f"<th>{escape(h)}</th>" for h in headers)
-    body = "".join("<tr>" + "".join(f"<td>{cell}</td>" for cell in row) + "</tr>" for row in rows)
-    return f'<div class="wrap"><table><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table></div>'
-
-
-def _bars(days: Sequence[str], series: Mapping[str, Sequence[int]], label: str,
-          names: Mapping[str, str] | None = None) -> str:
-    """Stacked bars, one per day; each bar carries a <title> with its numbers."""
-    names = names or {}
+def _bars(days: Sequence[str], series: Mapping[str, Sequence[int]], label: str, names: Mapping[str, str]) -> str:
+    """Stacked bars, one per day; each bar carries a <title> with its numbers. Fewer than three days show no trend."""
+    if len(days) < 3:
+        return ""
     totals = [sum(series[k][i] for k in series) for i in range(len(days))]
-    peak = max(totals, default=0) or 1
-    width, height, left, bottom = 640, 200, 30, 22
-    slot = (width - left) / max(len(days), 1)
-    bar = min(slot * 0.7, 40)
-    parts = [f'<svg class="chart" viewBox="0 0 {width} {height}" role="img" aria-label="{escape(label)}">']
-    parts.append(f'<text x="2" y="12">{peak}</text><text x="2" y="{height - bottom}">0</text>')
+    peak = max(totals) or 1
+    width, height, left, bottom = 960, 220, 36, 24
+    slot = (width - left) / len(days)
+    bar = min(slot * 0.7, 36)
+    parts = [f'<svg class="chart wide" viewBox="0 0 {width} {height}" role="img" aria-label="{h(label)}. The table has the same numbers.">']
+    for value in sorted({0, peak // 2, peak}):
+        y = height - bottom - (height - bottom - 16) * value / peak
+        parts.append(f'<line class="grid" x1="{left}" y1="{y:.1f}" x2="{width}" y2="{y:.1f}"/>'
+                     f'<text class="axis" x="{left - 8}" y="{y + 4:.1f}" text-anchor="end">{value}</text>')
     for i, day in enumerate(days):
         x = left + i * slot + (slot - bar) / 2
         y = float(height - bottom)
         for kind, counts in series.items():
-            h = (height - bottom - 16) * counts[i] / peak
-            if h > 0:
-                y -= h
-                parts.append(f'<rect x="{x:.1f}" y="{y:.1f}" width="{bar:.1f}" height="{h:.1f}" fill="var(--{kind})"/>')
-        detail = ", ".join(f"{counts[i]} {names.get(kind, kind)}" for kind, counts in series.items() if counts[i])
+            tall = (height - bottom - 16) * counts[i] / peak
+            if tall > 0:
+                y -= tall
+                parts.append(f'<rect class="f-{kind}" x="{x:.1f}" y="{y:.1f}" width="{bar:.1f}" height="{max(tall - 2, 1):.1f}" rx="2"/>')
+        detail = ", ".join(f"{counts[i]} {names[kind]}" for kind, counts in series.items() if counts[i])
         parts.append(f'<rect x="{x:.1f}" y="16" width="{bar:.1f}" height="{height - bottom - 16}" fill="transparent">'
-                     f"<title>{escape(day)}: {escape(detail)}</title></rect>")
+                     f"<title>{h(day)}: {h(detail)}</title></rect>")
         if len(days) <= 14 or i % max(len(days) // 7, 1) == 0:
-            parts.append(f'<text x="{x:.1f}" y="{height - 6}">{escape(day[5:])}</text>')
+            parts.append(f'<text class="axis" x="{x + bar / 2:.1f}" y="{height - 6}" text-anchor="middle">{h(day[5:])}</text>')
     parts.append("</svg>")
-    legend = "".join(f'<span><i style="background:var(--{k})"></i>{escape(names.get(k, k))}</span>' for k in series)
-    return "".join(parts) + f'<p class="legend muted">{legend}</p>'
+    return f'<figure tabindex="0" role="group" aria-label="{h(label)}">{"".join(parts)}</figure>{legend({k: names[k] for k in series})}'
 
 
 def health_by_day(runs: Sequence[dict[str, Any]]) -> tuple[list[str], dict[str, list[int]]]:
@@ -153,73 +130,66 @@ def localization_by_day(runs: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
     return [days[d] for d in sorted(days)]
 
 
-def _health_section(health: Sequence[dict[str, Any]]) -> str:
-    days = [h["day"] for h in health]
-    counts = {k: [h[k] for h in health] for k in VERDICTS}
-    rows = [[escape(h["day"])] + [str(h[k]) for k in VERDICTS] + [_pct(h["pass"], sum(h[k] for k in VERDICTS))]
-            for h in health]
-    return ("<h2>Suite health</h2><p class=\"muted\">Runs started per day (UTC) by verdict.</p>"
-            + _bars(days, counts, "Runs per day by verdict")
-            + _table(["Day", *VERDICTS, "Pass rate"], rows, "No runs."))
-
-
-def _owners_section(owners: Sequence[dict[str, Any]]) -> str:
-    rows = []
-    for entry in owners:
-        for c in entry["contracts"]:
-            seed = "" if c["seed"] is None else f" seed {c['seed']}"
-            rows.append([escape(entry["owner"]), f"<code>{escape(c['contract_id'])}</code>", _verdict(c["verdict"]),
-                         escape(c["experiment"] + seed), escape(str(c.get("severity") or "-")),
-                         escape(c.get("summary") or "")])
-    return ("<h2>Failing contracts by owner</h2><p class=\"muted\">From the latest run of each experiment and seed.</p>"
-            + _table(["Owner", "Contract", "Verdict", "Experiment", "Severity", "Summary"], rows,
-                     "No failing contracts in the latest runs."))
+def series_history(runs: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Each experiment and seed with its latest run and the verdicts of its last runs, oldest first; bad ones lead."""
+    verdicts: dict[tuple[str, int | None], list[str]] = defaultdict(list)
+    for r in sorted(runs, key=lambda r: (r["started_at"] or "", r["run_id"])):
+        verdicts[(r["experiment"], r["seed"])].append(r["verdict"])
+    rows = [{"experiment": r["experiment"], "seed": r["seed"], "verdict": r["verdict"], "run_id": r["run_id"],
+             "started_at": r["started_at"], "runs": len(verdicts[(r["experiment"], r["seed"])]),
+             "history": verdicts[(r["experiment"], r["seed"])][-HISTORY:]} for r in latest_per_series(runs)]
+    return sorted(rows, key=lambda r: r["verdict"] not in BAD)  # stable, so names stay in order within each half
 
 
 def _regressions_section(regressions: Sequence[dict[str, Any]]) -> str:
-    rows = []
-    for r in regressions:
-        seed = "" if r["seed"] is None else f" seed {r['seed']}"
-        rows.append([escape(r["experiment"] + seed), f"<code>{escape(r['subject'])}</code>", escape(r["summary"]),
-                     f"<code>{escape(r['first_seen_run'])}</code>", escape(r["first_seen_at"] or "-"),
-                     str(r["runs_since"])])
-    return ("<h2>Regressions</h2><p class=\"muted\">The latest run got worse than the last different one; "
-            "linked to the first run where it appeared.</p>"
-            + _table(["Experiment", "Subject", "Change", "First seen in", "At", "Runs since"], rows, "No regressions."))
+    rows = [(_name(r), "the run" if r["subject"] == RUN_SUBJECT else f"<code>{h(r['subject'])}</code>", h(r["summary"]),
+             f"<code>{h(r['first_seen_run'])}</code>", h(when(r["first_seen_at"])), str(r["runs_since"])) for r in regressions]
+    return table("Regressions", ("Experiment", "Subject", "Change", "First seen in", "At", "#Runs since"), rows, "No regressions.")
+
+
+def _owners_section(owners: Sequence[dict[str, Any]]) -> str:
+    rows: list[Sequence[str]] = []
+    for entry in owners:
+        rows.append(f"{h(entry['owner'])}: {len(entry['contracts'])} failing")
+        rows += [(f"<code>{h(c['contract_id'])}</code>", badge(c["verdict"]), _name(c), h(c.get("severity") or "-"), h(c.get("summary")))
+                 for c in entry["contracts"]]
+    return table("Failing contracts by owner", ("Contract", "Verdict", "Experiment", "Severity", "Summary"), rows,
+                 "No failing contracts in the latest runs.")
+
+
+def _series_section(series: Sequence[dict[str, Any]]) -> str:
+    rows = [(_name(r), badge(r["verdict"]), strip(r["history"]), str(r["runs"]), h(when(r["started_at"])),
+             f"<code>{h(r['run_id'])}</code>") for r in series]
+    return table("Experiments", ("Experiment", "Latest", "Recent runs", "#Runs", "Last run at", "Last run"), rows, "No experiments.")
+
+
+def _health_section(health: Sequence[dict[str, Any]]) -> str:
+    counts = {k: [d[k] for d in health] for k in VERDICTS}
+    rows = [(h(d["day"]), segments({k: d[k] for k in VERDICTS}), *(str(d[k]) for k in VERDICTS), _pct(d["pass"], sum(d[k] for k in VERDICTS)))
+            for d in health]
+    return (_bars([d["day"] for d in health], counts, "Runs per day by verdict", {k: k for k in VERDICTS})
+            + table("Runs per day", ("Day", "Split", *(f"#{k.capitalize()}" for k in VERDICTS), "#Pass rate"), rows, "No runs."))
 
 
 def _flaky_section(flaky: Mapping[str, Any]) -> str:
-    findings = flaky["findings"]
-    rows = []
-    for f in findings:
-        seed = "" if f["seed"] is None else f" seed {f['seed']}"
-        counts = ", ".join(f"{n} {v}" for v, n in f["counts"].items())
-        rows.append([escape(f["experiment"] + seed),
-                     "run verdict" if f["subject"] == RUN_SUBJECT else f"<code>{escape(f['subject'])}</code>",
-                     escape(counts), str(f["flips"]), f"<code>{escape(f['first_flip_run'])}</code>"])
-    note = f"{flaky['checked']} repeated configuration(s) checked, {len(findings)} flaky."
-    return ("<h2>Flaky contracts</h2><p class=\"muted\">Verdicts that differ between runs with the same experiment, seed, "
-            f"and config hash. {escape(note)}</p>"
-            + _table(["Experiment", "Subject", "Verdicts", "Flips", "First differed in"], rows, "Nothing flaky."))
+    rows = [(_name(f), "the run" if f["subject"] == RUN_SUBJECT else f"<code>{h(f['subject'])}</code>",
+             h(", ".join(f"{n} {v}" for v, n in f["counts"].items())), str(f["flips"]), f"<code>{h(f['first_flip_run'])}</code>")
+            for f in flaky["findings"]]
+    return (f"<p>{plural(flaky['checked'], 'repeated configuration')} checked, {len(rows)} flaky.</p>"
+            + table("Flaky contracts", ("Experiment", "Subject", "Verdicts", "#Flips", "First differed in"), rows, "Nothing flaky."))
 
 
 def _localization_section(loc: Mapping[str, Any]) -> str:
-    rows_data = loc["days"]
-    rows = [[escape(r["day"]), str(r["scored"]), f"{r['top1']} ({_pct(r['top1'], r['scored'])})",
-             f"{r['top3']} ({_pct(r['top3'], r['scored'])})"] for r in rows_data]
-    total = (f"Overall: {loc['top1']}/{loc['scored']} top-1, {loc['top3']}/{loc['scored']} top-3."
-             if loc["scored"] else "")
-    chart = ""
-    if rows_data:
-        days = [r["day"] for r in rows_data]
-        chart = _bars(days, {"pass": [r["top1"] for r in rows_data],
-                             "inconclusive": [r["top3"] - r["top1"] for r in rows_data],
-                             "fail": [r["scored"] - r["top3"] for r in rows_data]},
-                      "Localization outcomes per day",
-                      {"pass": "top-1", "inconclusive": "rank 2-3", "fail": "missed"})
-    return ("<h2>Localization accuracy</h2><p class=\"muted\">Runs with a labeled fault or ground truth, scored on the "
-            f"indexed top three hypotheses. {escape(total)}</p>" + chart
-            + _table(["Day", "Scored", "Top-1", "Top-3"], rows, "No indexed run has both a labeled fault and a localization."))
+    days = loc["days"]
+    split = {"pass": [d["top1"] for d in days], "inconclusive": [d["top3"] - d["top1"] for d in days],
+             "fail": [d["scored"] - d["top3"] for d in days]}
+    rows = [(h(d["day"]), segments({k: split[k][i] for k in split}), str(d["scored"]), f"{d['top1']} ({_pct(d['top1'], d['scored'])})",
+             f"{d['top3']} ({_pct(d['top3'], d['scored'])})") for i, d in enumerate(days)]
+    total = (f"<p>Overall: {loc['top1']}/{loc['scored']} top-1, {loc['top3']}/{loc['scored']} top-3.</p>" if loc["scored"] else "")
+    return (total + _bars([d["day"] for d in days], split, "Localization outcomes per day",
+                          {"pass": "ranked first", "inconclusive": "ranked second or third", "fail": "missed"})
+            + table("Localization per day", ("Day", "Split", "#Scored", "#Top-1", "#Top-3"), rows,
+                    "No indexed run has both a labeled fault and a localization."))
 
 
 def dashboard_data(runs: Sequence[dict[str, Any]], *, title: str = "CrossLayer dashboard") -> dict[str, Any]:
@@ -242,6 +212,7 @@ def dashboard_data(runs: Sequence[dict[str, Any]], *, title: str = "CrossLayer d
                     "failing_series": sum(r["verdict"] in BAD for r in latest),
                     "regressions": len(regressions), "flaky": len(flaky),
                     "data_through": max((r["started_at"] or "" for r in runs), default="") or None},
+        "series": series_history(runs),
         "health": [{"day": d, **{k: counts[k][i] for k in VERDICTS}} for i, d in enumerate(days)],
         "failing_by_owner": [{"owner": owner, "contracts": items}
                              for owner, items in failing_by_owner(latest).items()],
@@ -257,18 +228,38 @@ def render_dashboard(runs: Sequence[dict[str, Any]], *, title: str = "CrossLayer
     return render_dashboard_data(dashboard_data(runs, title=title))
 
 
+def _answer(summary: Mapping[str, Any]) -> str:
+    if not summary["series"]:
+        return "Nothing is indexed yet."
+    total, failing = plural(summary["series"], "experiment"), summary["failing_series"]
+    first = f"{failing} of {total} failed in the latest run." if failing else f"No failure in the latest run of {total}."
+    return f"{first} {plural(summary['regressions'], 'regression')}, {summary['flaky']} flaky."
+
+
 def render_dashboard_data(data: Mapping[str, Any]) -> str:
     """The HTML page for the document :func:`dashboard_data` returns."""
-    title, summary = data["title"], data["summary"]
-    cards = [("Runs indexed", summary["runs"]), ("Experiment series", summary["series"]),
-             ("Series failing now", summary["failing_series"]), ("Regressions", summary["regressions"]),
-             ("Flaky", summary["flaky"])]
-    card_html = "".join(f'<div class="card">{escape(k)}<strong>{v}</strong></div>' for k, v in cards)
-    body = "".join([_health_section(data["health"]), _owners_section(data["failing_by_owner"]),
-                    _regressions_section(data["regressions"]), _flaky_section(data["flaky"]),
-                    _localization_section(data["localization"])])
-    return (f'<!doctype html><html lang="en"><head><meta charset="utf-8">'
-            f'<meta name="viewport" content="width=device-width,initial-scale=1"><title>{escape(title)}</title>'
-            f"<style>{_STYLE}</style></head><body><main><h1>{escape(title)}</h1>"
-            f'<p class="muted">Data through {escape(summary["data_through"] or "-")}. Built from the run index only.</p>'
-            f'<div class="cards">{card_html}</div>{body}</main></body></html>\n')
+    title, summary, owners = data["title"], data["summary"], data["failing_by_owner"]
+    # Green only if every latest run passed: an inconclusive one is not a pass.
+    tone = " t-bad" if summary["failing_series"] or summary["regressions"] else (
+        " t-good" if data["series"] and all(r["verdict"] == "pass" for r in data["series"]) else "")
+    banner = (f'<div class="banner{tone}"><h1>{h(title)}</h1><p class="answer">{h(_answer(summary))}</p>'
+              f'<p class="meta">Data through {h(when(summary["data_through"]))}. Built from the run index only.</p></div>')
+    boxes = tiles([("Runs indexed", summary["runs"], ""), ("Experiments", summary["series"], "counted per seed"),
+                   ("Failing now", summary["failing_series"], ""), ("Regressions", summary["regressions"], ""),
+                   ("Flaky", summary["flaky"], "")])
+    parts = [
+        ("regressions", "Regressions", "The latest run got worse than the last different one. Linked to the first run where it appeared.",
+         _regressions_section(data["regressions"]), summary["regressions"], True),
+        ("owners", "Failing contracts by owner", "From the latest run of each experiment and seed.", _owners_section(owners),
+         sum(len(o["contracts"]) for o in owners), True),
+        ("experiments", "Experiments", f"Failing ones first. Recent runs read from left to right, the last {HISTORY} at most.",
+         _series_section(data["series"]), summary["series"], False),
+        ("health", "Suite health", "Runs started per day (UTC) by verdict.", _health_section(data["health"]), None, False),
+        ("flaky", "Flaky contracts", "Verdicts that differ between runs with the same experiment, seed and configuration.",
+         _flaky_section(data["flaky"]), summary["flaky"], True),
+        ("localization", "Localization accuracy", "Runs with a labeled fault or ground truth, scored on the indexed top three hypotheses.",
+         _localization_section(data["localization"]), None, False),
+    ]
+    toc = contents((anchor, name, count, bad) for anchor, name, _, _, count, bad in parts)
+    body = "".join(section(anchor, name, html, lead) for anchor, name, lead, html, _, _ in parts)
+    return document(title, f'{banner}{boxes}<div class="layout">{toc}<div>{body}</div></div>', header="Dashboard")

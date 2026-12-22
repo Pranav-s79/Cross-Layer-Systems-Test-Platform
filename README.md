@@ -42,8 +42,8 @@ faults    silent_drop
   FAIL         pipeline.counter_conservation  held for 0/1 events
 ```
 
-Each violation in `report.md` and the interactive `report.html` points to its
-raw evidence, such as `raw_artifacts/sim.log#L315`.
+Each violation in `report.md` and in [`report.html`](docs/run-bundle.md#the-run-report)
+points to its raw evidence, such as `raw_artifacts/sim.log#L315`.
 
 ## A contract
 

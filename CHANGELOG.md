@@ -5,6 +5,10 @@ All notable changes are recorded here, in the
 
 ## [Unreleased]
 
+- Redesign `report.html`, the dashboard and the mutation report with one shared style. A run report now opens with the answer in one sentence, then each failed contract with the raw line behind it, the likely origin, a timeline, a map of the subsystems, all contracts and the run's details, on one page instead of six steps. The pages follow light and dark mode, reflow to a phone, print, and are tested for text contrast; no verdict is shown by color alone.
+- `crosslayer dashboard` lists every experiment with its latest verdict and its last runs, failing ones first; `--json` gains `series`.
+- The mutation score is no longer rounded before it is printed or compared with `--min-score`: 283 of 284 printed as 99.7% in the terminal and 99.6% in the report.
+- The mutation report no longer says that mutants the harness failed on are outside the score; they count as not detected.
 - Add `crosslayer test-contracts --junit PATH`: one JUnit file with a test case per contract test (`contract_id::name`, owner and severity as properties); a missed expectation is a `<failure>` with the expected and actual verdict.
 - Add `crosslayer verify PATH...`: verify several bundles, zips or directories of bundles in one call with a line per bundle and a total (`--json`: `ok` and `bundles`); exit 1 on any tampered bundle, 4 on an unreadable path.
 - Add `crosslayer compare --fail-on-change[=verdict|any]`: exit 1 when the candidate differs from the baseline (a contract verdict, or with `any` also the run verdict, a violation count, or the event fingerprint); `--json` gains `changed`.

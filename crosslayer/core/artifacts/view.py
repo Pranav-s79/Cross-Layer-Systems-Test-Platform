@@ -1,9 +1,10 @@
-"""A bundle read into checked, typed values.
+"""A run as the pages show it: read back from a stored bundle, or straight from a run that just ended.
 
 Hashes prove a bundle is what its author wrote, not that it has the right
-shape. This is the one place that reads a stored bundle's JSON: an upload is
-accepted only if it gets through here, so pages never meet a missing key or a
-list where a number belongs.
+shape. :func:`read_view` is the one place that reads a stored bundle's JSON for
+a page: the service accepts an upload only if it gets through here, so pages
+never meet a missing key or a list where a number belongs. :func:`run_view`
+takes the core's own objects, which need no checking.
 """
 
 from __future__ import annotations
@@ -11,10 +12,10 @@ from __future__ import annotations
 import datetime as dt
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
-from typing import Any, Callable, TypeVar
+from typing import Any, Callable, Mapping, Sequence, TypeVar
 
 from crosslayer.core.adapters.base import AdapterDescription, InterfaceSpec
 from crosslayer.core.artifacts.bundle import MANIFEST
@@ -79,6 +80,8 @@ class Suspect:
     probability: float
     evidence: tuple[tuple[str, str], ...]
     """(contract id, role) of each failing contract that points here."""
+    against: tuple[tuple[str, str], ...] = ()
+    """(contract id, role) of each contract that involves it and passed."""
 
 
 @dataclass(frozen=True)
@@ -101,6 +104,13 @@ class RunView:
     """(status, reason)."""
     suspects: tuple[Suspect, ...]
     system: AdapterDescription
+    mode: str = ""
+    faults: tuple[tuple[str, str], ...] = ()
+    """(name, targeted subsystem or empty) of each injected fault."""
+    stages: Mapping[str, float] = field(default_factory=dict)
+    """Seconds each stage of the run took."""
+    unweighed: tuple[str, ...] = ()
+    """Contracts the localization could not use, because they were inconclusive."""
 
     def results(self) -> list[ContractResult]:
         """The core's own result objects, for functions that take them."""
@@ -202,10 +212,12 @@ def _contract(raw: Any, where: str) -> ContractView:
 
 def _suspect(raw: Any, where: str) -> Suspect:
     h = _dict(raw, where)
-    evidence = tuple((_text(e.get("contract"), f"{where}.evidence.contract"), _text(e.get("role"), f"{where}.evidence.role"))
-                     for e in (_dict(e, f"{where}.evidence") for e in _list(h.get("evidence", []), f"{where}.evidence")))
+    evidence, against = (
+        tuple((_text(e.get("contract"), f"{where}.{key}.contract"), _text(e.get("role"), f"{where}.{key}.role"))
+              for e in (_dict(e, f"{where}.{key}") for e in _list(h.get(key, []), f"{where}.{key}")))
+        for key in ("evidence", "counter_evidence"))
     return Suspect(_text(h.get("subsystem"), f"{where}.subsystem"), _maybe(_text, h.get("interface"), f"{where}.interface"),
-                   _number(h.get("probability"), f"{where}.probability"), evidence)
+                   _number(h.get("probability"), f"{where}.probability"), evidence, against)
 
 
 def _system(bundle: Path) -> AdapterDescription:
@@ -251,8 +263,8 @@ def _read_view(bundle: Path) -> RunView:
     _text(events.get("fingerprint"), "events.fingerprint")
     files = {_text(f.get("path"), "files.path"): _int(f.get("bytes"), "files.bytes")
              for f in (_dict(f, "files") for f in _list(manifest.get("files"), "files"))}
-    for fault in _list(manifest.get("faults") or [], "faults"):
-        _dict(fault, "faults")
+    faults = tuple((_text(f.get("name"), "faults.name"), _text(f.get("target_subsystem") or "", "faults.target_subsystem"))
+                   for f in (_dict(f, "faults") for f in _list(manifest.get("faults") or [], "faults")))
     _maybe(_dict, manifest.get("ground_truth"), "ground_truth")
 
     contracts = tuple(_contract(c, f"contracts[{i}]")
@@ -260,8 +272,8 @@ def _read_view(bundle: Path) -> RunView:
     if len({c.id for c in contracts}) != len(contracts):
         raise Malformed("contracts.json has two results for one contract id")
     timings = _load(bundle, "timings.json") if "timings.json" in files else {}
-    for stage, seconds in _dict(timings.get("stages", {}), "timings.stages").items():
-        _number(seconds, f"timings.stages.{stage}")
+    stages = {stage: _number(seconds, f"timings.stages.{stage}")
+              for stage, seconds in _dict(timings.get("stages", {}), "timings.stages").items()}
     localization = _load(bundle, "localization.json") if "localization.json" in files else {}
     summary = _dict(manifest.get("localization") or {}, "localization")
     for i, top in enumerate(_list(summary.get("top") or [], "localization.top")):
@@ -281,7 +293,40 @@ def _read_view(bundle: Path) -> RunView:
                       _text(localization.get("reason") or "", "localization.reason")),
         suspects=tuple(_suspect(h, f"localization.hypotheses[{i}]")
                        for i, h in enumerate(_list(localization.get("hypotheses") or [], "localization.hypotheses"))),
-        system=_system(bundle))
+        system=_system(bundle), mode=_text(manifest.get("mode") or "", "mode"), faults=faults, stages=stages,
+        unweighed=tuple(_text(c, "localization.unresolved_contracts")
+                        for c in _list(localization.get("unresolved_contracts") or [], "localization.unresolved_contracts")))
+
+
+def run_view(manifest: Mapping[str, Any], results: Sequence[ContractResult], timings: Mapping[str, float],
+             localization: Mapping[str, Any], system: AdapterDescription) -> RunView:
+    """The view of a run that just ended, from the objects its bundle is written from."""
+    def contract(r: ContractResult) -> ContractView:
+        c = r.contract
+        findings = tuple(
+            Finding(str(f.kind), f.message, f.timestamp_ns,
+                    tuple(Evidence(e.event_id, e.event_type, e.subsystem, e.timestamp_ns, e.raw_artifact_ref) for e in f.evidence))
+            for f in r.findings)
+        return ContractView(c.id, c.title, c.owner, c.source, c.destination, str(c.severity), c.version, r.verdict, r.summary,
+                            r.error, r.first_violation_ns, findings, c)
+
+    def roles(items: Sequence[Mapping[str, Any]]) -> tuple[tuple[str, str], ...]:
+        return tuple((e["contract"], e.get("role", "")) for e in items)
+
+    experiment = manifest["experiment"]
+    return RunView(
+        run_id=manifest["run_id"], experiment=experiment["name"], description=experiment.get("description") or "",
+        seed=experiment["seed"], verdict=Verdict(manifest["verdict"]), started_at=manifest.get("started_at") or "",
+        finished_at=manifest.get("finished_at"), config_hash=manifest["config_hash"], adapter=manifest["adapter"]["name"],
+        event_count=(manifest.get("events") or {}).get("count", 0),
+        errors=tuple((e.get("stage", ""), e.get("message", "")) for e in manifest.get("errors") or []),
+        files={}, contracts=tuple(contract(r) for r in results),
+        localization=(localization.get("status", "not recorded"), localization.get("reason") or ""),
+        suspects=tuple(Suspect(s["subsystem"], s.get("interface"), s["probability"], roles(s.get("evidence", [])),
+                               roles(s.get("counter_evidence", []))) for s in localization.get("hypotheses", [])),
+        system=system, mode=manifest.get("mode", ""),
+        faults=tuple((f["name"], f.get("target_subsystem") or "") for f in manifest.get("faults") or []),
+        stages=dict(timings), unweighed=tuple(localization.get("unresolved_contracts") or ()))
 
 
 # Stored bundles never change, so a view read once stays right.

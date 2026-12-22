@@ -132,18 +132,14 @@ def test_passing_run_produces_complete_verified_bundle(tmp_path):
     assert props == {"severity": "major", "boundary": "client -> server", "version": "1"}
 
 
-def test_html_report_is_interactive_and_escapes_run_content(tmp_path):
+def test_html_report_escapes_run_content_and_allows_no_outside_resource(tmp_path):
     name = '<script>alert("unsafe")</script>'
     result = runner(tmp_path, FakeAdapter()).run(experiment(tmp_path, name=name))
     report = (result.bundle_dir / "report.html").read_text(encoding="utf-8")
 
     assert name not in report
     assert "&lt;script&gt;alert(&quot;unsafe&quot;)&lt;/script&gt;" in report
-    assert report.count("data-step-panel=") == 6
-    assert 'aria-label="Report steps"' in report
-    assert "data-previous" in report and "data-next" in report
-    assert "data-contract-search" in report and "data-contract-filter" in report
-    assert "Content-Security-Policy" in report
+    assert "default-src 'none'" in report and "Content-Security-Policy" in report
 
 
 def test_timings_cover_every_stage_and_stay_out_of_the_fingerprint(tmp_path):

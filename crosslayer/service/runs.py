@@ -16,14 +16,14 @@ from crosslayer.core.artifacts.export import export_bundle
 from crosslayer.core.artifacts.first_failure import first_failure
 from crosslayer.core.errors import ConfigError
 from crosslayer.core.orchestrator.compare import Comparison, compare_bundles, explain_comparison
-from crosslayer.core.results.dashboard import failing_by_owner
+from crosslayer.core.results.dashboard import HISTORY, failing_by_owner
 from crosslayer.core.results.index import parse_since
 from crosslayer.core.results.regressions import BAD
 from crosslayer.core.verdict import Verdict
 from crosslayer.service import registry
 from crosslayer.service.auth import Principal, Role
 from crosslayer.service.store import run_rows
-from crosslayer.service.view import RunView, stored_view
+from crosslayer.core.artifacts.view import RunView, stored_view
 from crosslayer.service.web import HttpError, Request, Response, Route, json_response, url
 
 if TYPE_CHECKING:
@@ -81,7 +81,11 @@ def overview(service: "Service", who: Principal) -> dict[str, Any]:
                         break
                     streak.append(h)
                 item["since_run"], item["since"], item["runs_failing"] = streak[-1]["run_id"], streak[-1]["started_at"], len(streak)
-    return {"experiments": [{**row, "previous_run": previous} for row, previous in series],
+    verdicts: dict[tuple[str, int | None], list[str]] = {}
+    for row in reversed(rows):  # oldest first
+        verdicts.setdefault((row["experiment"], row["seed"]), []).append(row["verdict"])
+    return {"experiments": [{**row, "previous_run": previous, "history": verdicts[(row["experiment"], row["seed"])][-HISTORY:]}
+                            for row, previous in series],
             "failing": [{"owner": owner, "contracts": items} for owner, items in owners.items()]}
 
 

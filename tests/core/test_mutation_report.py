@@ -166,7 +166,7 @@ def test_headline_shows_both_scores_with_denominators_and_every_exclusion(render
 
 @pytest.mark.parametrize("render", [render_markdown, render_html])
 def test_every_percentage_is_followed_by_its_counts(render):
-    text = re.sub(r"(?s)<style>.*?</style>|style=\"[^\"]*\"", "", render(example()))
+    text = re.sub(r"(?s)<style>.*?</style>|<rect [^>]*>", "", render(example()))
     assert re.findall(r"\d%", text) and not re.findall(r"\d%(?! \(\d+/\d+\))", text)
 
 
@@ -195,7 +195,7 @@ def test_sections_come_in_order_with_survivors_before_scores():
     tags = Page(render_html(example())).tags
     ids = [a["id"] for tag, a in tags if tag == "h2"]
     assert ids == ["survivors", "inconclusive", "errors", "scores", "contracts", "localization", "excluded", "mutants"]
-    assert [a["href"] for tag, a in tags if tag == "a"] == [f"#{i}" for i in ids]
+    assert [a["href"] for tag, a in tags if tag == "a"] == ["#main", *(f"#{i}" for i in ids)]
 
 
 # -- survivors and the change display ----------------------------------------
@@ -266,8 +266,8 @@ def test_score_tables_sort_worst_first_then_by_name_and_unscored_last():
     assert md_table(render_markdown(r), "By subsystem")[1:] == [[f"`{n}`", *rest] for n, *rest in expected]
     page = Page(render_html(r))
     assert page.tables["Score by subsystem, worst first"][1:] == expected
-    bars = [a["style"] for tag, a in page.tags if tag == "span" and "style" in a]
-    assert bars[:3] == ["width:25.0%", "width:25.0%", "width:100.0%"] and "width:n/a" not in "".join(bars)
+    bars = [a["width"] for tag, a in page.tags if tag == "rect" and a.get("height") == "8"]
+    assert bars[:4] == ["40.0%", "25.0%", "25.0%", "100.0%"]  # the overall score, then each row that has one
 
 
 def test_battery_rows_keep_battery_order_and_count_first_detections():
@@ -375,8 +375,9 @@ def test_html_escapes_every_dynamic_text():
     parsed = Page(page)
     assert not {"script", "b"} & {tag for tag, _ in parsed.tags}
     assert "".join(parsed.text).count(NASTY) > 30  # and it reads back exactly
-    assert {"class", "id", "style", "role", "aria-label", "aria-hidden", "tabindex", "scope", "href", "lang", "charset",
-            "name", "content", "http-equiv"} >= {a for _, attrs in parsed.tags for a in attrs}
+    assert {"class", "id", "role", "aria-label", "aria-labelledby", "aria-hidden", "tabindex", "scope", "href", "lang", "charset",
+            "name", "content", "http-equiv", "viewbox", "focusable", "x", "y", "width", "height", "rx", "fill"
+            } >= {a for _, attrs in parsed.tags for a in attrs}
 
 
 @pytest.mark.parametrize("heading, columns", [("Survivors", 6), ("Inconclusive mutants", 6), ("Error mutants", 6),
@@ -453,7 +454,7 @@ def test_html_supports_both_colour_schemes_and_assistive_technology():
     parsed = Page(page)
     names = [tag for tag, _ in parsed.tags]
     assert "prefers-color-scheme:dark" in page and '<html lang="en">' in page
-    assert names.count("table") == names.count("caption") == page.count('<div class="wrap" role="region"') > 8
+    assert names.count("table") == names.count("caption") == page.count('<div class="wrap" role="group"') > 8
     assert {a.get("scope") for tag, a in parsed.tags if tag == "th"} == {"col", "row"}
     for rows in parsed.tables.values():
         assert len({len(row) for row in rows}) == 1

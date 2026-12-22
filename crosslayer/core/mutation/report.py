@@ -17,34 +17,13 @@ from html import escape
 from typing import Any, Iterable, Mapping, NamedTuple, Sequence, Union
 
 from crosslayer.core.artifacts.report import format_timestamp
+from crosslayer.core.artifacts.web import contents, document, meter, tiles
 
 EXCLUDED = {"equivalent": "reviewed: no test can detect it", "identical": "built to the same artifact as the original",
             "stillborn": "the compiler rejected it"}
 STATUSES = ("killed", "timeout", "survived", "inconclusive", "error", *EXCLUDED)
 NO_SUBSYSTEM = "unlabeled"
 NO_GUESS = "(no guess)"
-
-_STYLE = """
-:root{color-scheme:light dark;--bg:#fff;--fg:#14202e;--muted:#5b6b7c;--line:#d5dde6;--panel:#f5f8fb;
---good:#1a7a42;--bad:#c9304a;--warn:#8f6200;--accent:#1f6fb2;--del:#fbdfe3;--ins:#d5f2df;font-family:system-ui,sans-serif}
-@media(prefers-color-scheme:dark){:root{--bg:#0b1522;--fg:#e6eef7;--muted:#9bacbf;--line:#243750;--panel:#101e30;
---good:#4ade80;--bad:#fb7185;--warn:#fbbf24;--accent:#60a5fa;--del:#5a1f2c;--ins:#164a2c}}
-body{margin:0;background:var(--bg);color:var(--fg);line-height:1.45}
-main{max-width:1400px;margin:auto;padding:24px 16px 48px}h1{margin:0 0 4px;overflow-wrap:anywhere}h2{margin:36px 0 8px;border-bottom:1px solid var(--line);padding-bottom:4px}
-h3{margin:24px 0 6px}a{color:var(--accent)}.muted,caption{color:var(--muted)}
-code{font-family:ui-monospace,Consolas,monospace;overflow-wrap:anywhere}td code,th code{white-space:pre}
-.headline{font-size:1.5rem;margin:8px 0}.callout{border-left:4px solid var(--warn);background:var(--panel);padding:10px 14px}
-nav ul{display:flex;flex-wrap:wrap;gap:4px 18px;list-style:none;padding:10px 14px;background:var(--panel);border:1px solid var(--line);border-radius:10px}
-.wrap{overflow-x:auto}table{border-collapse:collapse;width:100%;font-size:.9rem}caption{text-align:left;padding:4px 10px;font-size:.85rem}
-th,td{text-align:left;padding:6px 10px;border-bottom:1px solid var(--line);vertical-align:top}td:last-child{min-width:16rem}
-thead th{color:var(--muted);font-size:.8rem}tbody th{font-weight:600}
-del{background:var(--del);text-decoration:line-through}ins{background:var(--ins);text-decoration:underline}
-.bar{display:block;width:140px;height:8px;margin-top:4px;background:var(--panel);border:1px solid var(--line)}
-.bar span{display:block;height:100%;background:var(--accent)}
-.s-killed,.s-timeout{color:var(--good)}.s-survived,.s-error{color:var(--bad)}.s-inconclusive{color:var(--warn)}
-details td:nth-child(5){min-width:9rem}details{border:1px solid var(--line);border-radius:10px;padding:8px 12px;margin:8px 0}summary{cursor:pointer}
-"""
-
 
 class _Code(NamedTuple):
     parts: tuple[tuple[str, str], ...]  # (text, mark): mark is "", "del" or "ins"
@@ -115,7 +94,7 @@ def _codes(values: Iterable[Any]) -> Line:
 
 def _bar(fraction: float) -> Inline:
     """A score bar: decoration for the numbers beside it, so Markdown leaves it out."""
-    return _Markup("", f'<span class="bar" aria-hidden="true"><span style="width:{100 * fraction:.1f}%"></span></span>')
+    return _Markup("", meter(fraction))
 
 
 def _marked(head: str, changed: str, tail: str, mark: str) -> Inline:
@@ -190,7 +169,7 @@ def _header(results: Mapping[str, Any]) -> list[Block]:
                             "and the mutant stays in the score."], "callout"),
                      _Items([[str(c)] for c in results["conflicts"]])]
     return [
-        _Para([_Strong(f"Mutation score {_ratio(detected, valid)}"), f": {detected} of {valid} valid mutants were detected."], "headline"),
+        _Para([_Strong(f"Mutation score {_ratio(detected, valid)}"), f": {detected} of {valid} valid mutants were detected."], "answer"),
         _Para([f"Unreviewed score {_ratio(detected, valid + equivalent)}: {_plural(equivalent, 'reviewed equivalent')} counted as "
                "not detected instead of excluded."]),
         *conflicts,
@@ -213,7 +192,7 @@ def _survivors(results: Mapping[str, Any]) -> list[Block]:
         _Para(["No contract failed, but not every contract could be decided. They count as not detected."]),
         _mutant_table("Inconclusive mutants", inconclusive, "No mutant was inconclusive.", "Note"),
         _Heading(2, "errors", "Error mutants"),
-        _Para(["The harness failed on these, so they say nothing about the contracts and are outside the score."]),
+        _Para(["The harness failed on these, so they say nothing about the contracts. They count as not detected until the failure is fixed."]),
         _mutant_table("Error mutants", errors, "No mutant ended in a harness error.", "Note"),
     ]
 
@@ -421,16 +400,16 @@ def _html_block(block: Block) -> str:
     if isinstance(block, _Heading):
         return f'<h{block.level} id="{escape(block.id)}">{escape(block.text)}</h{block.level}>'
     if isinstance(block, _Para):
-        return f'<p class="{escape(block.css or "muted")}">{_html_line(block.line)}</p>'
+        return f'<p class="{escape(block.css or "lead")}">{_html_line(block.line)}</p>'
     if isinstance(block, _Items):
         return "<ul>" + "".join(f"<li>{_html_line(line)}</li>" for line in block.lines) + "</ul>"
     if not block.rows:
-        return f"<p>{escape(block.empty)}</p>"
+        return f'<p class="empty">{escape(block.empty)}</p>'
     head = "".join(f'<th scope="col">{escape(h)}</th>' for h in block.headers)
     body = "".join(f'<tr><th scope="row">{_html_line(row[0])}</th>'
                    + "".join(f"<td>{_html_line(cell)}</td>" for cell in row[1:]) + "</tr>" for row in block.rows)
     caption = escape(block.caption)
-    return (f'<div class="wrap" role="region" aria-label="{caption}" tabindex="0"><table><caption>{caption}</caption>'
+    return (f'<div class="wrap" role="group" aria-label="{caption}" tabindex="0"><table class="source"><caption>{caption}</caption>'
             f"<thead><tr>{head}</tr></thead><tbody>{body}</tbody></table></div>")
 
 
@@ -450,19 +429,38 @@ def _all_mutants(results: Mapping[str, Any]) -> str:
                          [where + (f" ({m['interface']})" if m.get("interface") else "")],
                          [_code(m["operator"]), _BREAK, str(m["description"])], _change(m), _details(m)])
         table = _Table(f"Mutants in {file}", ["Mutant", "Line", "Status", "Subsystem", "Operator", "Change", "Result"], rows)
-        out.append(f"<details><summary><code>{escape(file)}</code>: {_plural(len(mutants), 'mutant')} "
+        out.append(f"<details class=\"card\"><summary><code>{escape(file)}</code>: {_plural(len(mutants), 'mutant')} "
                    f"({escape(', '.join(f'{tally[s]} {s}' for s in order))})</summary>{_html_block(table)}</details>")
     return "".join(out) or "<p>No mutants.</p>"
 
 
+def _titled(blocks: Sequence[Block]) -> list[tuple[_Heading, list[Block]]]:
+    """Blocks grouped under their level-2 headings; the first block is one."""
+    groups: list[tuple[_Heading, list[Block]]] = []
+    for block in blocks:
+        if isinstance(block, _Heading) and block.level == 2:
+            groups.append((block, []))
+        else:
+            groups[-1][1].append(block)
+    return groups
+
+
 def render_html(results: Mapping[str, Any]) -> str:
     title = f"Mutation campaign {results['campaign']}"
-    sections = [*_sections(results), _Heading(2, "mutants", "All mutants")]
-    toc = "".join(f'<li><a href="#{escape(b.id)}">{escape(b.text)}</a></li>'
-                  for b in sections if isinstance(b, _Heading) and b.level == 2)
-    return (f'<!doctype html><html lang="en"><head><meta charset="utf-8">'
-            f'<meta name="viewport" content="width=device-width,initial-scale=1">'
-            f"<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'\">"
-            f"<title>{escape(title)}</title><style>{_STYLE}</style></head><body><main><h1>{escape(title)}</h1>"
-            + "".join(map(_html_block, _header(results))) + f'<nav aria-label="Contents"><ul>{toc}</ul></nav>'
-            + "".join(map(_html_block, sections)) + _all_mutants(results) + "</main></body></html>\n")
+    summary, counts = results["summary"], results["summary"]["counts"]
+    answer, *rest = _header(results)
+    missed = summary["valid"] - summary["detected"]
+    tone = "bad" if results.get("conflicts") else "warn" if missed or not summary["valid"] else "good"
+    score = meter(summary["detected"] / summary["valid"]) if summary["valid"] else ""
+    top = (f'<div class="banner t-{tone}"><h1>{escape(title)}</h1>{_html_block(answer)}{score}</div>'
+           + tiles([("Detected", summary["detected"], f"of {summary['valid']} valid mutants"), ("Survived", counts.get("survived", 0), "no contract failed"),
+                    ("Inconclusive", counts.get("inconclusive", 0), "not every contract decided"), ("Error", counts.get("error", 0), "the harness failed"),
+                    ("Excluded", sum(counts.get(s, 0) for s in EXCLUDED), "outside the score")])
+           + f'<section aria-label="Summary">{"".join(map(_html_block, rest))}</section>')
+    groups = _titled([*_sections(results), _Heading(2, "mutants", "All mutants")])
+    shown = {"survivors": counts.get("survived", 0), "inconclusive": counts.get("inconclusive", 0), "errors": counts.get("error", 0),
+             "mutants": len(results["mutants"])}
+    toc = contents((head.id, head.text, shown.get(head.id), head.id != "mutants") for head, _ in groups)
+    body = "".join(f'<section aria-labelledby="{escape(head.id)}">{_html_block(head)}{"".join(map(_html_block, blocks))}'
+                   + (_all_mutants(results) if head.id == "mutants" else "") + "</section>" for head, blocks in groups)
+    return document(title, f'{top}<div class="layout">{toc}<div>{body}</div></div>', header="Mutation report")

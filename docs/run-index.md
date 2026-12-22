@@ -125,9 +125,10 @@ never reads the clock.
 
 | Section | Shows |
 |---|---|
-| Suite health | Runs per UTC day by verdict, and the pass rate |
-| Failing contracts by owner | Failing and erroring contracts in the latest run of each experiment and seed, grouped by contract owner |
 | Regressions | Findings of `crosslayer regressions` that made the latest run worse, each with the run where it first appeared |
+| Failing contracts by owner | Failing and erroring contracts in the latest run of each experiment and seed, grouped by contract owner |
+| Experiments | Every experiment and seed with its latest verdict and its last 12 verdicts, failing ones first |
+| Suite health | Runs per UTC day by verdict, and the pass rate; a chart from the third day on |
 | Flaky contracts | Findings of `crosslayer flaky` (default settings) |
 | Localization accuracy | Per day, runs with ground truth or a labeled fault whose true subsystem was the top hypothesis, or within the top three |
 
@@ -141,7 +142,9 @@ nothing.
 document on stdout (nothing else), for CI to post elsewhere. The page is
 rendered from that document, so they cannot disagree. Keys: `title`, `summary`
 (`runs`, `series`, `failing_series`, `regressions`, `flaky`, `data_through`),
-`health` (per day: `day` and a count per verdict), `failing_by_owner`,
+`series` (each experiment and seed: latest run and verdict, `runs`, and `history`,
+its last 12 verdicts from old to new), `health` (per day: `day` and a count per
+verdict), `failing_by_owner`,
 `regressions`, `flaky` (`checked`, `findings` as `crosslayer flaky --json`),
 and `localization` (`scored`, `top1`, `top3`, `days`). With `--json` an empty
 index or unmatched `--experiment` is not an error: the lists are empty, the

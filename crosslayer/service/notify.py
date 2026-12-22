@@ -36,7 +36,7 @@ from crosslayer.core.verdict import Verdict
 from crosslayer.service import audit
 from crosslayer.service.auth import Role
 from crosslayer.service.store import timestamp
-from crosslayer.service.view import RunView
+from crosslayer.core.artifacts.view import RunView
 from crosslayer.service.web import HttpError, Request, Response, Route, json_response, url
 
 if TYPE_CHECKING:

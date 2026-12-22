@@ -28,7 +28,7 @@ from crosslayer.core.errors import ConfigError
 from crosslayer.service import audit, notify
 from crosslayer.service.auth import Role
 from crosslayer.service.store import run_rows, timestamp
-from crosslayer.service.view import Malformed, RunView, read_view
+from crosslayer.core.artifacts.view import Malformed, RunView, read_view
 from crosslayer.service.web import HttpError, Request, Response, Route, json_response, url
 
 if TYPE_CHECKING:

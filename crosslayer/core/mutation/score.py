@@ -20,7 +20,7 @@ EXCLUDED = frozenset({"stillborn", "identical", "equivalent"})
 
 
 def _rate(detected: int, valid: int) -> float | None:
-    return round(detected / valid, 4) if valid else None
+    return detected / valid if valid else None  # not rounded: a gate at 1.0 must not pass with a mutant missed
 
 
 def _group(mutants: Sequence[Mapping[str, Any]], key: str) -> dict[str, dict[str, Any]]:

@@ -49,7 +49,7 @@ def raw_lines(path: Path, first: int, last: int) -> Iterator[tuple[int, str]]:
             number += at_start
 
 
-def _raw_line(bundle: Path, ref: str | None) -> str | None:
+def evidence_line(bundle: Path, ref: str | None) -> str | None:
     match = _RAW_REF.match(ref or "")
     if not match:
         return None
@@ -100,7 +100,7 @@ def first_failure(bundle: Path) -> dict[str, Any] | None:
         "event_type": evidence["event_type"],
         "subsystem": evidence["subsystem"],
         "raw_artifact_ref": evidence.get("raw_artifact_ref"),
-        "raw_line": _raw_line(bundle, evidence.get("raw_artifact_ref")),
+        "raw_line": evidence_line(bundle, evidence.get("raw_artifact_ref")),
         "pairs": pair_attributes(attributes),
     }
 

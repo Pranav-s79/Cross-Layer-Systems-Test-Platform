@@ -11,13 +11,13 @@ import json
 import math
 from collections import Counter, deque
 from dataclasses import dataclass
-from functools import lru_cache
 from html import escape
 from pathlib import Path
+from typing import Iterable, Sequence
 
+from crosslayer.core.artifacts.view import ContractView, RunView
 from crosslayer.core.diagnosis.localize import Edge, SystemGraph
 from crosslayer.core.verdict import Verdict
-from crosslayer.service.view import RunView, stored_view
 
 MAX_LANES = 24
 MAX_MARKS = 200
@@ -50,7 +50,7 @@ class Timeline:
     other_lanes: int
 
 
-def _events(path: Path) -> list[tuple[int, str]]:
+def read_event_times(path: Path) -> list[tuple[int, str]]:
     """(time, subsystem) of each event; a line that is not an event is passed over."""
     out: list[tuple[int, str]] = []
     if not path.is_file():
@@ -67,12 +67,10 @@ def _events(path: Path) -> list[tuple[int, str]]:
     return out
 
 
-@lru_cache(maxsize=16)
-def timeline(bundle: Path) -> Timeline | None:
-    """Events per subsystem over the run's own time, with each violation; None without a timed event."""
-    events = _events(bundle / "normalized_events.jsonl")
+def timeline(events: Sequence[tuple[int, str]], contracts: Iterable[ContractView]) -> Timeline | None:
+    """Events (time, subsystem) over the run's own time, with each violation; None without a timed event."""
     found = []
-    for c in stored_view(bundle).contracts:
+    for c in contracts:
         for f in c.violations:
             at = f.timestamp_ns if f.timestamp_ns is not None else f.evidence[-1].timestamp_ns if f.evidence else None
             if at is not None and at >= 0:
@@ -120,7 +118,7 @@ def timeline_svg(t: Timeline) -> str:
     span = max(t.end_ns - t.start_ns, 1)
     peak = max(t.density.values(), default=1)
     row = {lane: i for i, (lane, _) in enumerate(t.lanes)}
-    out = [f'<svg class="chart" viewBox="0 0 {width} {height}" role="img" aria-label="Events per subsystem over time, '
+    out = [f'<svg class="chart wide" viewBox="0 0 {width} {height}" role="img" aria-label="Events per subsystem over time, '
            f'{len(t.lanes)} subsystems, {len(t.marks)} violations marked. The same data is in the tables below.">']
     ticks, unit, size = _tick_values(t.end_ns - t.start_ns)
     base = top + lane_h * len(t.lanes)
@@ -201,7 +199,8 @@ def graph_svg(view: RunView) -> str | None:
         rows[column[n]] = r + 1
         place[n] = (12 + column[n] * (box_w + gap_x), 24 + r * (box_h + gap_y))
     width = 24 + (max(column.values()) + 1) * (box_w + gap_x) - gap_x + 40  # room for arrows within the last column
-    height = 24 + max(rows.values()) * (box_h + gap_y) + 20
+    back = any(column[e.destination] < column[e.source] for e in links)  # these arrows turn below the boxes
+    height = 24 + max(rows.values()) * (box_h + gap_y) - gap_y + (36 if back else 12)
     rank = {s.subsystem: i for i, s in reversed(list(enumerate(view.suspects[:3], start=1)))}
     out = [f'<svg class="chart graph" viewBox="0 0 {max(width, 480)} {height}" role="img" aria-label="System graph: {len(nodes)} '
            f'subsystems, {len(links)} boundaries. The same data is in the table below.">'

@@ -81,9 +81,9 @@ def test_page_has_every_section_and_is_self_contained():
                         truth={"target_subsystem": "tx"}, hyps=["tx"])]
     page = render_dashboard(runs)
     for heading in ("Suite health", "Failing contracts by owner", "Regressions", "Flaky contracts", "Localization accuracy"):
-        assert f"<h2>{heading}</h2>" in page
+        assert re.search(rf'<h2 id="\w+">{heading}</h2>', page)
     assert "<code>a</code>" in page and "alice" in page and "run verdict pass -&gt; fail" in page
-    assert "<script" not in page and not re.search(r"(src|href)=", page) and "http" not in page.replace("http-equiv", "")
+    assert "<script" not in page and not re.search(r"src=|href=\"[^#]", page) and "http" not in page.replace("http-equiv", "")
     assert "<title>CrossLayer dashboard</title>" in page
     assert render_dashboard(runs) == page and render_dashboard(list(reversed(runs))) == page
 
@@ -117,7 +117,7 @@ def test_cli_writes_dashboard_from_real_bundles(real_db, tmp_path, capsys):
     out = tmp_path / "sub" / "dash.html"
     assert main(["dashboard", "--db", str(real_db), "--out", str(out), "--title", "Ref"]) == 0
     assert "2 run(s)" in capsys.readouterr().out
-    page = out.read_text()
+    page = out.read_text(encoding="utf-8")
     assert "<title>Ref</title>" in page and "sensor-pipeline-silent-drop" in page
     assert "Overall: 1/1 top-1" in page  # the labeled fault run is localized
     assert main(["dashboard", "--db", str(real_db), "--out", str(out), "--experiment", "nope"]) == 4
@@ -162,13 +162,34 @@ def test_cli_json_matches_the_written_page(real_db, tmp_path, capsys):
     out = tmp_path / "d.html"
     assert main(["dashboard", "--db", str(real_db), "--out", str(out), "--json"]) == 0
     data = json.loads(capsys.readouterr().out)  # stdout is only the document
-    page = out.read_text()
+    page = out.read_text(encoding="utf-8")
     assert page == render_dashboard_data(data)
     assert data["summary"]["runs"] == 2
     assert f"<strong>{data['summary']['runs']}</strong>" in page
     day = data["health"][0]["day"]  # health and localization each list the day once
-    assert len(data["health"]) == 1 and page.count(f"<tr><td>{day}</td>") == 2
+    assert len(data["health"]) == 1 and page.count(f'<tr><th scope="row">{day}</th>') == 2
     assert data["localization"]["scored"] == 1 and "Overall: 1/1 top-1" in page
+
+
+def test_experiments_list_failing_ones_first_with_their_last_runs_oldest_first():
+    runs = [with_extras(run(n, "fail" if n == 2 else "pass", seed=1)) for n in range(1, 16)]
+    runs += [with_extras(run(20, seed=2)), with_extras(run(21, "error", seed=2))]
+    series = dashboard_data(list(reversed(runs)))["series"]
+    assert [(r["seed"], r["verdict"], r["run_id"], r["runs"]) for r in series] == [(2, "error", "r21", 2), (1, "pass", "r15", 15)]
+    assert series[0]["history"] == ["pass", "error"] and series[1]["history"] == ["pass"] * 12
+
+
+@pytest.mark.parametrize("verdict, answer, tone", [
+    ("pass", "No failure in the latest run of 1 experiment.", "banner t-good"), ("fail", "1 of 1 experiment failed", "banner t-bad"),
+    ("inconclusive", "No failure in the latest run of 1 experiment.", 'banner"')])
+def test_the_headline_is_green_only_if_every_latest_run_passed(verdict, answer, tone):
+    page = render_dashboard([with_extras(run(1, verdict))])
+    assert answer in page and f'<div class="{tone}' in page
+
+
+def test_the_chart_needs_three_days_and_its_numbers_are_in_the_table():
+    runs = [with_extras(run(n, "fail" if n == 2 else "pass"), day=f"2026-11-0{n}") for n in (1, 2, 3)]
+    assert "<figure" not in render_dashboard(runs[:2]) and "2026-11-02: 1 fail" in render_dashboard(runs)
 
 
 def test_cli_json_with_nothing_indexed_is_empty_lists_not_an_error(real_db, tmp_path, capsys):
@@ -176,4 +197,4 @@ def test_cli_json_with_nothing_indexed_is_empty_lists_not_an_error(real_db, tmp_
     assert main(["dashboard", "--db", str(real_db), "--out", str(out), "--experiment", "nope", "--json"]) == 0
     data = json.loads(capsys.readouterr().out)
     assert data["summary"]["runs"] == 0 and data["health"] == [] and data["failing_by_owner"] == []
-    assert out.exists() and "No runs." in out.read_text()
+    assert out.exists() and "No runs." in out.read_text(encoding="utf-8")

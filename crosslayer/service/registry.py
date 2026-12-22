@@ -29,7 +29,7 @@ from crosslayer.core.yamlio import SAFE_LOADER, load_yaml
 from crosslayer.service import audit
 from crosslayer.service.auth import Principal, Role
 from crosslayer.service.store import timestamp
-from crosslayer.service.view import RunView
+from crosslayer.core.artifacts.view import RunView
 from crosslayer.service.web import HttpError, Request, Response, Route, json_response
 
 if TYPE_CHECKING:

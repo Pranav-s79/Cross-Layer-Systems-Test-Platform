@@ -34,7 +34,7 @@ What is implemented today. Planned work is in the [roadmap](../ROADMAP.md).
 | 3. Orchestrator | Implemented (local) | `core/orchestrator/` |
 | 4. Contract engine | Implemented | `core/contracts/` |
 | 5. Diagnosis | Planned (Phase 7) | — |
-| 6. Output | JSON, Markdown, interactive HTML, JUnit, comparison | `core/artifacts/`, `orchestrator/compare.py` |
+| 6. Output | JSON, Markdown, HTML, JUnit, comparison | `core/artifacts/`, `orchestrator/compare.py` |
 
 **Adapters.** `SystemAdapter` (`core/adapters/base.py`) defines `describe`,
 `capabilities`, `build`, `execute`, `collect`, `normalize`, `contracts`, and
