@@ -7,7 +7,8 @@ the highest number ever used, and :func:`verify` accepts a head noted earlier
 (``SEQ:HASH``) that must still be in the chain. Only the second withstands
 someone who can rewrite the whole database, so note the head somewhere else.
 
-Entries never hold a token or anything read from inside a bundle except its run id.
+Entries never hold a token, and of a bundle's contents only ids, the experiment's
+and owner's names, and the verdict.
 """
 
 from __future__ import annotations
