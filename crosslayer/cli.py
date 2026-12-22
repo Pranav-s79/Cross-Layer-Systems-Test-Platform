@@ -45,6 +45,13 @@
                                       contracts whose verdict differs between runs of one configuration
     crosslayer dashboard [--db FILE] [--out FILE] [--experiment N] [--title T] [--json]
                                       one self-contained HTML page from the index
+    crosslayer serve [--data DIR] [--host H] [--port N] [--public-url URL] [--webhooks FILE] [--max-upload-mb N]
+                                      share runs, contracts and an audit log with several teams over HTTP
+    crosslayer token create NAME --role R [--team T] [--expires-days N] | list | revoke ID [--data DIR]
+    crosslayer audit verify [--expect SEQ:HASH] [--data DIR] [--json]   is the service's audit log complete and unchanged?
+    crosslayer push BUNDLE|ZIP|DIR... [--server URL] [--token-file FILE] [--json]   upload bundles to a service
+    crosslayer contracts propose NAME FILE | pull NAME [--version N] [--out FILE] [--server URL] [--token-file FILE]
+                                      propose a contract file to a service; fetch the approved one
 
 Exit codes: 0 pass, 1 fail/regression, 2 inconclusive, 3 error, 4 config/usage error.
 """
@@ -61,6 +68,7 @@ from pathlib import Path
 from typing import Any, Callable, Sequence
 
 from crosslayer.commands import register_all
+from crosslayer.commands.service import register_contracts
 from crosslayer.core.adapters.conformance import check_adapter_conformance
 from crosslayer.core.adapters.registry import available_adapters, load_adapter
 from crosslayer.core.artifacts.export import ArchiveVerificationError, export_bundle, verify_archive
@@ -1614,6 +1622,7 @@ def build_parser() -> argparse.ArgumentParser:
     cunused.add_argument("files", type=Path, nargs="+")
     cunused.add_argument("--json", action="store_true", help="print one JSON document instead of text")
     cunused.set_defaults(func=_cmd_contracts_unused)
+    register_contracts(contracts_sub)
 
     tests = sub.add_parser("test-contracts", help="run contract tests (known-good / known-bad traces)")
     tests.add_argument("files", type=Path, nargs="+")
