@@ -250,22 +250,23 @@ def test_a_followed_file_that_changes_behind_the_reader_is_an_error(change, trac
     assert ("no longer be read" if change == "removed" else "truncated or replaced") in verdict["error"]
 
 
-def test_an_interrupt_during_an_evaluation_waits_for_the_event(trace, contracts, capsys, monkeypatch):
+@pytest.mark.parametrize("number", [signal.SIGINT, signal.SIGTERM])
+def test_a_signal_during_an_evaluation_waits_for_the_event(number, trace, contracts, capsys, monkeypatch):
     trace.write_text("".join(exchange(0, 5)), encoding="utf-8")
     feed, fed = StreamEvaluator.feed, []
 
     def interrupted_feed(self, event) -> None:
         if len(fed) == 2:
-            signal.raise_signal(signal.SIGINT)
+            signal.raise_signal(number)
         feed(self, event)
         fed.append(event)
 
     monkeypatch.setattr(StreamEvaluator, "feed", interrupted_feed)
-    before = signal.getsignal(signal.SIGINT)
+    before = signal.getsignal(number)
     code, _, verdict = run_json(capsys, str(trace), "--contracts", contracts)
     assert (verdict["ended"], verdict["events"], len(fed)) == ("interrupted", 3, 3)
     assert code == 2  # request 1 was not answered yet, which is not a failure
-    assert signal.getsignal(signal.SIGINT) is before
+    assert signal.getsignal(number) is before
 
 
 def test_a_live_process_reports_a_fault_while_the_file_grows_and_ends_on_a_signal(trace, contracts):

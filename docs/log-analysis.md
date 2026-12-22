@@ -94,6 +94,11 @@ violation: the answer may have come after the log ends. The 5G registration
 contract also requires a later procedure as evidence, so a truncated capture
 is INCONCLUSIVE.
 
+### A log that is still being written
+
+`crosslayer monitor LOG --raw --adapter textlog --set profile=NAME --follow`
+evaluates contracts on one growing log ([streaming.md](streaming.md#raw-logs)).
+
 ## Profile
 
 Built-in profiles live in `crosslayer/integrations/textlog/profiles/<name>.yaml`.

@@ -54,6 +54,13 @@ capabilities you don't declare; the base class raises `UnsupportedOperation`.
 * Say what the timestamp means in `confidence_metadata` (`{"timestamp_source": "simulation_cycle"}`).
 * Report unparsable lines as `ParseDiagnostic`s instead of dropping them.
 
+`normalize_lines(lines, name, parameters, base_dir)` is optional. It lets
+`crosslayer monitor --raw` read a log that is still being written
+([streaming.md](streaming.md#raw-logs)). It gets raw lines from an iterator that
+waits for the next one, and yields events and `ParseDiagnostic`s in file order,
+each as soon as it is complete. Check the parameters before reading a line. Let
+`normalize` use the same parser, as `textlog` does.
+
 ## 4. Contracts, faults, event catalog
 
 * `contracts()`: default contracts, usually loaded from a YAML file next to
