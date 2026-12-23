@@ -9,6 +9,7 @@ import os
 import signal
 import subprocess
 import sys
+import threading
 import time
 import zipfile
 from pathlib import Path
@@ -131,6 +132,13 @@ def test_workers_racing_for_one_bench_never_overlap(tmp_path, start):
     assert len(spans) == 6 and overlaps(spans) == 0  # what the bench saw
     held = sorted((x["started"], x["ended"]) for j in jobs if j["entry"]["resources"] for x in j["leases"])
     assert all(later[0] >= earlier[1] for earlier, later in zip(held, held[1:]))  # what the queue recorded
+
+
+def test_a_dropped_run_goes_even_if_its_dead_simulator_still_holds_a_file(tmp_path):
+    (tmp_path / "run").mkdir()
+    held = open(tmp_path / "run" / "trace.vcd", "w")  # Windows closes a killed process's files a moment after it is gone
+    threading.Timer(0.5, held.close).start()
+    assert worker_module.discard(tmp_path / "run") and not (tmp_path / "run").exists()
 
 
 def test_a_worker_told_to_stop_at_once_hands_its_job_back(tmp_path, start):
