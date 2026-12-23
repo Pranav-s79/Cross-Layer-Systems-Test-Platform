@@ -56,7 +56,8 @@ from crosslayer.core.errors import ConfigError
 from crosslayer.core.mutation.score import summarize
 from crosslayer.core.orchestrator.experiment import ExperimentConfig, load_experiment
 from crosslayer.core.orchestrator.runner import ExperimentRunner, RunResult
-from crosslayer.core.orchestrator.suite import _parse_seeds
+from crosslayer.core.orchestrator.shard import Shard, ShardOutput, assign, digest, load_durations
+from crosslayer.core.orchestrator.suite import _parse_seeds, claim_dir
 from crosslayer.core.verdict import Verdict
 
 SCHEMA_VERSION = 1
@@ -452,13 +453,17 @@ class CampaignResult:
 class CampaignRunner:
     def __init__(self, output_root: Path, *, jobs: int = 1, only: Collection[str] | None = None,
                  runner_factory: Callable[[Path], ExperimentRunner] = ExperimentRunner,
-                 clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc)) -> None:
-        """``only`` runs just these mutant ids, after the campaign's own filters."""
+                 clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
+                 shard: Shard | None = None, durations: Path | None = None) -> None:
+        """``only`` runs just these mutant ids, after the campaign's own filters. ``shard`` runs one
+        part of what is left, balanced by the ``durations`` in an earlier results.json."""
         self.output_root = output_root
         self.jobs = jobs
         self.only = only
         self._factory = runner_factory
         self._clock = clock
+        self.shard = shard
+        self.durations = durations
 
     def population(self, campaign: Campaign) -> list[MutantSpec]:
         """Every mutant the adapter offers for the battery's configuration."""
@@ -522,9 +527,35 @@ class CampaignRunner:
             raise ConfigError(f"unknown mutants {unknown[:5]} (see `crosslayer mutate --list`)")
         return [m for m in chosen if m.id in self.only]
 
+    def split(self, chosen: Sequence[MutantSpec], shard: Shard) -> dict[str, int]:
+        """Mutant id -> the shard that runs it."""
+        seconds = load_durations(self.durations, {m.id for m in chosen}) if self.durations else {}
+        return assign([[m.id] for m in chosen], seconds, shard.count)
+
+    def _shard_record(self, campaign: Campaign, chosen: Sequence[MutantSpec], shard: Shard,
+                      assignment: Mapping[str, int]) -> dict[str, Any]:
+        """What a merge compares, and the places of this shard's mutants in the whole selection."""
+        runner = self._factory(self.output_root)
+        items = []
+        for item in (*campaign.battery, *campaign.challenge):
+            plan = runner.plan(item.experiment)
+            system = plan.adapter.describe_for(item.experiment.parameters, item.experiment.base_dir)
+            items.append([item.id, item.experiment.config_hash(plan.adapter_contracts), item.experiment.timeout_s,
+                          system.adapter_version, system.system_version])
+        inputs = [campaign.name, campaign.seed, campaign.diagnose, len(campaign.battery), items,
+                  [[e.id, e.line, e.reason] for e in campaign.equivalent], [[m.id, m.source_line] for m in chosen]]
+        return {"index": shard.index, "count": shard.count, "inputs": digest(inputs), "assignment": digest(assignment),
+                "selected": len(chosen),
+                "positions": [i for i, m in enumerate(chosen) if assignment[m.id] == shard.index]}
+
     def run(self, campaign: Campaign, *, on_result: Callable[[dict[str, Any]], None] | None = None) -> CampaignResult:
         population = self.population(campaign)
         chosen = self.chosen(campaign, population)
+        record = None
+        if self.shard is not None:
+            record = self._shard_record(campaign, chosen, self.shard, self.split(chosen, self.shard))
+            chosen = [chosen[i] for i in record["positions"]]
+        # Every shard runs the control: a system that already fails on this machine would "detect" everything.
         battery, contracts, adapter, control = self._control(campaign)
         conflicts: list[str] = []
         reasons = {e.id: e.reason for e in campaign.equivalent}
@@ -539,10 +570,11 @@ class CampaignRunner:
             "schema_version": SCHEMA_VERSION, "method": METHOD, "campaign": campaign.name,
             "description": campaign.description, "adapter": adapter["name"], "system": adapter["system_version"],
             "source": _shown(campaign.source_path), "seed": campaign.seed,
-            "population": len(population), "selected": len(chosen), "battery": battery, "mutants": records,
+            "population": len(population), "selected": len(chosen), "shard": record, "battery": battery,
+            "mutants": records,
             "conflicts": sorted(conflicts), "summary": summarize(records, [b["id"] for b in battery], contracts),
         }
-        return CampaignResult(results, self._write(campaign, results), sorted(conflicts))
+        return CampaignResult(results, _write(self.output_root, results, self._clock()), sorted(conflicts))
 
     def _run_all(self, campaign: Campaign, chosen: Sequence[MutantSpec], control: Control,
                  on_result: Callable[[dict[str, Any]], None]) -> list[dict[str, Any]]:
@@ -570,16 +602,40 @@ class CampaignRunner:
                     raise
         return [done[m.id] for m in chosen]
 
-    def _write(self, campaign: Campaign, results: dict[str, Any]) -> Path:
-        from crosslayer.core.mutation.report import render_html, render_markdown
 
-        slug = re.sub(r"[^a-z0-9]+", "-", campaign.name.lower()).strip("-") or "campaign"
-        base, n = f"mutation-{slug}-{self._clock():%Y%m%dT%H%M%SZ}", 1
-        out = self.output_root / base
-        while out.exists():
-            out, n = self.output_root / f"{base}-{n}", n + 1
-        out.mkdir(parents=True)
-        for name, text in (("results.json", json.dumps(results, indent=2) + "\n"),
-                           ("report.md", render_markdown(results)), ("report.html", render_html(results))):
-            (out / name).write_text(text, encoding="utf-8", newline="\n")
-        return out
+def _write(output_root: Path, results: dict[str, Any], now: datetime) -> Path:
+    from crosslayer.core.mutation.report import render_html, render_markdown
+
+    slug = re.sub(r"[^a-z0-9]+", "-", results["campaign"].lower()).strip("-") or "campaign"
+    shard = results["shard"]
+    part = f"-shard{shard['index']}of{shard['count']}" if shard else ""
+    out = claim_dir(output_root, f"mutation-{slug}-{now:%Y%m%dT%H%M%SZ}{part}")
+    for name, text in (("results.json", json.dumps(results, indent=2) + "\n"),
+                       ("report.md", render_markdown(results)), ("report.html", render_html(results))):
+        (out / name).write_text(text, encoding="utf-8", newline="\n")
+    return out
+
+
+def merge_campaigns(shards: Sequence[ShardOutput], output_root: Path, *,
+                    clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc)) -> CampaignResult:
+    """One campaign report from a complete set of shards (see ``shard.load_shards``).
+
+    The score is computed again from every per-mutant record by the function an
+    undivided campaign uses, never from the shards' own scores.
+    """
+    first = shards[0].doc
+    try:
+        total = first["shard"]["selected"]
+        placed = [(i, m) for s in shards for i, m in zip(s.record["positions"], s.doc["mutants"], strict=True)]
+        placed.sort(key=lambda p: p[0])
+        if [i for i, _ in placed] != list(range(total)):
+            raise ConfigError(f"the shards do not cover each of the {total} selected mutants exactly once")
+        records = [m for _, m in placed]
+        conflicts = sorted({c for s in shards for c in s.doc["conflicts"]})
+        contracts = {c for s in shards for c in s.doc["summary"]["contracts"]}
+        results = {**first, "selected": total, "shard": None, "mutants": records, "conflicts": conflicts,
+                   "summary": summarize(records, [b["id"] for b in first["battery"]], sorted(contracts))}
+        return CampaignResult(results, _write(output_root, results, clock()), conflicts)
+    except (KeyError, TypeError, ValueError, AttributeError) as exc:
+        raise ConfigError(f"not valid campaign results: {type(exc).__name__}: {exc}",
+                          location=str(shards[0].path)) from exc

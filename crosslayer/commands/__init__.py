@@ -12,7 +12,9 @@ import argparse
 from importlib import import_module
 
 MODULES: tuple[str, ...] = (
+    "jobs",
     "kpi",
+    "merge",
     "service",
     "triage",
 )

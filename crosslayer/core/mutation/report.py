@@ -163,12 +163,17 @@ def _header(results: Mapping[str, Any]) -> list[Block]:
     unrun = f"; the score describes these, not the {population - selected} that were not run" if selected < population else ""
     about: list[Line] = [["Source: ", _code(results["source"])]] if results.get("source") else []
     about += [[f"Description: {results['description']}"]] if results.get("description") else []
+    shard = results.get("shard")
+    part: list[Block] = [] if not shard else [_Para([
+        _Strong(f"Shard {shard['index']} of {shard['count']}: "), f"these scores cover only this shard's {selected} of "
+        f"{shard['selected']} mutants. Merge every shard for the campaign's score."], "callout")]
     conflicts: list[Block] = []
     if results.get("conflicts"):
         conflicts = [_Para([_Strong("This campaign failed: "), "a reviewed equivalence did not hold, so the review is wrong "
                             "and the mutant stays in the score."], "callout"),
                      _Items([[str(c)] for c in results["conflicts"]])]
     return [
+        *part,
         _Para([_Strong(f"Mutation score {_ratio(detected, valid)}"), f": {detected} of {valid} valid mutants were detected."], "answer"),
         _Para([f"Unreviewed score {_ratio(detected, valid + equivalent)}: {_plural(equivalent, 'reviewed equivalent')} counted as "
                "not detected instead of excluded."]),

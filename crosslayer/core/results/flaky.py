@@ -12,11 +12,16 @@ from __future__ import annotations
 
 from collections import Counter
 from dataclasses import dataclass
+from datetime import date, timedelta
 from typing import Any, Sequence
+
+import yaml
 
 from crosslayer.core.errors import ConfigError
 
 RUN_SUBJECT = "run"
+SUGGESTED_DAYS = 14
+"""How long a suggested waiver lasts: time to fix the contract, not to forget it."""
 
 
 @dataclass
@@ -87,6 +92,26 @@ def find_flaky(runs: Sequence[dict[str, Any]], *, min_runs: int = 2) -> list[Fla
                 findings.append(found)
     findings.sort(key=lambda f: (f.experiment, f.seed is None, f.seed or 0, f.config_hash, f.build or "", f.subject != RUN_SUBJECT, f.subject))
     return findings
+
+
+def suggest_waivers(findings: Sequence[FlakyFinding], today: date) -> str:
+    """A waiver file (YAML) for the contracts that sometimes FAIL, one entry per contract and experiment.
+
+    ``approver`` is left empty, which the loader rejects, so nobody can use the
+    file without putting a name to it. Contracts that only waver between PASS
+    and an undecided verdict are left out: a waiver covers FAIL alone.
+    """
+    counts: dict[tuple[str, str], Counter[str]] = {}
+    for f in findings:
+        if f.subject != RUN_SUBJECT and "fail" in f.counts:
+            counts.setdefault((f.subject, f.experiment), Counter()).update(f.counts)
+    entries = [{
+        "contract": contract, "experiment": experiment, "intermittent": True, "approver": "",
+        "reason": "flaky: " + ", ".join(f"{n} {v}" for v, n in sorted(tally.items())) + " on identical configurations",
+        "expires": today + timedelta(days=SUGGESTED_DAYS),
+    } for (contract, experiment), tally in sorted(counts.items())]
+    return ("# Suggested by `crosslayer flaky`: review each entry and name an approver, or delete it.\n"
+            + yaml.safe_dump({"schema_version": 1, "waivers": entries}, sort_keys=False, allow_unicode=True))
 
 
 def render(findings: Sequence[FlakyFinding], *, series: int) -> str:

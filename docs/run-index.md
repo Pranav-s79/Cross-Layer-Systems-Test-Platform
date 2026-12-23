@@ -188,7 +188,7 @@ same seed. The correction covers one report, not a report every night.
 ## Flaky contracts
 
 ```bash
-crosslayer flaky --db runs/index.sqlite [--experiment N] [--min-runs N] [--fail-on-flaky] [--json]
+crosslayer flaky --db runs/index.sqlite [--experiment N] [--min-runs N] [--fail-on-flaky] [--json | --suggest-waivers]
 ```
 
 Runs with the same experiment, seed, config hash, and build are repeats of one
@@ -205,6 +205,7 @@ repeats to compare; repeat some runs of one build to look for flakiness.
 |---|---|
 | `--min-runs N` | Repeats a group needs before it is checked (default 2, minimum 2) |
 | `--fail-on-flaky` | Exit 1 when anything is flaky; the default exit is 0 |
+| `--suggest-waivers` | Print a [waiver file](tooling.md#waivers) for the contracts that sometimes FAIL, valid for 14 days once someone fills in the approver |
 
 `--json` prints `{"flaky", "series_checked", "findings"}`. Each finding has
 `experiment`, `seed`, `config_hash`, `build`, `subject`, `run_count`, `counts`, `flips`,

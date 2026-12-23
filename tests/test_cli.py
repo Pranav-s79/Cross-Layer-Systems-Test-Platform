@@ -179,7 +179,7 @@ def test_schema_command(tmp_path, capsys):
     assert main(["schema", "--write", str(tmp_path)]) == 0
     assert sorted(p.name for p in tmp_path.iterdir()) == [
         "contract-tests.schema.json", "contracts.schema.json", "experiment.schema.json", "mutation.schema.json",
-        "rv32i-core-profile.schema.json", "suite.schema.json"]
+        "rv32i-core-profile.schema.json", "suite.schema.json", "waivers.schema.json"]
 
 
 def test_suite_command_and_file_kinds(tmp_path, capsys):
@@ -847,7 +847,7 @@ def test_suite_summary_json_matches_the_text_summary(tmp_path, capsys):
     assert (rows["wrong"]["verdict"], rows["wrong"]["expect"]) == ("pass", "fail")
     assert rows["after_wrong"]["verdict"] is None and rows["after_wrong"]["bundle"] is None
     assert rows["other"] == {"id": "other", "verdict": None, "expect": "pass", "status": "skipped",
-                             "bundle": None, "seconds": 0}
+                             "bundle": None, "seconds": 0, "note": None, "waived": []}
     assert Path(rows["good"]["bundle"]).is_dir() and rows["good"]["seconds"] > 0
     totals = doc["totals"]
     assert {k: totals[k] for k in ("experiments", "ok", "failed", "flaky", "skipped")} == {

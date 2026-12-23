@@ -13,6 +13,7 @@ from __future__ import annotations
 import os
 import signal
 import subprocess
+import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -46,6 +47,25 @@ def _kill_tree(proc: subprocess.Popen[bytes]) -> None:
         proc.kill()
 
 
+_RUNNING: set[subprocess.Popen[bytes]] = set()
+_STARTING = threading.Lock()
+
+
+def kill_running() -> None:
+    """Kill every process tree ``run_process`` is waiting for, and see it gone, for a caller about to exit itself.
+
+    A simulator is in its own process group, so it would outlive its parent and
+    keep using whatever it holds. The lock is never released: nothing may start any more.
+    """
+    _STARTING.acquire()
+    for proc in list(_RUNNING):
+        _kill_tree(proc)
+        try:
+            proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            pass
+
+
 def run_process(
     command: Sequence[str],
     *,
@@ -70,15 +90,17 @@ def run_process(
     start = time.monotonic()
     with stdout_path.open("wb") as out, stderr_path.open("wb") as err:
         try:
-            proc = subprocess.Popen(
-                list(command),
-                cwd=cwd,
-                stdin=subprocess.DEVNULL,
-                stdout=out,
-                stderr=err,
-                env=env,
-                **group_kwargs,
-            )
+            with _STARTING:
+                proc = subprocess.Popen(
+                    list(command),
+                    cwd=cwd,
+                    stdin=subprocess.DEVNULL,
+                    stdout=out,
+                    stderr=err,
+                    env=env,
+                    **group_kwargs,
+                )
+                _RUNNING.add(proc)
         except OSError as exc:
             return ProcessResult(list(command), None, False, time.monotonic() - start, error=str(exc))
 
@@ -93,5 +115,7 @@ def run_process(
                 pass
             exit_code = None
             timed_out = True
+        finally:
+            _RUNNING.discard(proc)
 
     return ProcessResult(list(command), exit_code, timed_out, time.monotonic() - start)

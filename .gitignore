@@ -11,6 +11,9 @@ dist/
 runs/
 replays/
 
+# Job queues and what their workers produced
+.crosslayer/
+
 # Personal notes, kept local and never published
 docs/interview-prep/
 docs/plan/

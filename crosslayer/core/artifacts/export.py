@@ -123,6 +123,16 @@ def _hypotheses(bundle_dir: Path) -> list[dict[str, Any]]:
         return []
 
 
+def safe_names(zf: zipfile.ZipFile, location: str) -> list[str]:
+    """The names of the files in an archive, if none of them could land outside the directory it is unpacked to."""
+    names = [i.filename for i in zf.infolist() if not i.is_dir()]
+    for name in names:
+        parts = PurePosixPath(name).parts
+        if name.startswith(("/", "\\")) or ".." in parts or "\\" in name or (parts and ":" in parts[0]):
+            raise ConfigError(f"unsafe path in archive: {name!r}", location=location)
+    return names
+
+
 def verify_archive(archive: Path) -> list[str]:
     """Verify an exported archive: its entries are safe, it holds one bundle, and the bundle is intact.
 
@@ -134,11 +144,7 @@ def verify_archive(archive: Path) -> list[str]:
     except (OSError, zipfile.BadZipFile) as exc:
         raise ConfigError(f"not a readable zip archive: {exc}", location=str(archive)) from exc
     with zf:
-        names = [i.filename for i in zf.infolist() if not i.is_dir()]
-        for name in names:
-            parts = PurePosixPath(name).parts
-            if name.startswith(("/", "\\")) or ".." in parts or "\\" in name or (parts and ":" in parts[0]):
-                raise ConfigError(f"unsafe path in archive: {name!r}", location=str(archive))
+        names = safe_names(zf, str(archive))
         roots = sorted({PurePosixPath(n).parts[0] for n in names if len(PurePosixPath(n).parts) > 1
                         and PurePosixPath(n).parts[1] == MANIFEST})
         if len(roots) != 1:
