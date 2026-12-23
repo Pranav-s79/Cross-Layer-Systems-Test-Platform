@@ -1,0 +1,52 @@
+# yaml-language-server: $schema=../../schemas/contracts.schema.json
+schema_version: 1
+contracts:
+  - id: thermal.heater_off_in_time
+    title: The heater is off within 300 ms of the first reading above 60 degrees
+    owner: thermal-control
+    severity: critical
+    source: sensor
+    destination: heater
+    evidence: [{event_type: temperature.sampled}]
+    rule:
+      kind: response
+      trigger: {event_type: temperature.sampled, where: 'e.attributes["temperature.c"] > 60 and e.attributes["heater.state"] == "on"'}
+      response: {event_type: heater.switched, where: 'e.attributes["heater.state"] == "off"'}
+      within_ms: 300
+      min_triggers: 0     # it need not get hot; that readings arrive at all is the evidence
+
+  - id: thermal.keeps_reporting
+    title: Readings are never more than 500 ms apart, up to the end of the run
+    owner: thermal-control
+    source: sensor
+    destination: control
+    rule:
+      kind: successive
+      select:
+        event_type: [temperature.sampled, step.finished]
+        where: 'e.event_type == "temperature.sampled" or e.correlation_ids["step"] == "settle"'   # the last step
+      expect: curr.timestamp_ns - prev.timestamp_ns <= 500 * 1000000
+
+  - id: thermal.boots_once
+    title: The controller starts once and does not restart by itself
+    owner: board-power
+    severity: critical
+    source: supply
+    destination: control
+    evidence: [{event_type: temperature.sampled}]
+    rule:
+      kind: count
+      select: {event_type: device.booted}
+      min: 1
+      max: 1
+
+  - id: thermal.sensor_answers
+    title: The sensor answers every reading
+    owner: board-power
+    source: control
+    destination: sensor
+    evidence: [{event_type: temperature.sampled}]
+    rule:
+      kind: count
+      select: {event_type: sensor.failed}
+      max: 0

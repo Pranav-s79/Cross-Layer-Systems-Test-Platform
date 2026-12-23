@@ -20,6 +20,7 @@ crosslayer = "crosslayer.cli:main"
 # imports an integration package directly.
 [project.entry-points."crosslayer.adapters"]
 compose = "crosslayer.integrations.compose:ComposeAdapter"
+device = "crosslayer.integrations.device:DeviceAdapter"
 otlp = "crosslayer.integrations.otlp:OtlpAdapter"
 sensor_pipeline = "crosslayer.integrations.sensor_pipeline:SensorPipelineAdapter"
 rv32i = "crosslayer.integrations.rv32i:Rv32iAdapter"
@@ -48,7 +49,7 @@ select = ["F", "E9"]
 
 [tool.mypy]
 python_version = "3.11"
-files = ["crosslayer/core", "crosslayer/cli.py", "crosslayer/commands", "crosslayer/service", "crosslayer/integrations/sensor_pipeline", "crosslayer/integrations/compose", "crosslayer/integrations/otlp"]
+files = ["crosslayer/core", "crosslayer/cli.py", "crosslayer/commands", "crosslayer/service", "crosslayer/integrations/sensor_pipeline", "crosslayer/integrations/compose", "crosslayer/integrations/device", "crosslayer/integrations/otlp"]
 disallow_untyped_defs = true
 warn_unused_ignores = true
 ignore_missing_imports = true

@@ -1,0 +1,40 @@
+# yaml-language-server: $schema=../../schemas/experiment.schema.json
+schema_version: 1
+name: firmware-hot
+description: The chamber goes to 70 degrees, and the controller switches the heater off in time.
+adapter: device
+seed: 1
+timeout_s: 60
+parameters:
+  files: [fw/main.c, fw/link.ld, fw/bench, fw/Dockerfile]
+  variables: {TRIP_SAMPLES: 2}
+  build:
+    - [docker, build, -q, -t, "crosslayer-firmware:{TRIP_SAMPLES}", --build-arg, "DEFINES=-DTRIP_SAMPLES={TRIP_SAMPLES}", fw]
+  console: [docker, run, --rm, --init, --network, none, --name, "firmware-{run}", "crosslayer-firmware:{TRIP_SAMPLES}"]
+  steps:
+    - {name: boot, until: "boot count=", timeout_s: 20}
+    - {name: warm, wait_s: 1}
+    - {name: disturbed, wait_s: 1.5}
+    - {name: settle, wait_s: 1}
+  stop:
+    - [docker, rm, -f, "firmware-{run}"]
+  instruments:                                # all three are part of the emulated board
+    chamber:
+      set: [docker, exec, "firmware-{run}", bench, temp, "{millidegrees}"]
+      restore: [docker, exec, "firmware-{run}", bench, temp, 25000]
+      limits: {millidegrees: [0, 85000]}
+      starts_safe: true
+    supply_dip:
+      set: [docker, exec, "firmware-{run}", bench, reset]
+      restore: [docker, exec, "firmware-{run}", bench, release]
+      starts_safe: true
+    clock_hold:
+      set: [docker, exec, "firmware-{run}", bench, hold]
+      restore: [docker, exec, "firmware-{run}", bench, release]
+      starts_safe: true
+  subsystems: [supply]                        # no log speaks for it
+  sources:
+    - {profile: console.yaml}
+faults:
+  - {name: instrument, params: {instrument: chamber, set: {millidegrees: 70000}, after: warm, until: settle}}
+contracts: [contracts.yaml]

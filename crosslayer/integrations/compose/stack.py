@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -13,6 +14,7 @@ from typing import IO, Any, Sequence
 
 from crosslayer.core.adapters.base import RunContext
 from crosslayer.core.errors import AdapterError
+from crosslayer.core.orchestrator.process import on_kill
 from crosslayer.core.units import NS_PER_S
 from crosslayer.integrations.compose.config import READY, Condition, Config, Fault, Step
 
@@ -37,6 +39,12 @@ def stamp(ns: int) -> str:
     return f"{datetime.fromtimestamp(seconds, timezone.utc):%Y-%m-%dT%H:%M:%S}.{fraction:09d}Z"
 
 
+def unique_name(ctx: RunContext) -> str:
+    """The run id and a hash of where its bundle is. The id alone is a time in seconds and a configuration, so two
+    runs that start together, by two workers for example, can share it, and would share their containers."""
+    return f"{ctx.run_id.lower()}-{hashlib.sha256(str(ctx.raw_dir.resolve()).encode()).hexdigest()[:8]}"
+
+
 class Stack:
     def __init__(self, ctx: RunContext, config: Config, faults: Sequence[Fault], docker_stamped: set[str]) -> None:
         self.raw_dir = ctx.raw_dir
@@ -44,7 +52,7 @@ class Stack:
         self.faults = faults
         self.docker_stamped = docker_stamped
         """Services whose log lines get the container runtime's timestamp."""
-        self.project = f"crosslayer-{ctx.run_id.lower()}"
+        self.project = f"crosslayer-{unique_name(ctx)}"
         self.file = (ctx.base_dir / config.compose_file).resolve()
         self.deadline = time.monotonic() + ctx.timeout_s
         self.env = {**os.environ, **config.variables}
@@ -99,7 +107,7 @@ class Stack:
         for step in self.config.steps:
             if step.command is not None:
                 (self.raw_dir / step.artifact).touch()  # a step that is never reached leaves an empty log
-        with (self.raw_dir / DRIVER_LOG).open("w", encoding="utf-8", newline="\n") as driver:
+        with (self.raw_dir / DRIVER_LOG).open("w", encoding="utf-8", newline="\n") as driver, on_kill(self._down):
             self._driver = driver
             events: subprocess.Popen[str] | None = None
             watcher: threading.Thread | None = None
@@ -123,7 +131,10 @@ class Stack:
                 try:
                     self._save_logs()
                 finally:
-                    self.compose("down", "-v", "--rmi", "local", "--remove-orphans", "-t", "0", timeout_s=120)
+                    self._down()
+
+    def _down(self) -> None:
+        self.compose("down", "-v", "--rmi", "local", "--remove-orphans", "-t", "0", timeout_s=120)
 
     def _record(self, kind: str, **fields: Any) -> None:
         now = time.time_ns() + self.clock_offset_ns

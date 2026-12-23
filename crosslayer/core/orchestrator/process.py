@@ -10,6 +10,7 @@ would corrupt timing measurements.
 
 from __future__ import annotations
 
+import contextlib
 import os
 import signal
 import subprocess
@@ -17,7 +18,7 @@ import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Mapping, Sequence
+from typing import Any, Callable, Iterator, Mapping, Sequence
 
 
 @dataclass
@@ -49,6 +50,26 @@ def _kill_tree(proc: subprocess.Popen[bytes]) -> None:
 
 _RUNNING: set[subprocess.Popen[bytes]] = set()
 _STARTING = threading.Lock()
+_ON_KILL: dict[object, Callable[[], None]] = {}
+
+
+def group_kwargs() -> dict[str, Any]:
+    """``Popen`` arguments that give a process its own group, so that its whole tree can be killed."""
+    if os.name == "nt":
+        return {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}  # type: ignore[attr-defined]
+    return {"start_new_session": True}
+
+
+@contextlib.contextmanager
+def on_kill(callback: Callable[[], None]) -> Iterator[None]:
+    """While open, ``kill_running`` also calls ``callback``: for what a dead process leaves behind, such as a
+    container or a power supply at the wrong voltage. It must not use ``run_process``."""
+    key = object()
+    _ON_KILL[key] = callback
+    try:
+        yield
+    finally:
+        del _ON_KILL[key]
 
 
 def kill_running() -> None:
@@ -64,6 +85,9 @@ def kill_running() -> None:
             proc.wait(timeout=10)
         except subprocess.TimeoutExpired:
             pass
+    for callback in list(_ON_KILL.values()):
+        with contextlib.suppress(Exception):  # nobody is left to tell, and the others must still run
+            callback()
 
 
 def run_process(
@@ -79,12 +103,6 @@ def run_process(
     if env_overrides:
         env.update(env_overrides)
 
-    group_kwargs: dict[str, Any] = (
-        {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}  # type: ignore[attr-defined]
-        if os.name == "nt"
-        else {"start_new_session": True}
-    )
-
     stdout_path.parent.mkdir(parents=True, exist_ok=True)
     stderr_path.parent.mkdir(parents=True, exist_ok=True)
     start = time.monotonic()
@@ -98,7 +116,7 @@ def run_process(
                     stdout=out,
                     stderr=err,
                     env=env,
-                    **group_kwargs,
+                    **group_kwargs(),
                 )
                 _RUNNING.add(proc)
         except OSError as exc:

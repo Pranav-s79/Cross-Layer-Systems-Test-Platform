@@ -1,0 +1,24 @@
+# yaml-language-server: $schema=../../schemas/suite.schema.json
+schema_version: 1
+name: firmware
+description: >
+  Real firmware on an emulated Cortex-M3 board. It must cope with a hot chamber, and each
+  defect or disturbance must be caught by the contract it breaks (docs/firmware.md). Needs Docker.
+experiments:
+  - {id: baseline, path: baseline.yaml}
+  - {id: hot, path: hot.yaml, depends_on: [baseline]}
+  - id: slow_trip
+    path: slow_trip.yaml
+    expect: fail
+    expect_contracts: [thermal.heater_off_in_time]
+    depends_on: [baseline]
+  - id: supply_dip
+    path: supply_dip.yaml
+    expect: fail
+    expect_contracts: [thermal.boots_once]
+    depends_on: [baseline]
+  - id: clock_hold
+    path: clock_hold.yaml
+    expect: fail
+    expect_contracts: [thermal.keeps_reporting]
+    depends_on: [baseline]

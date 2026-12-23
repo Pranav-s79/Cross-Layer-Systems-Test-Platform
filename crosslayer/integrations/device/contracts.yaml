@@ -1,0 +1,23 @@
+# yaml-language-server: $schema=../../../schemas/contracts.schema.json
+schema_version: 1
+contracts:
+  - id: device.steps_succeed
+    title: Every step of the experiment succeeds
+    owner: experiment
+    source: driver
+    destination: device
+    rule:
+      kind: invariant
+      select: {event_type: step.finished}
+      expect: e.attributes["step.outcome"] == "ok"
+
+  - id: device.console_stays
+    title: The console is there until the experiment ends
+    owner: experiment
+    source: device
+    destination: driver
+    evidence: [{event_type: step.finished}]
+    rule:
+      kind: count
+      select: {event_type: console.ended}
+      max: 0

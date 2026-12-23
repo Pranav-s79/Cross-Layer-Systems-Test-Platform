@@ -1,0 +1,31 @@
+schema_version: 1
+name: thermal_console
+description: Console of the thermal controller; the first field is when the line arrived, the number in brackets the device's own clock.
+source_system: thermal_fw
+subsystem: control
+timestamp: {group: ts, format: "%Y-%m-%dT%H:%M:%S.%f%z"}
+clock: {source: bench computer, scale: host}
+rules:
+  - name: boot
+    match: '^(?P<ts>\S+) \[(?P<ms>\d+)\] boot count=(?P<count>\d+) firmware=(?P<version>\S+)$'
+    event_type: device.booted
+    attributes: {device.ms: {group: ms, type: int}, device.boot_count: {group: count, type: int}, device.firmware: version}
+
+  - name: sample
+    match: '^(?P<ts>\S+) \[(?P<ms>\d+)\] temp c=(?P<c>-?[\d.]+) heater=(?P<heater>on|off)$'
+    event_type: temperature.sampled
+    subsystem: sensor
+    attributes: {device.ms: {group: ms, type: int}, temperature.c: {group: c, type: float}, heater.state: heater}
+
+  - name: sensor_error
+    match: '^(?P<ts>\S+) \[(?P<ms>\d+)\] sensor error$'
+    event_type: sensor.failed
+    subsystem: sensor
+    severity: error
+    attributes: {device.ms: {group: ms, type: int}}
+
+  - name: heater
+    match: '^(?P<ts>\S+) \[(?P<ms>\d+)\] heater (?P<state>on|off)$'
+    event_type: heater.switched
+    subsystem: heater
+    attributes: {device.ms: {group: ms, type: int}, heater.state: state}

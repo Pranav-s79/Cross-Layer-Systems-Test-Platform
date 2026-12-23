@@ -35,7 +35,9 @@ from crosslayer.core.orchestrator.suite import _run_attempts
 from crosslayer.core.yamlio import load_yaml
 
 GRACE_S = 120.0
-EXIT_WAIT_S = 15.0
+EXIT_WAIT_S = 60.0
+"""What the child was running may have containers to remove or instruments to restore."""
+DISCARD_WAIT_S = 15.0
 
 
 def time_limit(job: Mapping[str, Any]) -> float:
@@ -52,7 +54,7 @@ def _archive_dir(store: Path, sha256: str) -> Path:
 def discard(folder: Path) -> bool:
     """Delete a run that was not accepted; False if it is still there. Windows closes the files of a
     killed simulator only some time after it is gone, so one try is not enough."""
-    end = time.monotonic() + EXIT_WAIT_S
+    end = time.monotonic() + DISCARD_WAIT_S
     while True:
         shutil.rmtree(folder, ignore_errors=True)
         if not folder.exists() or time.monotonic() > end:

@@ -88,7 +88,9 @@ import csv
 import datetime as dt
 import json
 import os
+import signal
 import sys
+import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -1997,6 +1999,8 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    if threading.current_thread() is threading.main_thread():
+        signal.signal(signal.SIGTERM, signal.default_int_handler)  # a cancelled CI job still cleans up, as after Ctrl+C
     try:
         return args.func(args)
     except ConfigError as exc:

@@ -1,0 +1,12 @@
+#!/bin/sh
+# The bench around the emulated board: `bench temp MILLIDEGREES`, `bench reset`, `bench hold`, `bench release`.
+set -eu
+case "$1" in
+  temp) command="qom-set /machine/peripheral/chamber temperature $2" ;;
+  reset) command=system_reset ;;
+  hold) command=stop ;;
+  release) command=cont ;;
+  *) echo "unknown instrument $1" >&2; exit 2 ;;
+esac
+answer=$(echo "$command" | socat -t 1 - UNIX-CONNECT:/tmp/monitor)
+case "$answer" in *[Ee]rror*) echo "$answer" >&2; exit 1 ;; esac

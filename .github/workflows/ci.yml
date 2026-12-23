@@ -83,6 +83,10 @@ jobs:
           crosslayer lint experiments/5g-logs/suite.yaml --strict
           crosslayer test-contracts experiments/5g-logs/contract_tests.yaml --require-coverage
           crosslayer suite experiments/5g-logs/suite.yaml --out runs -j auto
+      - name: Distributed traces (OpenTelemetry, a recorded shop)
+        run: |
+          crosslayer lint experiments/otlp/suite.yaml --strict
+          crosslayer suite experiments/otlp/suite.yaml --out runs -j auto
       - name: Fault localization accuracy (reference, textlog, 5G)
         run: crosslayer localize runs --score --min-top1 0.5 --min-top3 1.0
       - name: Guided follow-up experiments (diagnosis accuracy)
@@ -135,4 +139,31 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: rv32i-run-bundles
+          path: runs/
+
+  docker-experiments:
+    name: firmware and sandbox (Docker)
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: Install
+        run: python -m pip install -e ".[dev]"
+      - name: Sandbox (an adapter that tries to get out)
+        run: |
+          docker build --quiet --tag crosslayer:test .
+          CROSSLAYER_DOCKER_TESTS=1 python -m pytest -q tests/test_sandbox.py
+      - name: Firmware on an emulated board (each defect and disturbance is caught)
+        run: |
+          crosslayer lint experiments/firmware/suite.yaml --strict
+          crosslayer suite experiments/firmware/suite.yaml --out runs
+      - name: Upload firmware run bundles
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: firmware-run-bundles
           path: runs/
