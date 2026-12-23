@@ -291,7 +291,7 @@ class _Reader:
                     self._emit(service, "metric.sample", time_ns, {**about, "value": value}, point.get("attributes"))
                 else:
                     count = _int(point.get("count", 0))
-                    numbers = {k: _float(point[k]) for k in ("sum", "min", "max") if k in point}
+                    numbers: dict[str, float] = {k: _float(point[k]) for k in ("sum", "min", "max") if k in point}
                     mean = numbers["sum"] / count if count and "sum" in numbers else None
                     self._emit(service, "metric.distribution", time_ns, {**about, "count": count, "mean": mean, **numbers},
                                point.get("attributes"))

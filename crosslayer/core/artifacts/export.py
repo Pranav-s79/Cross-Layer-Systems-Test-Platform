@@ -14,10 +14,11 @@ from __future__ import annotations
 import json
 import tempfile
 import zipfile
+from collections.abc import Callable
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from crosslayer.core.artifacts.bundle import MANIFEST, load_manifest, verify_bundle
+from crosslayer.core.artifacts.bundle import MANIFEST, SIGNATURE, load_manifest, verify_bundle
 from crosslayer.core.errors import ConfigError, CrossLayerError
 
 README = "README.md"
@@ -52,6 +53,7 @@ def export_bundle(bundle_dir: Path, out: Path | None = None, *, verify: bool = T
     if target.is_dir():
         target = target / f"{run_id}.zip"
     paths = [MANIFEST] + [entry["path"] for entry in manifest.get("files", [])]
+    paths += [SIGNATURE] if (bundle_dir / SIGNATURE).is_file() else []
     try:
         target.parent.mkdir(parents=True, exist_ok=True)
         with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as zf:
@@ -133,8 +135,8 @@ def safe_names(zf: zipfile.ZipFile, location: str) -> list[str]:
     return names
 
 
-def verify_archive(archive: Path) -> list[str]:
-    """Verify an exported archive: its entries are safe, it holds one bundle, and the bundle is intact.
+def verify_archive(archive: Path, check: Callable[[Path], list[str]] = verify_bundle) -> list[str]:
+    """Verify an exported archive: its entries are safe, it holds one bundle, and the bundle passes ``check``.
 
     Problems use the same ``missing:`` / ``modified:`` / ``unexpected:`` form as
     :func:`verify_bundle`, with paths relative to the bundle.
@@ -160,5 +162,5 @@ def verify_archive(archive: Path) -> list[str]:
                 dest = Path(tmp) / info.filename
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 dest.write_bytes(zf.read(info))
-            problems = verify_bundle(Path(tmp) / root)
+            problems = check(Path(tmp) / root)
     return problems + [f"unexpected: {n}" for n in stray]

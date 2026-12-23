@@ -130,9 +130,9 @@ def login(service: "Service", request: Request) -> Response:
 
 def logout(service: "Service", request: Request) -> Response:
     with service.store.write() as db:
-        close_session(db, request.cookies[SESSION_COOKIE])
+        close_session(db, request.cookies.get(SESSION_COOKIE, ""))
         audit.append(db, request.who.actor, "logout", "web session")
-    response = redirect("/login")
+    response = redirect((service.sso and service.sso.logout_url) or "/login")
     response.headers.append(cookie(service, SESSION_COOKIE, "", 0))
     return response
 

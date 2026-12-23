@@ -402,6 +402,11 @@ class RunIndex:
                 self._forget([o.run_id for o in outcomes if o.status != "ok"])
         return outcomes
 
+    def forget(self, run_ids: list[str]) -> None:
+        """Remove these runs from the index, all or none; bundles on disk are never touched."""
+        with self._db:
+            self._forget(run_ids)
+
     def _forget(self, run_ids: list[str]) -> None:
         for table in ("kpis", "hypotheses", "contract_results", "runs"):
             self._db.executemany(f"DELETE FROM {table} WHERE run_id = ?", [(run_id,) for run_id in run_ids])

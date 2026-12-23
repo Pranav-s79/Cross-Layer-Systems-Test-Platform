@@ -17,7 +17,9 @@ MODULES: tuple[str, ...] = (
     "learn",
     "merge",
     "monitor",
+    "sandbox",
     "service",
+    "sign",
     "triage",
 )
 

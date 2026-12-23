@@ -45,12 +45,16 @@ def _cmd_serve(args: argparse.Namespace) -> int:
     from crosslayer.service.auth import usable_tokens
     from crosslayer.service.notify import load_webhooks
     from crosslayer.service.server import Server, Service
+    from crosslayer.service.sso import load_sso
     from crosslayer.service.uploads import Limits
 
     if args.public_url is not None and not args.public_url.startswith(("http://", "https://")):
         raise ConfigError("must start with http:// or https://", location="--public-url")
     webhooks = load_webhooks(args.webhooks) if args.webhooks else {}
-    service = Service(args.data, webhooks=webhooks, limits=Limits(upload_bytes=args.max_upload_mb * 1024 * 1024))
+    if args.signers is not None and not args.signers.is_file():
+        raise ConfigError("file not found", location=f"--signers {args.signers}")
+    sso = load_sso(args.sso) if args.sso else None
+    service = Service(args.data, webhooks=webhooks, limits=Limits(upload_bytes=args.max_upload_mb * 1024 * 1024), signers=args.signers, sso=sso)
     try:
         server = Server(service, args.host, args.port, public_url=args.public_url)
     except OSError as exc:
@@ -119,6 +123,24 @@ def _cmd_audit(args: argparse.Namespace) -> int:
         print(f"{report.entries} entries, " + (f"{len(report.problems)} problem(s)" if report.problems else "chain intact"))
         print(f"head {report.head}")
     return 1 if report.problems else 0
+
+
+def _cmd_retention(args: argparse.Namespace) -> int:
+    from crosslayer.service.retention import expired, remove
+    from crosslayer.service.store import Store
+
+    store = Store(args.data)
+    runs = expired(store, days=args.older_than_days, keep_last=args.keep_last)
+    if not args.dry_run:
+        for run in runs:
+            remove(store, run, actor=_local_actor(), days=args.older_than_days)
+    if args.json:
+        print(json.dumps({"dry_run": args.dry_run, "runs": [{k: r[k] for k in ("run_id", "experiment", "seed", "started_at")} for r in runs]}, indent=2))
+        return 0
+    for run in runs:
+        print(f"{'would delete' if args.dry_run else 'deleted'} {run['run_id']}  {run['started_at']}  {run['experiment']}")
+    print(f"{len(runs)} run(s) {'would be ' if args.dry_run else ''}deleted")
+    return 0
 
 
 def _cmd_push(args: argparse.Namespace) -> int:
@@ -200,6 +222,8 @@ def register(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     serve.add_argument("--port", type=_port, default=8420, help="port, or 0 for any free one (default: 8420)")
     serve.add_argument("--public-url", metavar="URL", help="address people use, if a reverse proxy is in front; used in links")
     serve.add_argument("--webhooks", type=Path, metavar="FILE", help="YAML file: which webhook each contract owner has")
+    serve.add_argument("--sso", type=Path, metavar="FILE", help="YAML file: how a login proxy in front names people and their groups")
+    serve.add_argument("--signers", type=Path, metavar="FILE", help="accept only bundles signed by a key in this OpenSSH allowed_signers file")
     serve.add_argument("--max-upload-mb", type=_count(4096), default=256, metavar="N", help="largest accepted bundle archive (default: 256)")
     serve.set_defaults(func=_cmd_serve)
 
@@ -227,6 +251,14 @@ def register(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     verify.add_argument("--json", action="store_true", help="print one JSON document")
     _data(verify)
     verify.set_defaults(func=_cmd_audit)
+
+    retention = sub.add_parser("retention", help="delete old runs from a service's data directory, with an audit entry for each")
+    retention.add_argument("--older-than-days", type=_count(36500), required=True, metavar="N", help="only runs that started longer ago")
+    retention.add_argument("--keep-last", type=_count(1_000_000), default=10, metavar="N", help="always keep the newest N of each experiment and seed (default: 10)")
+    retention.add_argument("--dry-run", action="store_true", help="list what would go; delete nothing")
+    retention.add_argument("--json", action="store_true", help="print one JSON document")
+    _data(retention)
+    retention.set_defaults(func=_cmd_retention)
 
     push = sub.add_parser("push", help="upload bundles to a service; repeats change nothing")
     push.add_argument("bundles", type=Path, nargs="+", metavar="BUNDLE", help="bundle directories, exported .zip files, or directories of bundles")

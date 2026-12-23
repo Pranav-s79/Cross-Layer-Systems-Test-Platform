@@ -1,0 +1,6 @@
+# Only what the package needs goes into the image.
+*
+!crosslayer
+!pyproject.toml
+!README.md
+**/__pycache__

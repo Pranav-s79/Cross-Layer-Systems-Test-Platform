@@ -8,6 +8,7 @@ library and PyYAML.
 
 - [Quick start](#quick-start)
 - [Who may do what](#who-may-do-what)
+- [Single sign-on](#single-sign-on)
 - [Uploading runs](#uploading-runs)
 - [Pages](#pages)
 - [Contract registry](#contract-registry)
@@ -15,6 +16,7 @@ library and PyYAML.
 - [Audit log](#audit-log)
 - [Objectives and metrics](#objectives-and-metrics)
 - [Running it for others](#running-it-for-others): TLS, backup, limits
+- [Retention](#retention)
 - [API](#api)
 - [Threat model](#threat-model)
 - [What it does not do](#what-it-does-not-do)
@@ -68,7 +70,54 @@ service runs.
 The **name** is the identity: nobody can approve a change proposed under their
 own name, with any token. Give one person one name.
 
-On the web, a person logs in with a token and gets a session of 12 hours.
+On the web, a person logs in with a token and gets a session of 12 hours, or
+comes through your identity provider:
+
+## Single sign-on
+
+The service does not speak OpenID Connect or SAML. A login proxy in front of it
+does (oauth2-proxy, Authelia, or the one your company runs), and tells the service
+who the person is in request headers:
+
+```yaml
+# sso.yaml: crosslayer serve --sso sso.yaml
+schema_version: 1
+secret_env: PROXY_SECRET              # environment variable, at least 32 characters; the proxy has it too
+user_header: X-Forwarded-Email        # this is the default
+groups_header: X-Forwarded-Groups     # this is the default; names separated by commas
+logout_url: /oauth2/sign_out          # optional: where "Log out" leads
+roles:                                # the first group that the person is in decides
+  - {group: verification-admins, role: admin}
+  - {group: rx-team, role: reviewer, team: firmware-rx}
+  - {group: "*", role: viewer}        # everyone whom the proxy lets in
+```
+
+Anyone who can reach the service directly could send such headers too. So they
+count only next to the header `X-CrossLayer-Proxy-Secret` with the secret, which the
+proxy adds. In Caddy, inside the block that requires the login:
+
+```
+reverse_proxy 127.0.0.1:8420 {
+    header_up X-CrossLayer-Proxy-Secret {env.PROXY_SECRET}
+    header_up X-Forwarded-Email {http.auth.user.id}
+    header_up X-Forwarded-Groups {vars.groups}
+}
+```
+
+The proxy must **replace** these headers and not add to them, as `header_up` does. If a
+header arrives twice, nobody is logged in. Let `/api/*`, `/metrics` and `/healthz`
+through without the login and without the secret: they never use these headers, and
+CI jobs send tokens there, in a header that the proxy would take for its own.
+
+Role and team are read from every request, so a person removed from a group loses
+access as soon as the proxy knows. The audit log shows `sso:` and the name.
+
+**One person, one name** holds here too: somebody who has a token called `ann` and
+logs in as `ann@example.com` is two people to the service, and could approve their own
+change. Name the tokens of people after their login.
+
+This was tried behind Caddy 2.10 with Caddy's own password login, including forged headers
+through and around the proxy. It was not tried with a real identity provider.
 
 ## Uploading runs
 
@@ -109,7 +158,10 @@ A stored bundle is named by the SHA-256 of its manifest and never changes. A
 second bundle with the same run id and other content is refused (409).
 
 Hashes show that a bundle was not changed after it was made. They do not show
-who made it: a person with an uploader token can invent one.
+who made it: a person with an uploader token can invent one. With
+`crosslayer serve --signers allowed_signers` the service accepts only bundles
+[signed](security.md#signed-bundles) with a key in that file (`not_signed`, 422,
+otherwise), and the audit log names the signer.
 
 ## Pages
 
@@ -300,6 +352,23 @@ crosslayer audit verify --data /srv/crosslayer --expect SEQ:HASH
 
 Only one service can use a data directory at a time; a second one refuses to start.
 
+## Retention
+
+Nothing is deleted by itself. This command deletes old runs, and can run while the
+service does, for example every night:
+
+```bash
+crosslayer retention --older-than-days 180 --data /srv/crosslayer --dry-run    # only list them
+crosslayer retention --older-than-days 180 --data /srv/crosslayer
+```
+
+Kept whatever their age: the newest 10 runs of each experiment and seed
+(`--keep-last`), the run in which a contract that still fails began to fail, and
+runs with a notification that is still to be sent. Each deletion is an entry in the
+audit log with the run's id and hash. The audit log itself is never shortened.
+
+There is no undo, so back up first. A deleted run can be uploaded again.
+
 ## API
 
 Send `Authorization: Bearer TOKEN`. Answers are JSON. Errors have a status, a
@@ -343,6 +412,8 @@ between teams, who sees which run. The operator of the machine is trusted.
 
 | Threat | What stops it | Shown by (in `tests/service/`) |
 |---|---|---|
+| Someone claiming to be the login proxy | its headers count only next to a secret; a header sent twice is refused | `test_sso.py` |
+| A bundle that CI did not make | with `--signers`, a signature by a listed key | `test_retention.py` |
 | Someone without a valid token | every route but login, `/healthz` and the stylesheet names a role, checked in one place | `test_access.py` asks every route with no, a wrong, an expired and a too weak token |
 | A stolen copy of the database | only SHA-256 hashes of 256-bit random tokens and sessions are stored; compared in constant time | `test_access.py` |
 | One team reading another's runs | runs are filtered by team; a hidden run looks like a missing one | `test_access.py` |
@@ -361,15 +432,14 @@ between teams, who sees which run. The operator of the machine is trusted.
 
 ## What it does not do
 
-- **No single sign-on.** No SAML, OpenID Connect or directory; people log in with
-  tokens that an operator makes on the command line. Put an identity-aware proxy
-  in front if you need it; the service would still ask for a token.
+- **No SAML, OpenID Connect or directory of its own.** A login proxy does that; see
+  [single sign-on](#single-sign-on).
 - **No TLS, no rate limit, no cap on connections.** The reverse proxy has to do this.
   Tokens cannot be guessed, but anyone who can connect can use up threads.
-- **No signed bundles.** The service proves that a bundle is unchanged, and records
-  which token sent it, not that the run really happened.
-- **No deletion or retention.** Bundles and audit entries accumulate; watch the disk.
-  An uploader can fill it, one bundle at a time.
+- **No proof that a run really happened.** The service proves that a bundle is
+  unchanged, and records which token sent it and, with `--signers`, who signed it.
+- **No quota.** An uploader can fill the disk, one bundle at a time. `retention` runs
+  only when you run it, and audit entries are kept for ever.
 - **No encryption at rest**, and no protection from the operator of the machine.
 - **One process, one machine.** SQLite allows one writer at a time, and there is no
   failover. Uploads are checked in parallel but recorded one by one.

@@ -15,7 +15,8 @@
     ├── report.md                human-readable summary
     ├── report.html              interactive, step-by-step summary
     ├── junit.xml                CI-compatible results
-    └── replay.sh                re-run this exact experiment
+    ├── replay.sh                re-run this exact experiment
+    └── manifest.json.sig        optional: who signed the manifest
 """
 
 from __future__ import annotations
@@ -31,6 +32,8 @@ from crosslayer.core.errors import ConfigError
 
 BUNDLE_FORMAT_VERSION = 1
 MANIFEST = "manifest.json"
+SIGNATURE = "manifest.json.sig"
+"""Optional, made after the run: who vouches for the manifest (:mod:`crosslayer.core.artifacts.signing`)."""
 
 
 def sha256_file(path: Path) -> str:
@@ -78,13 +81,13 @@ class RunBundle:
         return self.write_text(name, yaml.safe_dump(obj, sort_keys=False, allow_unicode=True))
 
     def file_index(self) -> list[dict[str, Any]]:
-        """Every bundle file except the manifest itself and scratch ``work/``."""
+        """Every bundle file except the manifest itself, its signature and scratch ``work/``."""
         entries = []
         for path in sorted(self.root.rglob("*")):
             if not path.is_file():
                 continue
             rel = path.relative_to(self.root)
-            if rel.as_posix() == MANIFEST or rel.parts[0] == "work":
+            if rel.as_posix() in (MANIFEST, SIGNATURE) or rel.parts[0] == "work":
                 continue
             st = path.stat()
             known = self._written.get(path)

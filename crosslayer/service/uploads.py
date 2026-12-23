@@ -22,8 +22,9 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
 
-from crosslayer.core.artifacts.bundle import MANIFEST, load_manifest, sha256_file, verify_bundle
+from crosslayer.core.artifacts.bundle import MANIFEST, SIGNATURE, load_manifest, sha256_file, verify_bundle
 from crosslayer.core.artifacts.export import README
+from crosslayer.core.artifacts.signing import signer_of
 from crosslayer.core.errors import ConfigError
 from crosslayer.service import audit, notify
 from crosslayer.service.auth import Role
@@ -158,7 +159,7 @@ def check(bundle: Path) -> RunView:
     try:
         problems = verify_bundle(bundle)
         # The verifier leaves out scratch files; here nothing goes unlisted.
-        problems = problems or [f"unexpected: {p}" for p in sorted(present - listed - {MANIFEST})]
+        problems = problems or [f"unexpected: {p}" for p in sorted(present - listed - {MANIFEST, SIGNATURE})]
         view = None if problems else read_view(bundle)
     except Malformed as exc:
         raise Rejected("malformed_bundle", str(exc)) from exc
@@ -187,7 +188,17 @@ def _move(source: Path, target: Path) -> None:
             path.chmod(0o444)
 
 
-def store(service: "Service", bundle: Path, view: RunView, request: Request) -> bool:
+def _signer(service: "Service", bundle: Path) -> str | None:
+    """Who signed the bundle, if this service asks for signatures; :class:`Rejected` if nobody it trusts did."""
+    if service.signers is None:
+        return None
+    signer, problem = signer_of(bundle, service.signers)
+    if signer is None:
+        raise Rejected("not_signed", f"this service accepts only signed bundles: {problem}")
+    return signer
+
+
+def store(service: "Service", bundle: Path, view: RunView, request: Request, signer: str | None = None) -> bool:
     """Record a checked bundle; False if it is already there. One at a time."""
     who, digest = request.who, sha256_file(bundle / MANIFEST)
     with service.upload_lock:  # ponytail: one lock per process; the slow checks run before it
@@ -208,7 +219,7 @@ def store(service: "Service", bundle: Path, view: RunView, request: Request) -> 
                        (digest, view.run_id, who.team, who.actor, timestamp()))
             db.executemany("INSERT OR IGNORE INTO run_teams (run_id, team) VALUES (?, ?)",
                            [(view.run_id, team) for team in {who.team, *(c.owner for c in view.contracts)} if team])
-            audit.append(db, who.actor, "bundle.upload", f"run {view.run_id} sha256:{digest}", f"stored, verdict {view.verdict}")
+            audit.append(db, who.actor, "bundle.upload", f"run {view.run_id} sha256:{digest}", f"stored, verdict {view.verdict}" + (f", signed by {signer}" if signer else ""))
             if newest == view.run_id:  # a late upload of an older run says nothing about now
                 notify.record(db, service, view)
     service.sender.wake()
@@ -223,7 +234,7 @@ def upload(service: "Service", request: Request) -> Response:
         _receive(request, archive, service.limits)
         bundle = unpack(archive, work, service.limits)
         view = check(bundle)
-        stored = store(service, bundle, view, request)
+        stored = store(service, bundle, view, request, _signer(service, bundle))
     except HttpError as exc:
         service.metrics.count("uploads_total", outcome="rejected")
         with service.store.write() as db:

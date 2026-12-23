@@ -36,6 +36,7 @@ from crosslayer.service import audit, pages
 from crosslayer.service.auth import Denied, check_session, check_token, usable_tokens
 from crosslayer.service.metrics import Metrics
 from crosslayer.service.notify import Sender, Webhook
+from crosslayer.service.sso import Sso
 from crosslayer.service.store import Store
 from crosslayer.service.uploads import Limits
 from crosslayer.service.web import FORM_LIMIT, HttpError, Request, Response, Route, compile_pattern, is_api, json_response, redirect
@@ -66,11 +67,14 @@ class Service:
     """What handlers work with: the store, the configuration and the background sender."""
 
     def __init__(self, data: Path, *, webhooks: dict[str, Webhook] | None = None, limits: Limits = Limits(),
-                 retry_base_s: float = 5.0) -> None:
+                 retry_base_s: float = 5.0, signers: Path | None = None, sso: Sso | None = None) -> None:
+        """``signers``: accept only bundles signed by one of them. ``sso``: trust a login proxy."""
         self.store = Store(data, create=True)
         self._lock = _take_lock(self.store.data)
         self.webhooks = webhooks or {}
         self.limits = limits
+        self.signers = signers
+        self.sso = sso
         self.retry_base_s = retry_base_s
         self.public_url = ""
         self.metrics = Metrics()
@@ -243,10 +247,13 @@ class _Handler(BaseHTTPRequestHandler):
                     request.principal = check_token(db, token.strip())
         else:
             if route.role is not None:
-                if (value := request.cookies.get(pages.SESSION_COOKIE)) is None:
+                if service.sso is not None and (known := service.sso.person(self.headers)) is not None:
+                    request.principal, request.csrf = known
+                elif (value := request.cookies.get(pages.SESSION_COOKIE)) is None:
                     raise Denied("missing")
-                with service.store.read() as db:
-                    request.principal, request.csrf = check_session(db, value)
+                else:
+                    with service.store.read() as db:
+                        request.principal, request.csrf = check_session(db, value)
             if route.method != "GET":
                 self._check_form(request, request.csrf if route.role is not None else request.cookies.get(pages.LOGIN_COOKIE, ""))
         if route.role is not None and request.who.role < route.role:

@@ -64,7 +64,13 @@
                                       contracts whose verdict differs between runs of one configuration
     crosslayer dashboard [--db FILE] [--out FILE] [--experiment N] [--title T] [--json]
                                       one self-contained HTML page from the index
-    crosslayer serve [--data DIR] [--host H] [--port N] [--public-url URL] [--webhooks FILE] [--max-upload-mb N]
+    crosslayer sign BUNDLE|DIR... --key FILE       vouch for bundles with an SSH key; `verify --signers FILE` checks it
+    crosslayer sandbox [--image I] [--out DIR] [--memory M] [--cpus N] -- run|suite|mutate FILE ...
+                                      run experiments you do not trust in a locked-down container
+    crosslayer retention --older-than-days N [--keep-last N] [--data DIR] [--dry-run] [--json]
+                                      delete old runs from a service, with an audit entry each
+    crosslayer serve [--data DIR] [--host H] [--port N] [--public-url URL] [--webhooks FILE] [--sso FILE]
+                     [--signers FILE] [--max-upload-mb N]
                                       share runs, contracts and an audit log with several teams over HTTP
     crosslayer token create NAME --role R [--team T] [--expires-days N] | list | revoke ID [--data DIR]
     crosslayer audit verify [--expect SEQ:HASH] [--data DIR] [--json]   is the service's audit log complete and unchanged?
@@ -1321,8 +1327,18 @@ def _cmd_schema(args: argparse.Namespace) -> int:
     return 0
 
 
-def _verify_one(path: Path) -> list[str]:
-    return verify_archive(path) if path.is_file() else verify_bundle(path)
+def _verify_one(path: Path, signers: Path | None = None) -> list[str]:
+    """Problems with the bundle; with ``signers``, not being signed by one of them is a problem too."""
+    def check(bundle: Path) -> list[str]:
+        problems = verify_bundle(bundle)
+        if signers is not None:
+            from crosslayer.core.artifacts.signing import signer_of
+
+            signer, why = signer_of(bundle, signers)
+            problems += [why] if signer is None else []
+        return problems
+
+    return verify_archive(path, check) if path.is_file() else check(path)
 
 
 def _verify_targets(paths: list[Path]) -> list[Path]:
@@ -1345,7 +1361,7 @@ def _cmd_verify_many(args: argparse.Namespace) -> int:
     results: list[dict[str, Any]] = []
     for target in _verify_targets(args.bundle):
         try:
-            results.append({"bundle": str(target), "intact": False, "problems": _verify_one(target), "error": None})
+            results.append({"bundle": str(target), "intact": False, "problems": _verify_one(target, args.signers), "error": None})
         except ConfigError as exc:
             results.append({"bundle": str(target), "intact": False, "problems": [], "error": str(exc)})
         entry = results[-1]
@@ -1374,13 +1390,13 @@ def _cmd_verify(args: argparse.Namespace) -> int:
                                         or not args.bundle[0].is_dir())
     if not single:
         return _cmd_verify_many(args)
-    problems = _verify_one(args.bundle[0])
+    problems = _verify_one(args.bundle[0], args.signers)
     if args.json:
         print(json.dumps({"intact": not problems, "problems": problems}, indent=2))
         return 1 if problems else 0
     for problem in problems:
         print(problem)
-    print("bundle intact" if not problems else f"{len(problems)} problem(s)")
+    print(("bundle intact" + (" and signed" if args.signers else "")) if not problems else f"{len(problems)} problem(s)")
     return 1 if problems else 0
 
 
@@ -1860,6 +1876,7 @@ def build_parser() -> argparse.ArgumentParser:
     verify = sub.add_parser("verify", help="verify a bundle against its manifest hashes")
     verify.add_argument("bundle", type=Path, nargs="+",
                         help="a bundle directory, an exported .zip, or several (a directory is searched for bundles)")
+    verify.add_argument("--signers", type=Path, metavar="FILE", help="also require a signature by a key in this OpenSSH allowed_signers file")
     verify.add_argument("--json", action="store_true", help="print one JSON document")
     verify.set_defaults(func=_cmd_verify)
 

@@ -63,6 +63,9 @@ style (`crosslayer/core/artifacts/web.py`).
   unexpected files, each as `missing: PATH`, `modified: PATH` or `unexpected: PATH`.
   `--json` prints `intact` and `problems`. Exit 0 if intact, 1 if any problem, 4 if the
   bundle or its manifest cannot be read. It also accepts an exported `.zip` (below).
+* **Signature:** `crosslayer sign <bundle> --key FILE` writes `manifest.json.sig`, and `crosslayer verify <bundle>
+  --signers FILE` also requires one by a listed key ([security](security.md#signed-bundles)). It is the only file
+  besides `work/` that the manifest does not list.
 * **Many bundles:** `crosslayer verify PATH... [--json]` takes several bundles, zips or directories (a directory
   is searched for bundles as `index add` does; diagnosis follow-ups are skipped). It prints `ok`, `FAIL` (with the
   problems) or `error` per bundle and a total. `--json` prints `{"ok", "bundles": [{"bundle", "intact", "problems",
