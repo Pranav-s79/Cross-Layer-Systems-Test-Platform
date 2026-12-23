@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 from pathlib import Path
-from typing import Iterable, Sequence
+from typing import Iterable, Iterator, Sequence
 
 from crosslayer.core.telemetry.events import NormalizedEvent
 
@@ -30,17 +30,20 @@ def write_events_jsonl(path: Path, events: Sequence[NormalizedEvent]) -> None:
             fh.write("\n")
 
 
+def iter_events(lines: Iterable[str | bytes], source: str | Path) -> Iterator[NormalizedEvent]:
+    """Parse JSON lines one at a time; an error names ``source`` and the line."""
+    for lineno, line in enumerate(lines, start=1):
+        if not line.strip():
+            continue
+        try:
+            yield NormalizedEvent.from_dict(json.loads(line))
+        except (ValueError, TypeError) as exc:
+            raise ValueError(f"{source}:{lineno}: {exc}") from exc
+
+
 def read_events_jsonl(path: Path) -> list[NormalizedEvent]:
-    events: list[NormalizedEvent] = []
     with path.open("r", encoding="utf-8") as fh:
-        for lineno, line in enumerate(fh, start=1):
-            if not line.strip():
-                continue
-            try:
-                events.append(NormalizedEvent.from_dict(json.loads(line)))
-            except (ValueError, TypeError) as exc:
-                raise ValueError(f"{path}:{lineno}: {exc}") from exc
-    return events
+        return list(iter_events(fh, path))
 
 
 def functional_fingerprint(events: Sequence[NormalizedEvent]) -> str:

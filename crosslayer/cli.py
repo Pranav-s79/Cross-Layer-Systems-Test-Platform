@@ -4,6 +4,9 @@
     crosslayer suite SUITE [--out DIR] [--fail-fast] [--retries N] [--fail-on SEVERITY] [--waivers FILE] [--only ID[,ID...] | --since-ref REF] [--junit PATH] [--summary-json PATH] [--summary-md PATH] [--shard I/N [--durations FILE]] [-j N]
                                       experiments in dependency order, with expected verdicts
     crosslayer suite SUITE --list [--only ID[,ID...] | --since-ref REF] [--json]   print the plan, run nothing
+    crosslayer monitor EVENTS.jsonl|- [--contracts FILE] [--adapter NAME] [--follow] [--fail-fast] [--reorder-ms N] [--json]
+                                      evaluate contracts live; each violation is printed when it becomes certain
+    crosslayer monitor LOG --raw --adapter textlog --set profile=NAME [--contracts FILE] [--follow]   the same, from a raw log
     crosslayer replay BUNDLE [--out DIR] [--json]   re-run a bundle's configuration and compare hashes
     crosslayer show BUNDLE [--contract ID] [--diagnosis] [--limit N] [--json]   summarize an existing bundle without re-running it
     crosslayer localize BUNDLE|DIR... [--score] [--min-top1 R] [--min-top3 R] [--json]

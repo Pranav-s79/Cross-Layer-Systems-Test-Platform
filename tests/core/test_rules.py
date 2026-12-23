@@ -453,3 +453,57 @@ def test_coverage_with_nothing_selected_is_inconclusive():
 def test_coverage_rejects_bad_configuration(raw, match):
     with pytest.raises(ConfigError, match=match):
         rule(kind="coverage", select={"event_type": "cpu.retire"}, attribute="app.op", **raw)
+
+
+# -- fewer observations than the rule asks for -----------------------------------
+
+_BELOW_MINIMUM = {
+    "response": (
+        dict(kind="response", trigger={"event_type": "req"}, response={"event_type": "ack"}, within_ms=5,
+             min_triggers=10),
+        [ev("req", 0), ev("tick", 20 * MS)], [ev("req", 0), ev("ack", 1), ev("tick", 20 * MS)]),
+    "transitions": (
+        dict(kind="transitions", select={"event_type": "s.*"}, state="event_type",
+             allowed={"s.open": ["s.closed"], "s.closed": []}, min_events=10),
+        [ev("s.closed", 0), ev("s.open", 1)], [ev("s.open", 0), ev("s.closed", 1)]),
+    "invariant": (
+        dict(kind="invariant", select={"event_type": "x.y"}, expect='e.attributes["a.b"] < 5', min_matches=10),
+        [ev("x.y", 0, attrs={"a.b": 9})], [ev("x.y", 0, attrs={"a.b": 1})]),
+    "successive": (
+        dict(kind="successive", select={"event_type": "x.y"}, min_pairs=10,
+             expect='curr.attributes["a.b"] > prev.attributes["a.b"]'),
+        [ev("x.y", 0, attrs={"a.b": 9}), ev("x.y", 1, attrs={"a.b": 1})],
+        [ev("x.y", 0, attrs={"a.b": 1}), ev("x.y", 1, attrs={"a.b": 9})]),
+    # One sample over a maximum breaks it, however few there are.
+    "threshold": (
+        dict(kind="threshold", select={"event_type": "x.y"}, attribute="a.b", aggregate="max", op="<=", value=5,
+             min_samples=10),
+        [ev("x.y", 0, attrs={"a.b": 9})], [ev("x.y", 0, attrs={"a.b": 1})]),
+}
+
+
+@pytest.mark.parametrize("kind", _BELOW_MINIMUM)
+def test_too_few_observations_hide_no_violation_and_prove_no_pass(kind):
+    raw, broken, healthy = _BELOW_MINIMUM[kind]
+    out = rule(**raw).evaluate(broken)
+    assert out.verdict is Verdict.FAIL
+    assert [f.kind for f in out.findings] == [FindingKind.VIOLATION] and out.findings[0].evidence
+    out = rule(**raw).evaluate(healthy)
+    assert out.verdict is Verdict.INCONCLUSIVE and "need >= 10" in out.summary
+
+
+def test_a_count_threshold_honours_an_explicit_min_samples():
+    raw = dict(kind="threshold", select={"event_type": "x.y"}, aggregate="count", op="<=", value=3)
+    few, many = [ev("x.y", t) for t in range(2)], [ev("x.y", t) for t in range(4)]
+    out = rule(**raw, min_samples=3).evaluate(few)
+    assert out.verdict is Verdict.INCONCLUSIVE and "only 2 matching events" in out.summary
+    assert rule(**raw, min_samples=1).evaluate([]).verdict is Verdict.INCONCLUSIVE
+    assert rule(**raw, min_samples=2).evaluate(few).verdict is Verdict.PASS
+    out = rule(**raw, min_samples=9).evaluate(many)  # no further event can undo a broken maximum
+    assert out.verdict is Verdict.FAIL and out.findings
+
+
+def test_a_count_threshold_without_min_samples_accepts_zero_events():
+    raw = dict(kind="threshold", select={"event_type": "x.error"}, aggregate="count", op="==", value=0)
+    assert rule(**raw).evaluate([ev("x.y", 0)]).verdict is Verdict.PASS
+    assert rule(**raw).evaluate([ev("x.error", 0)]).verdict is Verdict.FAIL

@@ -16,7 +16,7 @@ What is implemented today. Planned work is in the [roadmap](../ROADMAP.md).
                          ▼
                     order_events()                    stable sort by timestamp_ns
                          ▼
-                    evaluate_contracts()              precondition -> rule -> evidence gate
+                    evaluate_contracts()              one pass: precondition, rule, evidence gate
                          ▼
                     aggregate_verdict()               PASS / FAIL / INCONCLUSIVE / ERROR
                          ▼
@@ -76,6 +76,10 @@ written into the contract: `count` with only a `max`, which says that something
 never happens, and `min_triggers: 0`. Give these an `evidence` selector, or they
 also pass on an empty log. See
 [contract-language.md](contract-language.md).
+
+Each rule is a state machine fed one event at a time (`StreamEvaluator`), so
+`crosslayer monitor` can judge a live or very large trace with the same code
+([streaming.md](streaming.md)).
 
 **Diagnosis (planned).** The inputs exist: contracts name their boundary,
 adapters declare subsystems and interfaces, findings record when they became

@@ -41,7 +41,7 @@ class FindingKind(StrEnum):
     """Could not decide: data missing or observation ended too early."""
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class EvidenceRef:
     """A pointer from a finding back to the event (and raw log line) behind it."""
 
@@ -52,7 +52,7 @@ class EvidenceRef:
     raw_artifact_ref: str | None
 
     @classmethod
-    def of(cls, event: NormalizedEvent) -> "EvidenceRef":
+    def of(cls, event: NormalizedEvent | EvidenceRef) -> "EvidenceRef":
         return cls(
             event_id=event.event_id,
             event_type=event.event_type,
@@ -109,7 +109,7 @@ class FindingCollector:
         self,
         kind: FindingKind,
         message: str,
-        events: Sequence[NormalizedEvent],
+        events: Sequence[NormalizedEvent | EvidenceRef],
         at_ns: int | None,
         details: dict[str, Any],
     ) -> None:
@@ -128,7 +128,7 @@ class FindingCollector:
     def violation(
         self,
         message: str,
-        events: Sequence[NormalizedEvent],
+        events: Sequence[NormalizedEvent | EvidenceRef],
         *,
         at_ns: int | None = None,
         **details: Any,
@@ -140,7 +140,7 @@ class FindingCollector:
     def unresolved(
         self,
         message: str,
-        events: Sequence[NormalizedEvent],
+        events: Sequence[NormalizedEvent | EvidenceRef],
         *,
         at_ns: int | None = None,
         **details: Any,
@@ -172,6 +172,34 @@ class RuleOutcome:
     stats: dict[str, Any] = field(default_factory=dict)
 
 
+class RuleState(ABC):
+    """One rule's progress through one trace: feed it every event, then finish it.
+
+    It keeps what the rule still needs, never the trace. ``found`` holds the
+    findings that are already certain. No later event takes back a violation in
+    it, so a live monitor can report it at once; ``finish`` may word it better
+    (a response that came late after all).
+    """
+
+    timed: ClassVar[bool] = False
+    """Time passing can decide something here, so ``advance`` is worth calling."""
+
+    def __init__(self) -> None:
+        self.found = FindingCollector()
+
+    @abstractmethod
+    def feed(self, event: NormalizedEvent) -> None:
+        """Take the next event, in time order. Events the rule does not select change nothing."""
+
+    def advance(self, now_ns: int) -> None:
+        """An event the rule may not have been fed happened at ``now_ns``."""
+
+    @abstractmethod
+    def finish(self, end_ns: int | None) -> RuleOutcome:
+        """The trace is over. ``end_ns`` is the time of its last event, whether
+        or not it was fed here, or None if there was none."""
+
+
 class Rule(ABC):
     """A verification rule. Subclasses register a ``kind`` used in YAML."""
 
@@ -183,8 +211,15 @@ class Rule(ABC):
         """Build the rule from its YAML mapping (without the ``kind`` key)."""
 
     @abstractmethod
+    def start(self) -> RuleState:
+        """A fresh state for one trace."""
+
     def evaluate(self, events: Sequence[NormalizedEvent]) -> RuleOutcome:
         """Evaluate against time-ordered events."""
+        state = self.start()
+        for event in events:
+            state.feed(event)
+        return state.finish(events[-1].timestamp_ns if events else None)
 
     def selectors(self) -> dict[str, Selector]:
         """Named selectors the rule uses (for static analysis)."""

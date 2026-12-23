@@ -39,9 +39,10 @@ import gzip
 import hashlib
 import json
 import re
+from collections import Counter
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any, Mapping, Sequence
+from typing import Any, Callable, Iterable, Iterator, Mapping, Sequence
 
 from crosslayer.core.adapters.base import (
     AdapterDescription,
@@ -362,6 +363,19 @@ class TextLogAdapter(SystemAdapter):
             stats={"sources": per_source, "joins": join_stats, "events": len(events), "diagnostics": len(diagnostics)},
         )
 
+    def normalize_lines(
+        self, lines: Iterable[bytes], name: str, parameters: Mapping[str, Any], base_dir: Path
+    ) -> Iterator[NormalizedEvent | ParseDiagnostic]:
+        """One log, read live. ``parameters`` is a ``sources`` entry without ``input``:
+        ``profile`` and optionally ``offset_ms``, ``utc_offset`` and ``year``."""
+        source = parse_sources({"sources": [{**parameters, "input": name}]})[0]
+        if source.compressed:
+            raise ConfigError("a compressed log cannot be read line by line; decompress it first", location=name)
+        profile = load_profile(source.profile, base_dir, subsystems=builtin_subsystems(), loc="parameters.profile")
+        parser = timestamp_parser(profile, source.utc_offset, source.year, "parameters")
+        resolved = ResolvedSource(source, Path(name), profile, parser, ms_to_ns(source.offset_ms))
+        return _read_lines(resolved, lines, "monitor", lambda line: f"{name}#L{line}", Counter())
+
 
 def _apply_joins(events: Sequence[NormalizedEvent], joins: Sequence[Join]) -> tuple[list[NormalizedEvent], list[dict[str, Any]]]:
     """Add configured composite correlation ids without guessing across ambiguous windows."""
@@ -435,24 +449,38 @@ def _read_source(
 ) -> dict[str, Any]:
     """Parse one log file into ``events``; problems go to ``diagnostics``. Returns stats."""
     profile, name = src.profile, src.source.artifact
-    confidence = src.confidence()
-    stats: dict[str, Any] = {
+    counts = dict.fromkeys(("lines", "blank", "skipped", "continuation", "unmatched", "events", "diagnostics"), 0)
+    with path.open("rb") as fh:
+        for item in _read_lines(src, fh, ctx.run_id, lambda line: ctx.raw_ref(name, line), counts):
+            if isinstance(item, NormalizedEvent):
+                events.append(item)
+            else:
+                diagnostics.append(item)
+    return {
         "input": src.source.input, "artifact": name, "profile": profile.name, "builtin": profile.builtin,
         "profile_sha256": profile.sha256, "offset_ms": src.source.offset_ms,
-        "input_sha256": _sha256(src.path), "artifact_sha256": _sha256(path),
-        "lines": 0, "blank": 0, "skipped": 0, "continuation": 0, "unmatched": 0, "events": 0, "diagnostics": 0,
+        "input_sha256": _sha256(src.path), "artifact_sha256": _sha256(path), **counts,
     }
 
-    def problem(line: int, message: str) -> None:
-        diagnostics.append(ParseDiagnostic(name, line, message))
-        stats["diagnostics"] += 1
+
+def _read_lines(
+    src: ResolvedSource, lines: Iterable[bytes], run_id: str, raw_ref: Callable[[int], str], counts: dict[str, int],
+) -> Iterator[NormalizedEvent | ParseDiagnostic]:
+    """Parse a log one line at a time. A record is complete, and its event is
+    yielded, when the next line that does not continue it arrives."""
+    profile, name = src.profile, src.source.artifact
+    confidence = src.confidence()
+
+    def problem(line: int, message: str) -> ParseDiagnostic:
+        counts["diagnostics"] += 1
+        return ParseDiagnostic(name, line, message)
 
     # The record being read: (first line number, event fields, continuation lines), or
     # _DROPPED after a record that failed to convert (its continuation lines are dropped
     # with it), or None when no record is open.
     current: tuple[int, dict[str, Any], list[str]] | object | None = None
 
-    def flush() -> None:
+    def flush() -> Iterator[NormalizedEvent | ParseDiagnostic]:
         nonlocal current
         record, current = current, None
         if not isinstance(record, tuple):
@@ -463,78 +491,79 @@ def _read_source(
             fields["attributes"] = {**fields["attributes"], LINES_ATTRIBUTE: 1 + len(extra),
                                     CONTINUATION_ATTRIBUTE: "\n".join(extra)}
         try:
-            events.append(NormalizedEvent(**fields))
+            event = NormalizedEvent(**fields)
         except ValueError as exc:
-            problem(lineno, f"rule {rule_name!r}: {exc}")
+            yield problem(lineno, f"rule {rule_name!r}: {exc}")
             return
-        stats["events"] += 1
+        counts["events"] += 1
+        yield event
 
-    with path.open("rb") as fh:
-        for lineno, raw in enumerate(fh, start=1):
-            stats["lines"] += 1
-            if lineno == 1:
-                raw = raw.removeprefix(codecs.BOM_UTF8)
-            try:
-                line = raw.decode("utf-8").rstrip("\r\n")
-            except UnicodeDecodeError as exc:
-                flush()
-                problem(lineno, f"not valid UTF-8 ({exc.reason} at byte {exc.start})")
-                continue
-            if not line.strip():
-                flush()
-                stats["blank"] += 1
-                continue
-            if profile.skips(line):
-                flush()
-                stats["skipped"] += 1
-                continue
-            if profile.continues(line):
-                if isinstance(current, tuple):
-                    current[2].append(line)
-                    stats["continuation"] += 1
-                elif current is _DROPPED:
-                    stats["continuation"] += 1
-                else:
-                    stats["unmatched"] += 1
-                    if profile.unmatched == "diagnostic":
-                        problem(lineno, f"continuation line with no record before it: {line[:120]!r}")
-                continue
-            flush()
-            parsed = profile.match(line)
-            if parsed is None:
-                stats["unmatched"] += 1
+    for lineno, raw in enumerate(lines, start=1):
+        counts["lines"] += 1
+        if lineno == 1:
+            raw = raw.removeprefix(codecs.BOM_UTF8)
+        try:
+            line = raw.decode("utf-8").rstrip("\r\n")
+        except UnicodeDecodeError as exc:
+            yield from flush()
+            yield problem(lineno, f"not valid UTF-8 ({exc.reason} at byte {exc.start})")
+            continue
+        if not line.strip():
+            yield from flush()
+            counts["blank"] += 1
+            continue
+        if profile.skips(line):
+            yield from flush()
+            counts["skipped"] += 1
+            continue
+        if profile.continues(line):
+            if isinstance(current, tuple):
+                current[2].append(line)
+                counts["continuation"] += 1
+            elif current is _DROPPED:
+                counts["continuation"] += 1
+            else:
+                counts["unmatched"] += 1
                 if profile.unmatched == "diagnostic":
-                    problem(lineno, f"no rule in profile {profile.name!r} matches: {line[:120]!r}")
-                continue
-            if isinstance(parsed, str):
-                problem(lineno, parsed)
-                current = _DROPPED if profile.continuation is not None else None
-                continue
-            rule = parsed.rule
-            try:
-                timestamp = src.parser.parse(parsed.timestamp_text) - src.offset_ns
-                if timestamp < 0:
-                    raise ValueError("timestamp is before 1970-01-01T00:00:00Z after offset_ms")
-            except ValueError as exc:
-                problem(lineno, f"rule {rule.name!r}: timestamp {parsed.timestamp_text!r}: {exc}")
-                current = _DROPPED if profile.continuation is not None else None
-                continue
-            current = (lineno, {
-                "rule": rule.name,  # not an event field: flush() removes it
-                "run_id": ctx.run_id,
-                "event_id": f"{name}:{lineno}",
-                "source_system": profile.source_system,
-                "subsystem": rule.subsystem,
-                "timestamp_ns": timestamp,
-                "event_type": rule.event_type,
-                "severity": rule.severity,
-                "correlation_ids": parsed.correlation,
-                "attributes": {**parsed.attributes, SOURCE_ATTRIBUTE: profile.name},
-                "raw_artifact_ref": ctx.raw_ref(name, lineno),
-                "confidence_metadata": confidence,
-            }, [])
-    flush()
-    return stats
+                    yield problem(lineno, f"continuation line with no record before it: {line[:120]!r}")
+            continue
+        yield from flush()
+        parsed = profile.match(line)
+        if parsed is None:
+            counts["unmatched"] += 1
+            if profile.unmatched == "diagnostic":
+                yield problem(lineno, f"no rule in profile {profile.name!r} matches: {line[:120]!r}")
+            continue
+        if isinstance(parsed, str):
+            yield problem(lineno, parsed)
+            current = _DROPPED if profile.continuation is not None else None
+            continue
+        rule = parsed.rule
+        try:
+            timestamp = src.parser.parse(parsed.timestamp_text) - src.offset_ns
+            if timestamp < 0:
+                raise ValueError("timestamp is before 1970-01-01T00:00:00Z after offset_ms")
+        except ValueError as exc:
+            yield problem(lineno, f"rule {rule.name!r}: timestamp {parsed.timestamp_text!r}: {exc}")
+            current = _DROPPED if profile.continuation is not None else None
+            continue
+        current = (lineno, {
+            "rule": rule.name,  # not an event field: flush() removes it
+            "run_id": run_id,
+            "event_id": f"{name}:{lineno}",
+            "source_system": profile.source_system,
+            "subsystem": rule.subsystem,
+            "timestamp_ns": timestamp,
+            "event_type": rule.event_type,
+            "severity": rule.severity,
+            "correlation_ids": parsed.correlation,
+            "attributes": {**parsed.attributes, SOURCE_ATTRIBUTE: profile.name},
+            "raw_artifact_ref": raw_ref(lineno),
+            "confidence_metadata": confidence,
+        }, [])
+        if profile.continuation is None:
+            yield from flush()  # nothing can extend it, so a live reader need not wait for the next line
+    yield from flush()
 
 
 def _sha256(path: Path) -> str:

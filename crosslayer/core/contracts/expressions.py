@@ -8,7 +8,7 @@ Contracts need predicates such as::
 Python's ``eval`` would run arbitrary code from a YAML file, so instead the
 expression is parsed with ``ast`` and checked against a whitelist when the
 contract is *loaded*, so a bad contract fails before any experiment runs.
-Evaluation then walks the tree directly.
+It is compiled to closures at the same time, once, and only those run per event.
 
 Allowed: literals, names bound by the rule (``e``, ``prev``, ``curr``), event
 field access, subscripts, arithmetic/bitwise/comparison/boolean operators,
@@ -23,7 +23,8 @@ from __future__ import annotations
 
 import ast
 import operator
-from typing import Any, Callable, Iterable
+from functools import partial
+from typing import Any, Callable, Iterable, Mapping
 
 from crosslayer.core.errors import CrossLayerError, ExpressionError, MissingEvidence
 from crosslayer.core.telemetry.events import NormalizedEvent
@@ -93,6 +94,9 @@ _ALLOWED_NODES: tuple[type, ...] = (
     *_BINOPS, *_UNARYOPS, *_CMPOPS,
 )
 
+_Context = Mapping[str, Any]
+_Code = Callable[[_Context], Any]
+
 _MAX_SHIFT = 256  # stops `1 << 10**9` from allocating gigabytes
 
 
@@ -114,6 +118,10 @@ class Expression:
             raise ExpressionError(f"syntax error in {source!r}: {exc.msg}", location=location) from None
         self._validate(tree)
         self._body = tree.body
+        self._run = self._compile(tree.body)
+
+    def __reduce__(self) -> tuple[Any, ...]:
+        return partial(Expression, self.source, self.names, location=self._location), ()  # closures do not pickle
 
     def __repr__(self) -> str:
         return f"Expression({self.source!r})"
@@ -171,71 +179,107 @@ class Expression:
         if missing:
             raise ExpressionRuntimeError(f"{self.source!r}: unbound names {sorted(missing)}")
         try:
-            return self._eval(self._body, context)
+            return self._run(context)
         except (MissingEvidence, ExpressionRuntimeError):
             raise
         except (TypeError, ValueError, ZeroDivisionError, OverflowError) as exc:
             raise ExpressionRuntimeError(f"{self.source!r}: {type(exc).__name__}: {exc}") from exc
 
-    def _eval(self, node: ast.AST, ctx: dict[str, Any]) -> Any:
+    def _compile(self, node: ast.AST) -> _Code:
+        """The node as a closure over its compiled children, so that evaluating
+        an event does not inspect the tree again."""
         if isinstance(node, ast.Constant):
-            return node.value
+            value = node.value
+            return lambda ctx: value
         if isinstance(node, ast.Name):
-            return ctx[node.id] if node.id in ctx else SAFE_FUNCTIONS[node.id]
+            name = node.id
+            if name in self.names:
+                return lambda ctx: ctx[name]
+            function = SAFE_FUNCTIONS[name]
+            return lambda ctx: function
         if isinstance(node, ast.Attribute):
-            target = self._eval(node.value, ctx)
-            if not isinstance(target, NormalizedEvent):
-                raise ExpressionRuntimeError(
-                    f"{self.source!r}: '.{node.attr}' can only be used on an event"
-                )
-            return getattr(target, node.attr)
+            return self._compile_field(self._compile(node.value), node.attr)
         if isinstance(node, ast.Subscript):
-            container = self._eval(node.value, ctx)
-            key = self._eval(node.slice, ctx)
-            try:
-                return container[key]
-            except (KeyError, IndexError):
-                raise MissingEvidence(f"{self.source!r}: {key!r} was not observed") from None
+            return self._compile_subscript(self._compile(node.value), self._compile(node.slice))
         if isinstance(node, ast.BoolOp):
-            if isinstance(node.op, ast.And):
-                result: Any = True
-                for value in node.values:
-                    result = self._eval(value, ctx)
-                    if not result:
-                        return result
+            parts = [self._compile(value) for value in node.values]
+            decided_by = isinstance(node.op, ast.Or)
+
+            def bool_op(ctx: _Context) -> Any:
+                result: Any = None
+                for part in parts:
+                    result = part(ctx)
+                    if bool(result) is decided_by:
+                        break
                 return result
-            result = False
-            for value in node.values:
-                result = self._eval(value, ctx)
-                if result:
-                    return result
-            return result
+
+            return bool_op
         if isinstance(node, ast.BinOp):
-            left = self._eval(node.left, ctx)
-            right = self._eval(node.right, ctx)
-            if isinstance(node.op, ast.Mult) and (
-                isinstance(left, (str, list, tuple)) or isinstance(right, (str, list, tuple))
-            ):
-                raise ExpressionRuntimeError(f"{self.source!r}: sequence repetition is not allowed")
-            if isinstance(node.op, ast.LShift) and isinstance(right, int) and right > _MAX_SHIFT:
-                raise ExpressionRuntimeError(f"{self.source!r}: shift amount {right} too large")
-            return _BINOPS[type(node.op)](left, right)
+            return self._compile_binary(node.op, self._compile(node.left), self._compile(node.right))
         if isinstance(node, ast.UnaryOp):
-            return _UNARYOPS[type(node.op)](self._eval(node.operand, ctx))
+            unary, operand = _UNARYOPS[type(node.op)], self._compile(node.operand)
+            return lambda ctx: unary(operand(ctx))
         if isinstance(node, ast.Compare):
-            left = self._eval(node.left, ctx)
-            for op, comparator in zip(node.ops, node.comparators):
-                right = self._eval(comparator, ctx)
-                if not _CMPOPS[type(op)](left, right):
-                    return False
-                left = right
-            return True
+            first = self._compile(node.left)
+            steps = [(_CMPOPS[type(op)], self._compile(c)) for op, c in zip(node.ops, node.comparators)]
+
+            def compare(ctx: _Context) -> bool:
+                left = first(ctx)
+                for holds, comparator in steps:
+                    right = comparator(ctx)
+                    if not holds(left, right):
+                        return False
+                    left = right
+                return True
+
+            return compare
         if isinstance(node, ast.IfExp):
-            branch = node.body if self._eval(node.test, ctx) else node.orelse
-            return self._eval(branch, ctx)
+            test, body, orelse = self._compile(node.test), self._compile(node.body), self._compile(node.orelse)
+            return lambda ctx: body(ctx) if test(ctx) else orelse(ctx)
         if isinstance(node, ast.Call):
             func = SAFE_FUNCTIONS[node.func.id]  # type: ignore[attr-defined]
-            return func(*(self._eval(arg, ctx) for arg in node.args))
+            args = [self._compile(arg) for arg in node.args]
+            return lambda ctx: func(*[arg(ctx) for arg in args])
         if isinstance(node, (ast.Tuple, ast.List)):
-            return tuple(self._eval(elt, ctx) for elt in node.elts)
-        raise ExpressionRuntimeError(f"{self.source!r}: unsupported node {type(node).__name__}")
+            elements = [self._compile(elt) for elt in node.elts]
+            return lambda ctx: tuple([element(ctx) for element in elements])
+        raise ExpressionError(f"unsupported node {type(node).__name__} in {self.source!r}", location=self._location)
+
+    def _compile_field(self, target: _Code, field: str) -> _Code:
+        def read(ctx: _Context) -> Any:
+            event = target(ctx)
+            if not isinstance(event, NormalizedEvent):
+                raise ExpressionRuntimeError(f"{self.source!r}: '.{field}' can only be used on an event")
+            return getattr(event, field)
+
+        return read
+
+    def _compile_subscript(self, container: _Code, index: _Code) -> _Code:
+        def subscript(ctx: _Context) -> Any:
+            values, key = container(ctx), index(ctx)
+            try:
+                return values[key]
+            except (KeyError, IndexError):
+                raise MissingEvidence(f"{self.source!r}: {key!r} was not observed") from None
+
+        return subscript
+
+    def _compile_binary(self, op: ast.operator, left: _Code, right: _Code) -> _Code:
+        apply = _BINOPS[type(op)]
+        if isinstance(op, ast.Mult):
+            def multiply(ctx: _Context) -> Any:
+                a, b = left(ctx), right(ctx)
+                if isinstance(a, (str, list, tuple)) or isinstance(b, (str, list, tuple)):
+                    raise ExpressionRuntimeError(f"{self.source!r}: sequence repetition is not allowed")
+                return a * b
+
+            return multiply
+        if isinstance(op, ast.LShift):
+            def shift(ctx: _Context) -> Any:
+                a, b = left(ctx), right(ctx)
+                if isinstance(b, int) and b > _MAX_SHIFT:
+                    raise ExpressionRuntimeError(f"{self.source!r}: shift amount {b} too large")
+                return a << b
+
+            return shift
+        return lambda ctx: apply(left(ctx), right(ctx))

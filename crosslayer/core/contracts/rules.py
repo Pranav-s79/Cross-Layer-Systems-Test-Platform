@@ -6,23 +6,40 @@
 | response      | every trigger is followed by a response (optionally in time)  |
 | transitions   | per-entity state changes follow an allowed state machine      |
 | threshold     | an aggregate (max, mean, p99...) of an attribute is in bounds |
+| coverage      | every listed value of an attribute is observed                |
 | invariant     | an expression holds for every matching event                  |
 | successive    | an expression holds between consecutive matching events       |
 
-Every rule except ``count`` has a minimum-observations knob (``min_triggers``,
-``min_events``, ``min_samples``, ``min_matches``, ``min_pairs``) defaulting to
-1. With zero observations a rule is INCONCLUSIVE, never a vacuous PASS.
+A rule is a state machine: ``start()`` returns a state that is fed the trace one
+event at a time, so a trace of any length needs only what the rule must remember
+(docs/streaming.md lists what that is per kind).
+
+Every rule except ``count`` and ``coverage`` has a minimum-observations knob
+(``min_triggers``, ``min_events``, ``min_samples``, ``min_matches``,
+``min_pairs``) defaulting to 1. With zero observations a rule is INCONCLUSIVE,
+never a vacuous PASS; only ``count``, and ``threshold`` over ``count`` without
+``min_samples``, judge an observed zero. A violation that is already certain
+stays a FAIL below the minimum.
 """
 
 from __future__ import annotations
 
 import operator
-from bisect import bisect_left
-from collections import defaultdict
-from typing import Any, Callable, Mapping, Sequence
+from bisect import insort
+from collections import OrderedDict, deque
+from dataclasses import dataclass
+from typing import Any, Callable, Mapping, Sequence, TypeVar
 
 from crosslayer.core.contracts.expressions import Expression
-from crosslayer.core.contracts.model import FindingCollector, Rule, RuleOutcome
+from crosslayer.core.contracts.model import (
+    MAX_FINDINGS_PER_CONTRACT,
+    EvidenceRef,
+    FindingCollector,
+    FindingKind,
+    Rule,
+    RuleOutcome,
+    RuleState,
+)
 from crosslayer.core.contracts.selectors import Selector, parse_selector
 from crosslayer.core.errors import ConfigError, MissingEvidence
 from crosslayer.core.telemetry.events import NormalizedEvent
@@ -30,6 +47,9 @@ from crosslayer.core.units import format_ns, ms_to_ns
 from crosslayer.core.verdict import Verdict
 
 RULE_TYPES: dict[str, type[Rule]] = {}
+_T = TypeVar("_T")
+_EVIDENCE = operator.attrgetter(*EvidenceRef.__annotations__)
+"""The fields of an ``EvidenceRef`` of an event, in its argument order."""
 
 
 def register_rule(cls: type[Rule]) -> type[Rule]:
@@ -101,10 +121,6 @@ def _group_of(event: NormalizedEvent, group_by: str | None) -> str | None:
     return event.correlation_ids.get(group_by)
 
 
-def _select(selector: Selector, events: Sequence[NormalizedEvent]) -> list[NormalizedEvent]:
-    return [e for e in events if selector.matches(e)]
-
-
 def _insufficient(observed: int, required: int, what: str, stats: dict[str, Any]) -> RuleOutcome:
     return RuleOutcome(
         verdict=Verdict.INCONCLUSIVE,
@@ -139,32 +155,59 @@ class CountRule(Rule):
             raise ConfigError("'min' must be <= 'max'", location=location)
         return cls(parse_selector(raw["select"], f"{location}.select"), minimum, maximum)
 
-    def evaluate(self, events: Sequence[NormalizedEvent]) -> RuleOutcome:
-        matched = _select(self.select, events)
-        n = len(matched)
+    def start(self) -> RuleState:
+        return _CountState(self)
+
+
+class _CountState(RuleState):
+    def __init__(self, rule: CountRule) -> None:
+        super().__init__()
+        self.rule = rule
+        self.matches = rule.select.matches
+        self.least = rule.minimum or 0
+        self.most = float("inf") if rule.maximum is None else rule.maximum
+        self.n = 0
+        self.latest: deque[NormalizedEvent] = deque(maxlen=5)
+        self.excess: list[NormalizedEvent] = []
+
+    def feed(self, event: NormalizedEvent) -> None:
+        if not self.matches(event):
+            return
+        self.n += 1
+        if self.n < self.least:
+            self.latest.append(event)
+        elif self.n > self.most and len(self.excess) < 5:
+            self.excess.append(event)
+            if len(self.excess) == 1:
+                self.found = self._too_many()
+
+    def _too_many(self) -> FindingCollector:
         f = FindingCollector()
-        bounds = f"[{self.minimum if self.minimum is not None else 0}, {self.maximum if self.maximum is not None else 'inf'}]"
-        if self.minimum is not None and n < self.minimum:
-            end = events[-1].timestamp_ns if events else None
-            f.violation(
-                f"expected at least {self.minimum} events matching ({self.select.describe()}), observed {n}",
-                matched[-5:],
-                at_ns=end,
+        f.violation(
+            f"expected at most {self.rule.maximum} events matching ({self.rule.select.describe()}), observed {self.n}",
+            self.excess,
+            at_ns=self.excess[0].timestamp_ns,
+            observed=self.n,
+        )
+        return f
+
+    def finish(self, end_ns: int | None) -> RuleOutcome:
+        rule, n = self.rule, self.n
+        bounds = f"[{self.least}, {rule.maximum if rule.maximum is not None else 'inf'}]"
+        if n < self.least:
+            self.found.violation(
+                f"expected at least {rule.minimum} events matching ({rule.select.describe()}), observed {n}",
+                self.latest,
+                at_ns=end_ns,
                 observed=n,
             )
-        if self.maximum is not None and n > self.maximum:
-            excess = matched[self.maximum :]
-            f.violation(
-                f"expected at most {self.maximum} events matching ({self.select.describe()}), observed {n}",
-                excess[:5],
-                at_ns=excess[0].timestamp_ns,
-                observed=n,
-            )
+        elif self.excess:
+            self.found = self._too_many()  # the same finding, now with the final count
         return RuleOutcome(
-            verdict=f.verdict(),
+            verdict=self.found.verdict(),
             summary=f"{n} matching events, allowed range {bounds}",
-            findings=f.findings,
-            stats={"observed": n, "violations": f.violations},
+            findings=self.found.findings,
+            stats={"observed": n, "violations": self.found.violations},
         )
 
 
@@ -243,94 +286,213 @@ class ResponseRule(Rule):
             exclusive=exclusive,
         )
 
-    def _is_response(self, event: NormalizedEvent) -> bool:
-        return any(s.matches(event) for s in self.responses)
+    def start(self) -> RuleState:
+        return _ResponseState(self)
 
-    def evaluate(self, events: Sequence[NormalizedEvent]) -> RuleOutcome:
-        observation_end = max((e.timestamp_ns for e in events), default=0)
-        triggers = _select(self.trigger, events)
 
-        # Index responses by correlation key so each lookup is a binary search.
-        index: dict[str, list[NormalizedEvent]] = defaultdict(list)
-        for e in events:
-            if self._is_response(e):
-                key = _group_of(e, self.correlate_by)
-                if key is not None:
-                    index[key].append(e)
-        times = {k: [e.timestamp_ns for e in v] for k, v in index.items()}
+@dataclass(slots=True)
+class _Trigger:
+    seq: int
+    event: NormalizedEvent
+    key: str | None
+    late: NormalizedEvent | None = None
+    """The response, when it came after the deadline."""
 
-        f = FindingCollector()
-        latencies: list[int] = []
-        deadline = f" within {format_ns(self.within_ns)}" if self.within_ns is not None else ""
 
-        next_free: dict[str, int] = defaultdict(int)  # exclusive mode: first unconsumed response
+class _ResponseState(RuleState):
+    """Holds the triggers that still wait, and drops each when it is answered
+    or its deadline passes.
 
-        for t in triggers:
-            key = _group_of(t, self.correlate_by)
-            if key is None:
-                f.unresolved(f"trigger has no '{self.correlate_by}' correlation id", [t])
-                continue
-            candidates = index.get(key, [])
-            # Walk forward by index. Slicing (candidates[pos:]) would copy the
-            # tail for every trigger and make time-window-only mode quadratic.
-            i = bisect_left(times.get(key, []), t.timestamp_ns)
-            if self.exclusive:
-                i = max(i, next_free[key])
-            while i < len(candidates) and candidates[i].event_id == t.event_id:
-                i += 1
-            if self.exclusive and i < len(candidates):
-                next_free[key] = i + 1
-            response = candidates[i] if i < len(candidates) else None
-            label = f"{self.correlate_by}={key}" if self.correlate_by else t.event_id
+    An overdue trigger is a violation from that moment, but a response may
+    still come and belongs in the finding. So the overdue triggers that will be
+    listed are kept. With ``exclusive`` every overdue trigger keeps its place
+    in the queue too (as None once it needs no finding), because it still
+    consumes the next response.
+    """
 
-            if response is not None:
-                latency = response.timestamp_ns - t.timestamp_ns
-                if self.within_ns is None or latency <= self.within_ns:
-                    latencies.append(latency)
-                    continue
-                f.violation(
-                    f"{label}: response '{response.event_type}' after {format_ns(latency)}, "
-                    f"limit {format_ns(self.within_ns)}",
-                    [t, response],
-                    at_ns=t.timestamp_ns + self.within_ns,
-                    latency_ns=latency,
-                )
-                continue
+    timed = True
 
-            if self.within_ns is not None and t.timestamp_ns + self.within_ns > observation_end:
-                f.unresolved(
-                    f"{label}: no response yet, but the trace ends before the deadline",
-                    [t],
-                )
-                continue
+    def __init__(self, rule: ResponseRule) -> None:
+        super().__init__()
+        self.rule = rule
+        self.now = -1
+        self.triggers = self.answered = self.latency_sum = self.latency_max = 0
+        self.waiting: OrderedDict[int, _Trigger] = OrderedDict()  # in trigger order, so by deadline
+        self.queues: dict[str, deque[_Trigger]] = {}  # the same triggers by correlation key
+        self.overdue: dict[str, deque[_Trigger | None]] = {}
+        self.missed: list[_Trigger] = []  # the first overdue triggers, in trigger order
+        self.unkeyed: list[_Trigger] = []  # the first triggers without the correlation id
+        # A response also answers a trigger that has the same timestamp but comes after it.
+        self.unclaimed: dict[str, list[NormalizedEvent]] = {}  # responses at self.now
+        # With exclusive: a trigger that gets an event X as its response only if X, itself
+        # a trigger waiting at the head of the queue, is never answered.
+        self.contested: dict[str, _Trigger] = {}
+
+    def feed(self, event: NormalizedEvent) -> None:
+        rule = self.rule
+        is_trigger = rule.trigger.matches(event)
+        is_response = any(s.matches(event) for s in rule.responses)
+        if not is_trigger and not is_response:
+            return
+        if event.timestamp_ns > self.now:
+            self.now = event.timestamp_ns
+            self.advance(self.now)
+            self.unclaimed.clear()
+        key = _group_of(event, rule.correlate_by)
+        claimed = is_response and key is not None and self._respond(key, event)
+        if is_trigger:
+            self._trigger(key, event)
+        if is_response and key is not None and not claimed:
+            spare = self.unclaimed.setdefault(key, [])
+            if rule.exclusive or not spare:
+                spare.append(event)
+
+    def _trigger(self, key: str | None, event: NormalizedEvent) -> None:
+        trigger = _Trigger(self.triggers, event, key)
+        self.triggers += 1
+        if key is None:
+            self.found.unresolved(f"trigger has no '{self.rule.correlate_by}' correlation id", [event])
+            if len(self.unkeyed) < MAX_FINDINGS_PER_CONTRACT:
+                self.unkeyed.append(trigger)
+            return
+        spare = self.unclaimed.get(key)
+        if spare and not (self.rule.exclusive and key in self.queues):
+            self._answered(0)
+            if self.rule.exclusive:
+                spare.pop(0)
+            return
+        if spare:
+            self.contested[key] = trigger
+            del self.unclaimed[key]
+        self.waiting[trigger.seq] = trigger
+        self.queues.setdefault(key, deque()).append(trigger)
+
+    def _respond(self, key: str, response: NormalizedEvent) -> bool:
+        """Give the response to whoever waits for it. True if that used it up."""
+        if not self.rule.exclusive:
+            for late in self.overdue.pop(key, ()):
+                if late is not None:
+                    late.late = response
+            for trigger in self.queues.pop(key, ()):
+                del self.waiting[trigger.seq]
+                self._answered(response.timestamp_ns - trigger.event.timestamp_ns)
+            return False
+        if key in self.overdue:
+            first = _pop_first(self.overdue, key)
+            if first is not None:
+                first.late = response
+        elif key in self.queues:
+            trigger = _pop_first(self.queues, key)
+            del self.waiting[trigger.seq]
+            self._answered(response.timestamp_ns - trigger.event.timestamp_ns)
+        else:
+            return False
+        self.unclaimed.pop(key, None)
+        contested = self.contested.pop(key, None)
+        if contested is not None and contested.seq not in self.waiting:
+            self._miss(contested)  # its deadline passed while the question was open
+        return True
+
+    def _answered(self, latency: int) -> None:
+        self.answered += 1
+        self.latency_sum += latency
+        self.latency_max = max(self.latency_max, latency)
+
+    def advance(self, now_ns: int) -> None:
+        within = self.rule.within_ns
+        while within is not None and self.waiting:
+            trigger = next(iter(self.waiting.values()))
+            if trigger.event.timestamp_ns + within >= now_ns:
+                return
+            del self.waiting[trigger.seq]
+            assert trigger.key is not None
+            _pop_first(self.queues, trigger.key)
+            listed = self.contested.get(trigger.key) is trigger or self._miss(trigger)
+            if listed or self.rule.exclusive:
+                self.overdue.setdefault(trigger.key, deque()).append(trigger if listed else None)
+
+    def _miss(self, trigger: _Trigger) -> bool:
+        """Count an overdue trigger as a violation. False if it will not be listed."""
+        self._violation(self.found, trigger, 0)
+        insort(self.missed, trigger, key=lambda t: t.seq)
+        del self.missed[MAX_FINDINGS_PER_CONTRACT:]
+        return trigger.seq <= self.missed[-1].seq
+
+    def _label(self, trigger: _Trigger) -> str:
+        by = self.rule.correlate_by
+        return f"{by}={trigger.key}" if by else trigger.event.event_id
+
+    def _violation(self, f: FindingCollector, trigger: _Trigger, end_ns: int) -> None:
+        within, event, response = self.rule.within_ns, trigger.event, trigger.late
+        at_ns = end_ns if within is None else event.timestamp_ns + within
+        if response is not None:
+            assert within is not None
+            latency = response.timestamp_ns - event.timestamp_ns
             f.violation(
-                f"{label}: no response{deadline} to '{t.event_type}'",
-                [t],
-                at_ns=t.timestamp_ns + self.within_ns if self.within_ns is not None else observation_end,
+                f"{self._label(trigger)}: response '{response.event_type}' after {format_ns(latency)}, "
+                f"limit {format_ns(within)}",
+                [event, response],
+                at_ns=at_ns,
+                latency_ns=latency,
+            )
+        else:
+            f.violation(
+                f"{self._label(trigger)}: no response{self._deadline()} to '{event.event_type}'", [event], at_ns=at_ns
             )
 
+    def _deadline(self) -> str:
+        return f" within {format_ns(self.rule.within_ns)}" if self.rule.within_ns is not None else ""
+
+    def finish(self, end_ns: int | None) -> RuleOutcome:
+        rule, within, end = self.rule, self.rule.within_ns, end_ns or 0
+        for trigger in self.contested.values():
+            self.waiting.pop(trigger.seq, None)
+            self._answered(0)
+
+        # Rebuild the findings in trigger order, now that every late response is known.
+        f = FindingCollector()
+        for t in sorted([*self.unkeyed, *self.missed, *self.waiting.values()], key=lambda t: t.seq):
+            if t.key is None:
+                f.unresolved(f"trigger has no '{rule.correlate_by}' correlation id", [t.event])
+            elif t.late is None and within is not None and t.event.timestamp_ns + within > end:
+                f.unresolved(f"{self._label(t)}: no response yet, but the trace ends before the deadline", [t.event])
+            else:
+                self._violation(f, t, end)
+        f.counts[FindingKind.UNRESOLVED] += self.found.unresolved_count - len(self.unkeyed)
+        f.counts[FindingKind.VIOLATION] += self.found.violations - len(self.missed)
+        self.found = f
+
         stats: dict[str, Any] = {
-            "triggers": len(triggers),
-            "satisfied": len(latencies),
+            "triggers": self.triggers,
+            "satisfied": self.answered,
             "violations": f.violations,
             "unresolved": f.unresolved_count,
-            "correlation": f"id:{self.correlate_by}" if self.correlate_by else "time_window_only",
+            "correlation": f"id:{rule.correlate_by}" if rule.correlate_by else "time_window_only",
         }
-        if latencies:
-            stats["latency_ns_max"] = max(latencies)
-            stats["latency_ns_mean"] = sum(latencies) // len(latencies)
+        if self.answered:
+            stats["latency_ns_max"] = self.latency_max
+            stats["latency_ns_mean"] = self.latency_sum // self.answered
 
-        if len(triggers) < self.min_triggers:
-            return _insufficient(len(triggers), self.min_triggers, "triggers", stats)
+        if self.triggers < rule.min_triggers and not f.violations:
+            return _insufficient(self.triggers, rule.min_triggers, "triggers", stats)
         return RuleOutcome(
             verdict=f.verdict(),
             summary=(
-                f"{len(latencies)}/{len(triggers)} triggers answered{deadline}; "
+                f"{self.answered}/{self.triggers} triggers answered{self._deadline()}; "
                 f"{f.violations} violations, {f.unresolved_count} unresolved"
             ),
             findings=f.findings,
             stats=stats,
         )
+
+
+def _pop_first(queues: dict[str, deque[_T]], key: str) -> _T:
+    """Take the oldest entry of a queue; a queue is deleted when it runs empty."""
+    queue = queues[key]
+    first = queue.popleft()
+    if not queue:
+        del queues[key]
+    return first
 
 
 # -- transitions -----------------------------------------------------------------
@@ -452,68 +614,85 @@ class TransitionsRule(Rule):
             raise MissingEvidence(f"state attribute '{self.state_attribute}' missing")
         return str(event.attributes[self.state_attribute])
 
-    def evaluate(self, events: Sequence[NormalizedEvent]) -> RuleOutcome:
-        selected = _select(self.select, events)
-        f = FindingCollector()
-        last: dict[str, tuple[NormalizedEvent, str]] = {}
-        transitions = 0
+    def start(self) -> RuleState:
+        return _TransitionsState(self)
 
-        for e in selected:
-            group = _group_of(e, self.group_by)
-            if group is None:
-                f.unresolved(f"event has no '{self.group_by}' correlation id", [e])
-                continue
-            try:
-                state = self._state(e)
-            except MissingEvidence as exc:
-                f.unresolved(str(exc), [e])
-                continue
-            label = f"{self.group_by}={group}" if self.group_by else "stream"
 
-            if state not in self.known_states:
-                f.violation(f"{label}: unknown state '{state}'", [e], state=state)
-            elif group not in last:
-                if self.initial is not None and state not in self.initial:
-                    f.violation(
-                        f"{label}: starts in '{state}', expected one of {sorted(self.initial)}",
-                        [e],
-                        state=state,
-                    )
-            else:
-                prev_event, prev_state = last[group]
-                transitions += 1
-                repeat_ok = self.allow_repeat and state == prev_state
-                if not repeat_ok and state not in self.allowed.get(prev_state, frozenset()):
-                    f.violation(
-                        f"{label}: illegal transition '{prev_state}' -> '{state}'",
-                        [prev_event, e],
-                        from_state=prev_state,
-                        to_state=state,
-                    )
-            last[group] = (e, state)
+class _TransitionsState(RuleState):
+    """Holds the last state of every entity and the evidence for it. An entity in
+    a final state stays too: any later event of it is judged against that state."""
 
-        if self.final is not None:
-            for group, (last_event, last_state) in last.items():
-                if last_state not in self.final:
-                    label = f"{self.group_by}={group}" if self.group_by else "stream"
+    def __init__(self, rule: TransitionsRule) -> None:
+        super().__init__()
+        self.rule = rule
+        self.matches = rule.select.matches
+        # Evidence as a bare tuple: a third of the memory of the event, times every entity.
+        self.last: dict[str, tuple[tuple[Any, ...], str]] = {}
+        self.events = self.transitions = 0
+
+    def _label(self, group: str) -> str:
+        return f"{self.rule.group_by}={group}" if self.rule.group_by else "stream"
+
+    def feed(self, event: NormalizedEvent) -> None:
+        if not self.matches(event):
+            return
+        rule = self.rule
+        self.events += 1
+        group = _group_of(event, rule.group_by)
+        if group is None:
+            self.found.unresolved(f"event has no '{rule.group_by}' correlation id", [event])
+            return
+        try:
+            state = rule._state(event)
+        except MissingEvidence as exc:
+            self.found.unresolved(str(exc), [event])
+            return
+
+        previous = self.last.get(group)
+        self.last[group] = (_EVIDENCE(event), state)
+        if previous is not None and state in rule.known_states:
+            self.transitions += 1
+            evidence, prev_state = previous
+            repeat_ok = rule.allow_repeat and state == prev_state
+            if not repeat_ok and state not in rule.allowed.get(prev_state, frozenset()):
+                self.found.violation(
+                    f"{self._label(group)}: illegal transition '{prev_state}' -> '{state}'",
+                    [EvidenceRef(*evidence), event],
+                    from_state=prev_state,
+                    to_state=state,
+                )
+        elif state not in rule.known_states:
+            self.found.violation(f"{self._label(group)}: unknown state '{state}'", [event], state=state)
+        elif rule.initial is not None and state not in rule.initial:
+            self.found.violation(
+                f"{self._label(group)}: starts in '{state}', expected one of {sorted(rule.initial)}",
+                [event],
+                state=state,
+            )
+
+    def finish(self, end_ns: int | None) -> RuleOutcome:
+        rule, f = self.rule, self.found
+        if rule.final is not None:
+            for group, (evidence, last_state) in self.last.items():
+                if last_state not in rule.final:
                     f.violation(
-                        f"{label}: ends in '{last_state}', expected one of {sorted(self.final)}",
-                        [last_event],
+                        f"{self._label(group)}: ends in '{last_state}', expected one of {sorted(rule.final)}",
+                        [EvidenceRef(*evidence)],
                         state=last_state,
                     )
 
         stats = {
-            "events": len(selected),
-            "entities": len(last),
-            "transitions": transitions,
+            "events": self.events,
+            "entities": len(self.last),
+            "transitions": self.transitions,
             "violations": f.violations,
             "unresolved": f.unresolved_count,
         }
-        if len(selected) < self.min_events:
-            return _insufficient(len(selected), self.min_events, "events", stats)
+        if self.events < rule.min_events and not f.violations:
+            return _insufficient(self.events, rule.min_events, "events", stats)
         return RuleOutcome(
             verdict=f.verdict(),
-            summary=f"{transitions} transitions across {len(last)} entities; {f.violations} illegal",
+            summary=f"{self.transitions} transitions across {len(self.last)} entities; {f.violations} illegal",
             findings=f.findings,
             stats=stats,
         )
@@ -531,6 +710,8 @@ _COMPARATORS: dict[str, Callable[[float, float], bool]] = {
 }
 _PERCENTILES = {"p50": 50, "p90": 90, "p95": 95, "p99": 99}
 _AGGREGATES = {"max", "min", "mean", "sum", "count", *_PERCENTILES}
+_ONE_WAY = {("max", "<"), ("max", "<="), ("min", ">"), ("min", ">="), ("count", "<"), ("count", "<=")}
+"""Aggregate and operator pairs that, once violated, no further event can satisfy again."""
 
 
 def nearest_rank_percentile(sorted_values: Sequence[Any], pct: int) -> Any:
@@ -591,86 +772,162 @@ class ThresholdRule(Rule):
             aggregate=aggregate,
             op=op,
             value=value,
-            min_samples=_int(raw, "min_samples", location, 1) or 0,
+            # A count of zero can be the goal ("no errors"), so only an explicit minimum applies.
+            min_samples=_int(raw, "min_samples", location, 0 if aggregate == "count" else 1) or 0,
         )
 
-    def _aggregate(self, samples: list[tuple[float, NormalizedEvent]]) -> tuple[float, NormalizedEvent | None]:
-        values = sorted(samples, key=lambda s: s[0])
-        if self.aggregate == "max":
-            return values[-1]
-        if self.aggregate == "min":
-            return values[0]
-        if self.aggregate == "mean":
-            return sum(v for v, _ in values) / len(values), None
-        if self.aggregate == "sum":
-            return sum(v for v, _ in values), None
-        return nearest_rank_percentile(values, _PERCENTILES[self.aggregate])
+    def start(self) -> RuleState:
+        return _TallyState(self) if self.aggregate == "count" else _SamplesState(self)
 
-    def evaluate(self, events: Sequence[NormalizedEvent]) -> RuleOutcome:
-        selected = _select(self.select, events)
-        expected = f"{self.aggregate} {self.op} {self.value:g}"
+    def ok(self, observed: float) -> bool:
+        return _COMPARATORS[self.op](observed, self.value)
 
-        if self.aggregate == "count":
-            observed: float = len(selected)
-            ok = _COMPARATORS[self.op](observed, self.value)
-            f = FindingCollector()
-            if not ok:
-                f.violation(f"count {observed:g} violates {expected}", selected[:5], at_ns=selected[-1].timestamp_ns if selected else None)
-            return RuleOutcome(
-                verdict=f.verdict(),
-                summary=f"count = {observed:g} (expected {expected})",
-                findings=f.findings,
-                stats={"observed": observed, "samples": len(selected)},
-            )
+    @property
+    def expected(self) -> str:
+        return f"{self.aggregate} {self.op} {self.value:g}"
 
-        samples: list[tuple[float, NormalizedEvent]] = []
-        missing = 0
-        for e in selected:
-            v = e.attributes.get(self.attribute)  # type: ignore[arg-type]
-            if isinstance(v, bool) or not isinstance(v, (int, float)):
-                missing += 1
-                continue
-            samples.append((v, e))
+    @property
+    def one_way(self) -> bool:
+        return (self.aggregate, self.op) in _ONE_WAY
 
-        stats: dict[str, Any] = {"samples": len(samples), "missing_samples": missing}
-        if len(samples) < max(self.min_samples, 1):
-            return _insufficient(len(samples), max(self.min_samples, 1), f"'{self.attribute}' samples", stats)
 
-        observed, witness = self._aggregate(samples)
-        stats["observed"] = observed
-        ok = _COMPARATORS[self.op](observed, self.value)
+class _TallyState(RuleState):
+    """``aggregate: count`` looks at how many events match, not at an attribute."""
+
+    def __init__(self, rule: ThresholdRule) -> None:
+        super().__init__()
+        self.rule = rule
+        self.n = 0
+        self.first: list[NormalizedEvent] = []
+        self.last_ns: int | None = None
+
+    def feed(self, event: NormalizedEvent) -> None:
+        if not self.rule.select.matches(event):
+            return
+        self.n += 1
+        self.last_ns = event.timestamp_ns
+        if len(self.first) < 5:
+            self.first.append(event)
+        if self.rule.one_way and not self.found.violations and not self.rule.ok(self.n):
+            self.found = self._judge()
+
+    def _judge(self) -> FindingCollector:
         f = FindingCollector()
+        if not self.rule.ok(self.n):
+            f.violation(f"count {self.n:g} violates {self.rule.expected}", self.first, at_ns=self.last_ns)
+        return f
 
-        if not ok:
-            # Upper bounds are broken by the largest samples, lower bounds by the smallest.
-            ranked = sorted(samples, key=lambda s: s[0], reverse=self.op in ("<", "<="))
-            offenders = [witness] if witness is not None else []
-            offenders += [e for _, e in ranked if e is not witness][: 5 - len(offenders)]
+    def finish(self, end_ns: int | None) -> RuleOutcome:
+        stats = {"observed": self.n, "samples": self.n}
+        if self.n < self.rule.min_samples and not self.found.violations:
+            return _insufficient(self.n, self.rule.min_samples, "matching events", stats)
+        self.found = self._judge()
+        return RuleOutcome(
+            verdict=self.found.verdict(),
+            summary=f"count = {self.n:g} (expected {self.rule.expected})",
+            findings=self.found.findings,
+            stats=stats,
+        )
+
+
+class _SamplesState(RuleState):
+    """Aggregates one attribute.
+
+    ``max`` and ``min`` need one sample. The other aggregates need every value,
+    and only the value: ``mean`` and ``sum`` add in sorted order, so the result
+    does not depend on arrival order, and a percentile picks one of them. A
+    percentile that breaks the bound is itself a sample that breaks the bound,
+    so evidence is kept for those samples only.
+    """
+
+    # ponytail: one number per sample for mean and sum. A running exact sum
+    # needs none, but can change the last digit of today's float results.
+
+    def __init__(self, rule: ThresholdRule) -> None:
+        super().__init__()
+        self.rule = rule
+        self.n = self.missing = 0
+        self.extreme = rule.aggregate in ("max", "min")
+        self.witness: tuple[float, int, NormalizedEvent] | None = None  # max and min
+        self.values: list[float] = []  # the other aggregates
+        self.offenders: dict[int, EvidenceRef] = {}  # percentiles: by sample number
+        # Upper bounds are broken by the largest samples, lower bounds by the smallest.
+        self.sign = -1 if rule.op in ("<", "<=") else 1
+        self.worst: list[tuple[float, int, NormalizedEvent]] = []  # five samples, worst first
+
+    def feed(self, event: NormalizedEvent) -> None:
+        rule = self.rule
+        if not rule.select.matches(event):
+            return
+        value = event.attributes.get(rule.attribute)  # type: ignore[arg-type]
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            self.missing += 1
+            return
+        number = self.n
+        self.n += 1
+        rank = self.sign * value
+        if number < 5 or rank < self.worst[-1][0]:
+            insort(self.worst, (rank, number, event))  # the sample number settles ties
+            del self.worst[5:]
+        if not self.extreme:
+            self.values.append(value)
+            if rule.aggregate in _PERCENTILES and not rule.ok(value):
+                self.offenders[number] = EvidenceRef.of(event)
+        elif (self.witness is None or (value >= self.witness[0] if rule.aggregate == "max"
+                                       else value < self.witness[0])):
+            self.witness = (value, number, event)
+        if rule.one_way and not self.found.violations and not rule.ok(self.observe()[0]):
+            self.found = self._judge()
+
+    def observe(self) -> tuple[float, int | None, NormalizedEvent | EvidenceRef | None]:
+        """The aggregate, and the sample it comes from if it is one."""
+        if self.witness is not None:
+            return self.witness
+        if self.rule.aggregate in _PERCENTILES:
+            order = sorted(range(self.n), key=self.values.__getitem__)
+            number = nearest_rank_percentile(order, _PERCENTILES[self.rule.aggregate])
+            return self.values[number], number, self.offenders.get(number)
+        total = sum(sorted(self.values))
+        return total / self.n if self.rule.aggregate == "mean" else total, None, None
+
+    def _judge(self) -> FindingCollector:
+        rule = self.rule
+        observed, number, witness = self.observe()
+        f = FindingCollector()
+        if not rule.ok(observed):
+            evidence: list[NormalizedEvent | EvidenceRef] = [witness] if witness is not None else []
+            evidence += [e for _, n, e in self.worst if n != number][: 5 - len(evidence)]
+            message = f"{rule.attribute} {rule.aggregate} = {observed:g} violates {rule.expected}"
             # Missing samples cannot rescue a max-upper-bound or min-lower-bound
             # violation, but they could change a mean or percentile.
-            definitive = missing == 0 or (self.aggregate, self.op) in {
-                ("max", "<"), ("max", "<="), ("min", ">"), ("min", ">="),
-            }
-            message = f"{self.attribute} {self.aggregate} = {observed:g} violates {expected}"
-            if definitive:
-                f.violation(message, offenders, at_ns=offenders[0].timestamp_ns if offenders else None, observed=observed)
+            if self.missing == 0 or rule.one_way:
+                f.violation(message, evidence, at_ns=evidence[0].timestamp_ns if evidence else None, observed=observed)
             else:
                 f.unresolved(
-                    f"{message}, but {missing} matching events lacked the attribute",
-                    offenders,
+                    f"{message}, but {self.missing} matching events lacked the attribute",
+                    evidence,
                     observed=observed,
                 )
-        elif missing:
+        elif self.missing:
             f.unresolved(
-                f"{self.attribute} {self.aggregate} = {observed:g} satisfies {expected} over "
-                f"{len(samples)} samples, but {missing} matching events lacked the attribute",
+                f"{rule.attribute} {rule.aggregate} = {observed:g} satisfies {rule.expected} over "
+                f"{self.n} samples, but {self.missing} matching events lacked the attribute",
                 [],
             )
+        return f
 
+    def finish(self, end_ns: int | None) -> RuleOutcome:
+        rule = self.rule
+        stats: dict[str, Any] = {"samples": self.n, "missing_samples": self.missing}
+        needed = max(rule.min_samples, 1)
+        if self.n < needed and not self.found.violations:
+            return _insufficient(self.n, needed, f"'{rule.attribute}' samples", stats)
+        stats["observed"] = observed = self.observe()[0]
+        self.found = self._judge()
         return RuleOutcome(
-            verdict=f.verdict(),
-            summary=f"{self.attribute} {self.aggregate} = {observed:g} over {len(samples)} samples (expected {expected})",
-            findings=f.findings,
+            verdict=self.found.verdict(),
+            summary=f"{rule.attribute} {rule.aggregate} = {observed:g} over {self.n} samples (expected {rule.expected})",
+            findings=self.found.findings,
             stats=stats,
         )
 
@@ -717,38 +974,51 @@ class CoverageRule(Rule):
         return cls(parse_selector(raw["select"], f"{location}.select"), attribute, tuple(bins),
                    _int(raw, "min_hits", location, 1, minimum=1) or 1)
 
-    def evaluate(self, events: Sequence[NormalizedEvent]) -> RuleOutcome:
-        selected = _select(self.select, events)
-        if not selected:
-            return _insufficient(0, 1, "matching events", {"bins": len(self.bins)})
-        hits = dict.fromkeys(self.bins, 0)
-        first: dict[Any, NormalizedEvent] = {}
-        missing = 0
-        for e in selected:
-            if self.attribute not in e.attributes:
-                missing += 1
-                continue
-            value = e.attributes[self.attribute]
-            if value in hits:
-                hits[value] += 1
-                first.setdefault(value, e)
-        unmet = [b for b in self.bins if hits[b] < self.min_hits]
-        f = FindingCollector()
-        end = selected[-1].timestamp_ns
+    def start(self) -> RuleState:
+        return _CoverageState(self)
+
+
+class _CoverageState(RuleState):
+    def __init__(self, rule: CoverageRule) -> None:
+        super().__init__()
+        self.rule = rule
+        self.hits: dict[Any, int] = dict.fromkeys(rule.bins, 0)
+        self.first: dict[Any, NormalizedEvent] = {}
+        self.missing = 0
+        self.last_ns: int | None = None
+
+    def feed(self, event: NormalizedEvent) -> None:
+        rule = self.rule
+        if not rule.select.matches(event):
+            return
+        self.last_ns = event.timestamp_ns
+        if rule.attribute not in event.attributes:
+            self.missing += 1
+            return
+        value = event.attributes[rule.attribute]
+        if value in self.hits:
+            self.hits[value] += 1
+            self.first.setdefault(value, event)
+
+    def finish(self, end_ns: int | None) -> RuleOutcome:
+        rule, hits, missing, f = self.rule, self.hits, self.missing, self.found
+        if self.last_ns is None:
+            return _insufficient(0, 1, "matching events", {"bins": len(rule.bins)})
+        unmet = [b for b in rule.bins if hits[b] < rule.min_hits]
         for b in unmet:
-            message = f"{self.attribute} = {b!r} observed {hits[b]} times (need >= {self.min_hits})"
-            evidence = [first[b]] if b in first else []
+            message = f"{rule.attribute} = {b!r} observed {hits[b]} times (need >= {rule.min_hits})"
+            evidence = [self.first[b]] if b in self.first else []
             if missing:
                 f.unresolved(f"{message}, but {missing} matching events lacked the attribute", evidence)
             else:
-                f.violation(message, evidence, at_ns=end, observed=hits[b])
-        covered = len(self.bins) - len(unmet)
+                f.violation(message, evidence, at_ns=self.last_ns, observed=hits[b])
+        covered = len(rule.bins) - len(unmet)
         listed = ", ".join(map(str, unmet[:10])) + (" ..." if len(unmet) > 10 else "")
         return RuleOutcome(
             verdict=f.verdict(),
-            summary=f"{covered}/{len(self.bins)} bins of {self.attribute} hit" + (f" (missing: {listed})" if unmet else ""),
+            summary=f"{covered}/{len(rule.bins)} bins of {rule.attribute} hit" + (f" (missing: {listed})" if unmet else ""),
             findings=f.findings,
-            stats={"bins": len(self.bins), "covered": covered, "unmet": [str(b) for b in unmet],
+            stats={"bins": len(rule.bins), "covered": covered, "unmet": [str(b) for b in unmet],
                    "missing_samples": missing, "violations": f.violations},
         )
 
@@ -785,30 +1055,43 @@ class InvariantRule(Rule):
             min_matches=_int(raw, "min_matches", location, 1) or 0,
         )
 
-    def evaluate(self, events: Sequence[NormalizedEvent]) -> RuleOutcome:
-        selected = _select(self.select, events)
-        f = FindingCollector()
-        held = 0
-        for e in selected:
-            try:
-                ok = self.expect.evaluate(e=e)
-            except MissingEvidence as exc:
-                f.unresolved(str(exc), [e])
-                continue
-            if ok:
-                held += 1
-            else:
-                f.violation(
-                    f"invariant `{self.expect.source}` is false",
-                    [e],
-                    observed=_referenced_attributes(self.expect, e),
-                )
-        stats = {"matches": len(selected), "held": held, "violations": f.violations, "unresolved": f.unresolved_count}
-        if len(selected) < self.min_matches:
-            return _insufficient(len(selected), self.min_matches, "matching events", stats)
+    def start(self) -> RuleState:
+        return _InvariantState(self)
+
+
+class _InvariantState(RuleState):
+    def __init__(self, rule: InvariantRule) -> None:
+        super().__init__()
+        self.rule = rule
+        self.matched = self.held = 0
+
+    def feed(self, event: NormalizedEvent) -> None:
+        rule = self.rule
+        if not rule.select.matches(event):
+            return
+        self.matched += 1
+        try:
+            ok = rule.expect.evaluate(e=event)
+        except MissingEvidence as exc:
+            self.found.unresolved(str(exc), [event])
+            return
+        if ok:
+            self.held += 1
+        else:
+            self.found.violation(
+                f"invariant `{rule.expect.source}` is false",
+                [event],
+                observed=_referenced_attributes(rule.expect, event),
+            )
+
+    def finish(self, end_ns: int | None) -> RuleOutcome:
+        rule, f, n = self.rule, self.found, self.matched
+        stats = {"matches": n, "held": self.held, "violations": f.violations, "unresolved": f.unresolved_count}
+        if n < rule.min_matches and not f.violations:
+            return _insufficient(n, rule.min_matches, "matching events", stats)
         return RuleOutcome(
             verdict=f.verdict(),
-            summary=f"held for {held}/{len(selected)} events",
+            summary=f"held for {self.held}/{n} events",
             findings=f.findings,
             stats=stats,
         )
@@ -863,45 +1146,56 @@ class SuccessiveRule(Rule):
             min_pairs=_int(raw, "min_pairs", location, 1) or 0,
         )
 
-    def evaluate(self, events: Sequence[NormalizedEvent]) -> RuleOutcome:
-        selected = _select(self.select, events)
-        f = FindingCollector()
-        last: dict[str, NormalizedEvent] = {}
-        checked = held = 0
+    def start(self) -> RuleState:
+        return _SuccessiveState(self)
 
-        for curr in selected:
-            group = _group_of(curr, self.group_by)
-            if group is None:
-                f.unresolved(f"event has no '{self.group_by}' correlation id", [curr])
-                continue
-            prev = last.get(group)
-            last[group] = curr
-            if prev is None:
-                continue
-            try:
-                if self.when is not None and not self.when.evaluate(prev=prev, curr=curr):
-                    continue
-                checked += 1
-                ok = self.expect.evaluate(prev=prev, curr=curr)
-            except MissingEvidence as exc:
-                f.unresolved(str(exc), [prev, curr])
-                continue
-            if ok:
-                held += 1
-            else:
-                f.violation(
-                    f"`{self.expect.source}` is false between consecutive events",
-                    [prev, curr],
-                    prev=_referenced_attributes(self.expect, prev),
-                    curr=_referenced_attributes(self.expect, curr),
-                )
 
-        stats = {"pairs_checked": checked, "held": held, "violations": f.violations, "unresolved": f.unresolved_count}
-        if checked < self.min_pairs and not f.violations:
-            return _insufficient(checked, self.min_pairs, "event pairs", stats)
+class _SuccessiveState(RuleState):
+    def __init__(self, rule: SuccessiveRule) -> None:
+        super().__init__()
+        self.rule = rule
+        self.last: dict[str, NormalizedEvent] = {}
+        self.checked = self.held = 0
+
+    def feed(self, event: NormalizedEvent) -> None:
+        rule = self.rule
+        if not rule.select.matches(event):
+            return
+        group = _group_of(event, rule.group_by)
+        if group is None:
+            self.found.unresolved(f"event has no '{rule.group_by}' correlation id", [event])
+            return
+        prev = self.last.get(group)
+        self.last[group] = event
+        if prev is None:
+            return
+        try:
+            if rule.when is not None and not rule.when.evaluate(prev=prev, curr=event):
+                return
+            self.checked += 1
+            ok = rule.expect.evaluate(prev=prev, curr=event)
+        except MissingEvidence as exc:
+            self.found.unresolved(str(exc), [prev, event])
+            return
+        if ok:
+            self.held += 1
+        else:
+            self.found.violation(
+                f"`{rule.expect.source}` is false between consecutive events",
+                [prev, event],
+                prev=_referenced_attributes(rule.expect, prev),
+                curr=_referenced_attributes(rule.expect, event),
+            )
+
+    def finish(self, end_ns: int | None) -> RuleOutcome:
+        rule, f = self.rule, self.found
+        stats = {"pairs_checked": self.checked, "held": self.held, "violations": f.violations,
+                 "unresolved": f.unresolved_count}
+        if self.checked < rule.min_pairs and not f.violations:
+            return _insufficient(self.checked, rule.min_pairs, "event pairs", stats)
         return RuleOutcome(
             verdict=f.verdict(),
-            summary=f"held for {held}/{checked} consecutive pairs",
+            summary=f"held for {self.held}/{self.checked} consecutive pairs",
             findings=f.findings,
             stats=stats,
         )

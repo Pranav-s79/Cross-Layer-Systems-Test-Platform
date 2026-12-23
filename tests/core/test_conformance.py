@@ -15,9 +15,8 @@ from crosslayer.core.adapters import (
     check_adapter_conformance,
     check_events_against_catalog,
 )
-from crosslayer.core.contracts.model import BoundaryContract, Rule, RuleOutcome
+from crosslayer.core.contracts.model import BoundaryContract, Rule
 from crosslayer.core.telemetry.events import NormalizedEvent
-from crosslayer.core.verdict import Verdict
 
 
 class _NoopRule(Rule):
@@ -27,8 +26,8 @@ class _NoopRule(Rule):
     def parse(cls, raw, location):
         return cls()
 
-    def evaluate(self, events):
-        return RuleOutcome(Verdict.PASS, "ok")
+    def start(self):
+        raise NotImplementedError("conformance never evaluates a rule")
 
 
 def _contract(cid: str, source: str = "a", destination: str = "b") -> BoundaryContract:

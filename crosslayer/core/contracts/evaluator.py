@@ -1,94 +1,224 @@
-"""Evaluate contracts against an event stream and aggregate a run verdict."""
+"""Evaluate contracts against an event stream and aggregate a run verdict.
+
+There is one evaluator. A finished run and a live monitor both feed it one event
+at a time, so they cannot disagree.
+"""
 
 from __future__ import annotations
 
 import traceback
-from typing import Iterable, Sequence
+from dataclasses import dataclass
+from typing import Callable, Iterable, Sequence
 
 from crosslayer.core.contracts.model import (
     BoundaryContract,
     ContractResult,
     Criticality,
     FailurePolicy,
+    Finding,
+    FindingKind,
+    RuleState,
 )
+from crosslayer.core.contracts.selectors import Selector
 from crosslayer.core.telemetry.events import NormalizedEvent
 from crosslayer.core.verdict import Verdict
 
 
-def require_time_ordered(events: Sequence[NormalizedEvent]) -> None:
-    """Rules binary-search and compare neighbours, so unordered input would
-    give wrong answers without any error. Fail loudly instead (O(n))."""
-    for prev, curr in zip(events, events[1:]):
-        if curr.timestamp_ns < prev.timestamp_ns:
-            raise ValueError(
-                f"events must be time-ordered (see order_events): {curr.event_id} "
-                f"at {curr.timestamp_ns} follows {prev.event_id} at {prev.timestamp_ns}"
+@dataclass(frozen=True)
+class Alert:
+    """What a contract has to say before the trace is over."""
+
+    contract: BoundaryContract
+    finding: Finding | None = None
+    """A violation that no later event takes back."""
+    error: str | None = None
+    """The check itself broke; no finding then."""
+    evidence_pending: bool = False
+    """Required evidence is still missing, so the contract is not FAIL yet."""
+
+
+class _Monitor:
+    """One contract's progress through the trace."""
+
+    __slots__ = ("contract", "state", "pending", "errors", "reported", "told_error")
+
+    def __init__(self, contract: BoundaryContract) -> None:
+        self.contract = contract
+        self.state: RuleState | None = contract.rule.start()  # None once the rule crashed
+        # Selectors that must match some event. Each is dropped when it did.
+        self.pending: list[tuple[str, Selector]] = [("evidence", s) for s in contract.evidence]
+        if contract.precondition is not None:
+            self.pending.append(("precondition", contract.precondition))
+        self.errors: dict[str, tuple[str, str]] = {}  # part that crashed -> summary, stack trace
+        self.reported = 0  # violations passed on as alerts
+        self.told_error = False
+
+    def wants(self, event_type: str) -> bool:
+        """Whether any selector of the contract can match events of this type."""
+        selectors = list(self.contract.rule.selectors().values())
+        if not selectors:  # a rule kind that does not say what it reads gets everything
+            return True
+        return any(s.accepts_type(event_type) for s in (*selectors, *(s for _, s in self.pending)))
+
+    def waits_for(self, part: str) -> bool:
+        return any(name == part for name, _ in self.pending)
+
+    def crashed(self, part: str, exc: Exception) -> None:
+        self.errors[part] = (f"{part} evaluation failed: {type(exc).__name__}: {exc}",
+                             "".join(traceback.format_exception(exc)))
+        if part == "rule":
+            self.state = None
+
+    def look_for_pending(self, event: NormalizedEvent) -> None:
+        for entry in list(self.pending):
+            part, selector = entry
+            try:
+                if not selector.matches(event):
+                    continue
+            except Exception as exc:  # noqa: BLE001 - as for the rule: a broken check is a recorded ERROR
+                self.crashed(part, exc)
+            self.pending.remove(entry)
+
+    def result(self, end_ns: int | None) -> ContractResult:
+        """Order of decisions:
+
+        1. Precondition not observed -> SKIPPED (the contract does not apply).
+        2. Rule raises -> ERROR (the verification is broken, not the system).
+        3. Required evidence missing -> INCONCLUSIVE, whatever the rule said.
+           The rule's own verdict is kept in ``rule_verdict`` for investigation.
+        4. Otherwise the rule's verdict stands.
+        """
+        contract = self.contract
+        if self.waits_for("precondition"):
+            assert contract.precondition is not None
+            return ContractResult(
+                contract=contract,
+                verdict=Verdict.SKIPPED,
+                summary=f"precondition not observed ({contract.precondition.describe()})",
             )
+        outcome = None
+        if self.state is not None:
+            try:
+                outcome = self.state.finish(end_ns)
+            except Exception as exc:  # noqa: BLE001 - any rule crash must become a recorded ERROR
+                self.crashed("rule", exc)
+        if outcome is None or self.errors:
+            summary, error = next(self.errors[p] for p in ("precondition", "rule", "evidence") if p in self.errors)
+            return ContractResult(contract=contract, verdict=Verdict.ERROR, summary=summary, error=error)
 
-
-def evaluate_contract(contract: BoundaryContract, events: Sequence[NormalizedEvent]) -> ContractResult:
-    """Evaluate one contract. ``events`` must already be time-ordered.
-
-    Order of decisions:
-
-    1. Precondition not observed -> SKIPPED (the contract does not apply).
-    2. Rule raises -> ERROR (the verification is broken, not the system).
-    3. Required evidence missing -> INCONCLUSIVE, whatever the rule said.
-       The rule's own verdict is kept in ``rule_verdict`` for investigation.
-    4. Otherwise the rule's verdict stands.
-    """
-    require_time_ordered(events)
-    return _evaluate(contract, events)
-
-
-def _evaluate(contract: BoundaryContract, events: Sequence[NormalizedEvent]) -> ContractResult:
-    if contract.precondition is not None and not any(contract.precondition.matches(e) for e in events):
-        return ContractResult(
-            contract=contract,
-            verdict=Verdict.SKIPPED,
-            summary=f"precondition not observed ({contract.precondition.describe()})",
-        )
-
-    try:
-        outcome = contract.rule.evaluate(events)
-    except Exception as exc:  # noqa: BLE001 - any rule crash must become a recorded ERROR
-        return ContractResult(
-            contract=contract,
-            verdict=Verdict.ERROR,
-            summary=f"rule evaluation failed: {type(exc).__name__}: {exc}",
-            error="".join(traceback.format_exception(exc)),
-        )
-
-    missing = [sel.to_dict() for sel in contract.evidence if not any(sel.matches(e) for e in events)]
-    if missing:
-        return ContractResult(
-            contract=contract,
-            verdict=Verdict.INCONCLUSIVE,
-            summary=(
+        missing = [selector.to_dict() for _, selector in self.pending]
+        summary = outcome.summary
+        if missing:
+            summary = (
                 f"required evidence not observed ({len(missing)} selector(s)); "
                 f"rule alone would say {outcome.verdict.upper()}: {outcome.summary}"
-            ),
+            )
+        return ContractResult(
+            contract=contract,
+            verdict=Verdict.INCONCLUSIVE if missing else outcome.verdict,
+            summary=summary,
             findings=outcome.findings,
             stats=outcome.stats,
             missing_evidence=missing,
             rule_verdict=outcome.verdict,
         )
 
-    return ContractResult(
-        contract=contract,
-        verdict=outcome.verdict,
-        summary=outcome.summary,
-        findings=outcome.findings,
-        stats=outcome.stats,
-        rule_verdict=outcome.verdict,
-    )
+
+class StreamEvaluator:
+    """Evaluate a contract set in one pass over time-ordered events.
+
+    Only rule states are held, never the trace (docs/streaming.md). With
+    ``on_alert``, every violation is passed on as soon as it is certain. That
+    includes a deadline that passed, which any later event shows.
+    """
+
+    def __init__(
+        self, contracts: Iterable[BoundaryContract], on_alert: Callable[[Alert], None] | None = None
+    ) -> None:
+        self.on_alert = on_alert
+        self.failed = False
+        """With ``on_alert``: a ``fail_run`` contract is FAIL, whatever comes next."""
+        self._monitors = [_Monitor(c) for c in contracts]
+        self._routes: dict[str, list[_Monitor]] = {}
+        self._last: NormalizedEvent | None = None
+
+    def feed(self, event: NormalizedEvent) -> None:
+        last, now = self._last, event.timestamp_ns
+        if last is not None and now < last.timestamp_ns:
+            # Rules compare neighbours and close deadlines, so unordered input would give
+            # wrong answers without any error.
+            raise ValueError(
+                f"events must be time-ordered (see order_events): {event.event_id} "
+                f"at {now} follows {last.event_id} at {last.timestamp_ns}"
+            )
+        self._last = event
+        live = self.on_alert is not None
+        route = self._routes.get(event.event_type)
+        if route is None:
+            # Deadlines pass whatever the event is, so live monitors with one see every event.
+            route = self._routes[event.event_type] = [
+                m for m in self._monitors
+                if m.wants(event.event_type) or (live and m.state is not None and m.state.timed)
+            ]
+        for m in route:
+            if m.pending:
+                m.look_for_pending(event)
+            if m.state is not None:
+                try:
+                    if live:
+                        m.state.advance(now)
+                    m.state.feed(event)
+                except Exception as exc:  # noqa: BLE001 - any rule crash must become a recorded ERROR
+                    m.crashed("rule", exc)
+            if live:
+                self._alert(m)
+
+    def _alert(self, m: _Monitor) -> None:
+        """Pass on what became certain about one contract since the last call."""
+        if self.on_alert is None or not (m.errors or m.state is not None and m.state.found.violations):
+            return
+        if m.waits_for("precondition"):
+            return
+        if m.errors:
+            if not m.told_error:
+                m.told_error = True
+                self.on_alert(Alert(m.contract, error=next(iter(m.errors.values()))[0]))
+            return
+        assert m.state is not None
+        found = m.state.found
+        if found.violations > m.reported:
+            new = [f for f in found.findings if f.kind is FindingKind.VIOLATION][m.reported:]
+            m.reported = found.violations
+            for finding in new:
+                self.on_alert(Alert(m.contract, finding, evidence_pending=bool(m.pending)))
+        if not m.pending and m.contract.on_fail is FailurePolicy.FAIL_RUN:
+            self.failed = True
+
+    def finish(self) -> list[ContractResult]:
+        """The trace is over: one result per contract, in the order given."""
+        end_ns = self._last.timestamp_ns if self._last is not None else None
+        results = []
+        for m in self._monitors:
+            result = m.result(end_ns)
+            if result.verdict in (Verdict.FAIL, Verdict.ERROR):
+                self._alert(m)
+            results.append(result)
+        return results
 
 
 def evaluate_contracts(
-    contracts: Sequence[BoundaryContract], events: Sequence[NormalizedEvent]
+    contracts: Iterable[BoundaryContract], events: Iterable[NormalizedEvent]
 ) -> list[ContractResult]:
-    require_time_ordered(events)  # once for the whole set, not once per contract
-    return [_evaluate(c, events) for c in contracts]
+    """Evaluate contracts over time-ordered events; ``events`` may be any iterator."""
+    stream = StreamEvaluator(contracts)
+    for event in events:
+        stream.feed(event)
+    return stream.finish()
+
+
+def evaluate_contract(contract: BoundaryContract, events: Iterable[NormalizedEvent]) -> ContractResult:
+    """Evaluate one contract. ``events`` must already be time-ordered."""
+    return evaluate_contracts([contract], events)[0]
 
 
 def aggregate_verdict(results: Sequence[ContractResult]) -> Verdict:
