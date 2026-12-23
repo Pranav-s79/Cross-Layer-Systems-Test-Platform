@@ -203,7 +203,17 @@ last check runs at `collect`.
 
 ## Adding a format
 
-1. Add `profiles/<name>.yaml` (or keep it next to your experiment).
+1. Draft a profile from a sample and keep it next to your experiment:
+
+   ```sh
+   crosslayer new profile my_server --from server.log
+   ```
+
+   It finds the timestamp, turns the numbers, addresses, quoted texts and `key=value` pairs that vary into
+   typed groups, writes a rule for each kind of line (the 100 most frequent), and lists lines that no rule
+   matches. The draft reads the sample as it is, but it is a guess: rename the rules, delete the ones you do
+   not need, put units into attribute names (`took_ms`), and check which values became correlation ids.
+   A log without year or time zone needs them in the profile or in the source.
 2. Write an experiment with one source per input and run it; fix diagnostics until `parse_diagnostics` is 0.
 3. Add contracts with a PASS and a FAIL case each, and check them with
    `crosslayer test-contracts ... --require-coverage`.

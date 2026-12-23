@@ -13,17 +13,17 @@ built hardware and software.
 | | 2 | Contract tooling | ✅ |
 | **II. Real integrations** | 3 | RTL processor verification (RV32I) | ✅ |
 | | 4 | Wireless log analysis (5G RAN + core) | ✅ |
-| | 5 | Live 5G virtual radio | 🔜 |
-| | 6 | Firmware and hardware-in-the-loop | 📋 |
+| | 5 | Live 5G virtual radio | ✅ |
+| | 6 | Firmware and hardware-in-the-loop | 🔜 |
 | **III. Diagnosis** | 7 | Fault localization | ✅ |
 | | 8 | Guided follow-up experiments | ✅ |
-| | 9 | Learning-assisted triage | 📋 |
-| **IV. Scale** | 10 | Streaming evaluation engine | 📋 |
-| | 11 | Results store and regression analytics | 🔜 |
-| | 12 | Distributed execution | 📋 |
-| **V. Production** | 13 | Platform service | 📋 |
-| | 14 | Observability interoperability | 📋 |
-| | 15 | Security and governance | 📋 |
+| | 9 | Learning-assisted triage | ✅ |
+| **IV. Scale** | 10 | Streaming evaluation engine | ✅ |
+| | 11 | Results store and regression analytics | ✅ |
+| | 12 | Distributed execution | ✅ |
+| **V. Production** | 13 | Platform service | ✅ |
+| | 14 | Observability interoperability | ✅ |
+| | 15 | Security and governance | ✅ |
 
 The step-by-step queue for the current phases is [docs/milestones.md](docs/milestones.md).
 
@@ -64,8 +64,7 @@ produces a contract-based verdict.
 A follow-up review fixed 13 issues, each with a regression test. The largest
 was a quadratic path in the response rule (80k events: 6.6 s → 0.21 s).
 
-**Known limits:** evaluation is in-memory; execution is local; a
-`response` rule satisfies several triggers with one response unless it sets
+**Known limits:** a `response` rule satisfies several triggers with one response unless it sets
 `exclusive: true`.
 
 ### Phase 2 · Contract tooling ✅
@@ -126,19 +125,25 @@ three contracts; dropped, delayed, and reordered messages each fail only their
 target contract. With two UEs and a skewed gNB clock, a registration missing
 for one UE fails for that UE alone. See [docs/log-analysis.md](docs/log-analysis.md).
 
-### Phase 5 · Live 5G virtual radio 🔜
+### Phase 5 · Live 5G virtual radio ✅
 * Containerized gNB, core, and UE over a virtual radio link, with traffic and KPIs.
-* Labeled impairments: channel degradation, core delay, CPU contention.
+* Labeled impairments: loss and delay on the link, a slow or frozen core function,
+  congestion, CPU starvation, a killed user plane, a wrong key.
 
-**Exit:** a live end-to-end workflow is validated, and each impairment is detected.
+**Exit (met):** a phone registers with a real Open5GS core, gets a session and
+moves traffic; the clean run passes all 11 contracts and each of the seven
+faults is caught by the contract it should be caught by. The radio is
+simulated: no physical layer. See [docs/live-5g.md](docs/live-5g.md).
 
-### Phase 6 · Firmware and hardware-in-the-loop 📋
-* ESP32-class target: build, flash, UART capture, reset.
-* Lab instruments (power supplies, signal sources) as fault injectors, with safety interlocks.
-* Hardware reservation for experiments.
+### Phase 6 · Firmware and hardware-in-the-loop 🔜
+* The `device` adapter: build, flash, console capture, reset, by commands that the experiment names.
+* Lab instruments as fault injectors: limits checked before anything runs, restored however the run ends.
+* Hardware reservation: the job queue's resources (Phase 12).
 
-**Exit:** a physical device runs a suite unattended, and instrument-injected
-faults are detected.
+**Exit (open):** a physical device runs a suite unattended, and instrument-injected
+faults are detected. Done so far with real firmware on an emulated board, where
+a defect, a supply dip and a stopped clock are each caught. **Next: a real
+board.** See [docs/firmware.md](docs/firmware.md).
 
 ---
 
@@ -178,41 +183,53 @@ the same as running every action, with 46 follow-up runs instead of 65. See
 
 ## Stage IV — Scale
 
-### Phase 10 · Streaming evaluation engine 📋
+### Phase 10 · Streaming evaluation engine ✅
 * Rules as incremental state machines; memory bounded by open correlations.
 * One pass routes events to all contracts; expressions compiled once.
 * Native code only where profiling shows it pays.
 
-**Entry:** traces too large for in-memory evaluation, measured.
+**Done:** every rule kind is an incremental state machine, with results identical to
+the recorded ones; `crosslayer monitor` judges a trace while it is written. No
+native code: profiling did not call for it. Memory measurements are in
+[docs/streaming.md](docs/streaming.md).
 
-### Phase 11 · Results store and regression analytics 🔜
-* Run index (SQLite, then PostgreSQL); bundles in object storage.
+### Phase 11 · Results store and regression analytics ✅
+* Run index in SQLite: history, regressions, flaky contracts, triage, dashboard.
 * Statistically tested KPI regressions across builds; per-owner history.
 
-**Entry:** too many runs to search as directories.
-**Exit:** any contract's history is queryable; regressions link to the first bad build.
+**Exit (met):** any contract's history is queryable, and a regression links to the
+first run and the first build that got worse. PostgreSQL and object storage are
+not built: nothing measured so far needs them. See
+[docs/run-index.md](docs/run-index.md) and [docs/triage.md](docs/triage.md).
 
-### Phase 12 · Distributed execution 📋
-* Scheduler and worker pool with containerized runners.
-* Simulators, RF benches, and devices as reservable resources.
-* Sharded matrices with retries, flaky quarantine, and budgets.
+### Phase 12 · Distributed execution ✅
+* A job queue with leases, workers, retries and budgets; sharded suites and campaigns.
+* Simulators, benches, and devices as reservable resources.
+* Waivers with an owner and an expiry date; the sandbox for untrusted experiments.
 
-**Entry:** suites exceed CI time budgets on one machine, measured.
+**Done:** killing a worker loses no job and never runs a bench twice, which the tests
+check with real processes. A queue serves one machine; several machines share work by
+shards. See [docs/distributed.md](docs/distributed.md).
 
 ---
 
 ## Stage V — Production
 
-### Phase 13 · Platform service 📋
-API and web UI (cross-layer timelines, graph explorer, run diffs); contract
-registry with ownership and review; failures routed to owning teams; CI plugins.
+### Phase 13 · Platform service ✅
+API and web pages (timelines, a map of the subsystems, run differences); contract
+registry with ownership and review; failures routed to owning teams;
+`crosslayer push` for CI. See [docs/service.md](docs/service.md).
 
-### Phase 14 · Observability interoperability 📋
-OpenTelemetry ingestion as an adapter; verdicts and KPIs exported as metrics.
+### Phase 14 · Observability interoperability ✅
+OpenTelemetry traces and logs read by an adapter; verdicts and KPIs exported as
+metrics. Tried with a real collector. See [docs/opentelemetry.md](docs/opentelemetry.md).
 
-### Phase 15 · Security and governance 📋
-SSO and per-team access; sandboxed adapters; signed bundles and provenance;
-audit logs, retention, and SLOs for the platform itself.
+### Phase 15 · Security and governance ✅
+Single sign-on through a proxy, and per-team access; a sandbox; signed bundles;
+audit log, retention, and objectives for the platform itself. See
+[docs/security.md](docs/security.md).
 
-**Stage V exit:** several teams use CrossLayer as a shared service with access
-control, auditability, and published reliability targets.
+**Stage V exit (open):** several teams use CrossLayer as a shared service with access
+control, auditability, and published reliability targets. The parts are built and
+tested, but nobody outside the project has used them, and there has been no outside
+security review.

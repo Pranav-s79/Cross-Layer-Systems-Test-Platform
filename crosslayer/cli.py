@@ -35,6 +35,12 @@
     crosslayer schema [NAME]          JSON Schemas for editors (--write DIR)
     crosslayer diff-contracts OLD NEW [--json] per-owner changelog; fails on unversioned semantic changes
     crosslayer new adapter NAME       scaffold a working adapter project (--dir DIR)
+    crosslayer new profile NAME --from LOG   draft a log profile from a sample log (--dir DIR)
+    crosslayer shrink BUNDLE CONTRACT_ID [--out FILE] [--json]   the few events that break a contract, as a contract test
+    crosslayer rejudge BUNDLE|DIR... --contracts FILE [--all] [--json]
+                                      what changed contracts would say about recorded runs
+    crosslayer requirements FILE --contracts FILE [--runs DIR] [--json | --markdown]
+                                      which contract checks each requirement, and what the runs prove
     crosslayer verify BUNDLE|ZIP|DIR... [--json]  check bundle files against manifest hashes
     crosslayer export BUNDLE [--out FILE|DIR] [--no-verify] [--json]  pack a verified bundle and a README into one .zip
     crosslayer index add PATH... [--db FILE] [--json]   record bundles in a SQLite run index
@@ -1292,7 +1298,37 @@ def _cmd_diff_contracts(args: argparse.Namespace) -> int:
     return 1 if any(c.problem for c in changes) else 0
 
 
+def _cmd_new_profile(args: argparse.Namespace) -> int:
+    from crosslayer.core.artifacts.metrics import write_atomic
+    from crosslayer.integrations.textlog.draft import draft, why_unmatched
+    from crosslayer.integrations.textlog.profile import load_profile
+
+    out = args.dir / f"{args.name}.yaml"
+    if args.sample is None:
+        raise ConfigError("a profile is drafted from a log: give --from LOG", location="new profile")
+    if out.exists():
+        raise ConfigError("already exists", location=str(out))
+    try:
+        lines = args.sample.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError as exc:
+        raise ConfigError(f"cannot read the log: {exc}", location=str(args.sample)) from exc
+    found = draft(args.name, lines, args.sample.name)
+    write_atomic(found.text, out)
+    left, examples = why_unmatched(load_profile(str(out.resolve()), Path.cwd(), loc="new profile"), lines)
+    print(f"created {out}: {found.rules} rule(s) match {found.lines - left} of {found.lines} lines")
+    for text in examples:
+        print(f"  no rule: {text}")
+    if found.needs:
+        print(f"the log does not say its {' or '.join(found.needs)}: give {'it' if len(found.needs) == 1 else 'them'} "
+              "in the profile's timestamp or in the experiment's source")
+    print("next: rename the rules and attributes, delete what you do not need, and try it with "
+          f"`crosslayer monitor {args.sample} --raw --adapter textlog --set profile={out}`")
+    return 0
+
+
 def _cmd_new(args: argparse.Namespace) -> int:
+    if args.kind == "profile":
+        return _cmd_new_profile(args)
     root = create_adapter_project(args.name, args.dir)
     print(f"created {root}")
     print("next:")
@@ -1864,9 +1900,10 @@ def build_parser() -> argparse.ArgumentParser:
     diff.add_argument("--json", action="store_true", help="print one JSON document")
     diff.set_defaults(func=_cmd_diff_contracts)
 
-    new = sub.add_parser("new", help="scaffold a new adapter project")
-    new.add_argument("kind", choices=["adapter"])
-    new.add_argument("name", help="snake_case adapter name, e.g. rv32i_core")
+    new = sub.add_parser("new", help="scaffold an adapter project, or draft a log profile from a sample log")
+    new.add_argument("kind", choices=["adapter", "profile"])
+    new.add_argument("name", help="snake_case name, e.g. rv32i_core")
+    new.add_argument("--from", type=Path, dest="sample", metavar="LOG", help="for a profile: the log to draft it from")
     new.add_argument("--dir", type=Path, default=Path("."), help="parent directory (default: current)")
     new.set_defaults(func=_cmd_new)
 

@@ -5,6 +5,40 @@ All notable changes are recorded here, in the
 
 ## [Unreleased]
 
+**Changed behaviour**
+
+- A violation that is already certain is now a FAIL even if the rule saw fewer events than its minimum (`min_triggers`, `min_events`, ...). It was INCONCLUSIVE, which hid it.
+- `min_samples` on a `threshold` over `aggregate: count` is honoured; it was ignored.
+- A crash in a contract's precondition or evidence selector is an ERROR of that contract. It ended the whole evaluation before.
+- `localization.json` gained `subsystems`.
+
+**Added**
+
+- `crosslayer shrink`: reduces a failing run's trace to the few events that break a contract, and prints them as a contract test.
+- `crosslayer rejudge`: evaluates changed contracts on recorded runs and lists the verdicts that would differ.
+- `crosslayer requirements`: traces requirements to contracts (`tags: ["req:ID"]`) and to the runs that prove them; results of an older version of a contract do not count.
+- `crosslayer new profile NAME --from LOG`: drafts a textlog profile from a sample log.
+- The `device` adapter: builds and flashes firmware, watches its console, and sets lab instruments within declared limits. Instruments are restored however the run ends. `experiments/firmware` runs real firmware on an emulated Cortex-M3 board (`docs/firmware.md`). No physical board has been used yet.
+- `crosslayer sign` and `verify --signers`: signed bundles with SSH keys; `serve --signers` accepts nothing else (`docs/security.md`).
+- `crosslayer serve --sso`: single sign-on through a login proxy that knows a shared secret.
+- `crosslayer retention`: deletes old runs from a service, with an audit entry each; keeps what is recent, still fails or is still to be announced.
+- `crosslayer sandbox`: runs an experiment in a container without network, privileges or write access; a `Dockerfile` for it, for workers and for the service.
+- The `otlp` adapter reads OpenTelemetry traces and logs; `crosslayer metrics --otlp URL` sends verdicts and numbers to a collector (`docs/opentelemetry.md`).
+- `crosslayer learn` and `localize --model`: learn where faults are from labelled past ones. A model is written only if it beats the built-in method on faults that it has not seen.
+- The `compose` adapter runs any Docker Compose system and injects network, processor and outage faults; `experiments/live-5g` is a live 5G core with a simulated phone and base station (`docs/live-5g.md`).
+- `crosslayer monitor` judges a trace or a raw log while it is written; memory stays bounded by what is open, not by the length of the trace (`docs/streaming.md`).
+- `crosslayer submit`, `worker` and `jobs`: a job queue with leases, reserved resources (a bench, a licence) and budgets. `suite --shard`, `mutate --shard` and `crosslayer merge` split work without a queue (`docs/distributed.md`).
+- Waivers with an owner, a reason and an expiry date (`--waivers`), and `expect_contracts` in suites: a fault must be caught by the contract that is meant to catch it.
+
+**Fixed**
+
+- A worker that is stopped at once, and a cancelled CI job on Linux, now remove their containers. They stayed before.
+- Two live runs that started in the same second shared a Compose project, and so each other's containers.
+- A run that a worker dropped could stay on disk on Windows while its simulator still held a file.
+- The service answers malformed requests on Python 3.13 and later; the error page crashed.
+
+**Earlier in this version**
+
 - Add `crosslayer serve`: one place for the runs of several teams, with web pages and an API, tokens with roles and teams, and an audit log (`docs/service.md`). It uses only the standard library.
 - Add `crosslayer push`, `crosslayer token` and `crosslayer audit verify` for that service.
 - Add a contract registry: `crosslayer contracts propose` and `contracts pull`; a proposal becomes active when every affected owner approves it, never its author.

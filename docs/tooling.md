@@ -487,6 +487,94 @@ inconclusive). To gate CI on "the candidate behaves like the baseline", add
 With the flag, text output ends with `changed (MODE): yes|no` and `--json`
 gains a `changed` boolean. Without it, output and exit codes are unchanged.
 
+## Trying a changed contract on old runs
+
+Before a contract gets tighter, see which recorded runs it would have failed:
+
+```sh
+crosslayer rejudge runs/ --contracts contracts.yaml
+```
+
+```text
+        PASS -> FAIL         pipeline.latency_p99  sensor-pipeline-baseline  20261223T052143Z-...
+                 pipeline.latency_us p99 = 1791 over 406 samples (expected p99 <= 300)
+6 run(s) judged, 5 verdict(s) differ
+```
+
+It evaluates the contracts on the events in each bundle. Nothing runs again and no
+bundle changes. A run is judged if it had at least one of the contracts in the
+files; `--all` judges every run, which a file with only new contracts needs. A bundle
+that does not match its manifest is listed and not judged.
+
+Exit 0 if no verdict differs, 1 if one does (or a new contract does not pass), 3 if a
+bundle could not be read. `--json` has every verdict, not only the changed ones.
+
+## Shrinking a failure
+
+```sh
+crosslayer shrink runs/<bundle> pipeline.rx_accounted
+```
+
+```text
+800 -> 3 event(s)
+  raw_artifacts/sim.log#L315  packet.received  sensor_rx
+  ...
+```
+
+It throws away events as long as the contract still fails with the same evidence, and
+writes what is left to `<contract id>.jsonl`, with the lines to paste into a
+[contract test](#contract-tests). So a failure in the field becomes a test that takes
+no time. In the reference, firmware and RV32I suites 46 of 49 failures shrink
+to 4 events or fewer, out of 33 to 812.
+
+Two kinds of failure do not explain themselves this way. A limit on an average or a
+percentile needs many events to break. And if something did **not** happen, any trace
+without it fails; the command says so.
+
+## Requirements
+
+To show which requirement is checked by what, list the requirements in a file and name
+them in the `tags` of contracts:
+
+```yaml
+# requirements.yaml
+schema_version: 1
+requirements:
+  - {id: REQ-1, title: No packet is lost silently}
+```
+
+```yaml
+- id: pipeline.rx_accounted
+  tags: ["req:REQ-1"]
+```
+
+```sh
+crosslayer requirements requirements.yaml --contracts contracts.yaml --runs runs/
+```
+
+```text
+VERIFIED   REQ-1  No packet is lost silently
+           pipeline.rx_accounted
+             runs     sensor-pipeline-baseline PASS, sensor-pipeline-reorder PASS
+             catches  sensor-pipeline-silent-drop, sensor-pipeline-slow-consumer
+```
+
+| Status | Meaning |
+|---|---|
+| `verified` | every one of its contracts passed, and none failed or was inconclusive in a run without an injected fault |
+| `unproven` | a contract was never run as it is now, or could not be judged |
+| `failing` | a contract failed in a run without an injected fault |
+| `uncovered` | no contract names it |
+
+*catches* lists the injected faults that made the contract fail. A contract that was
+"never seen to fail" may not be able to. The newest run of each experiment counts, and
+only if it used the contract **as it is now**: when the rule changes, its old results
+are left out and the number of them is printed. A tag for a requirement that is not in the
+file is an error, so a typing mistake does not look like coverage.
+
+Exit 0 if everything is verified, 1 if something is failing or uncovered, 2 if something is
+unproven. `--markdown` prints a table for a review, `--json` everything.
+
 ## Scaffolding an adapter
 
 ```sh

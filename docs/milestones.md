@@ -1,6 +1,10 @@
 # Milestones
 
-The active work queue for the roadmap phases in progress. Each milestone is one
+The work queue for the roadmap phases, kept as a record. Phases 5, 6, 9, 10 and
+12 to 15 were done without entries here; the [roadmap](../ROADMAP.md) has their
+state. **Open:** a physical board for Phase 6, and real use by several teams for Stage V.
+
+Each milestone is one
 `feature/<slug>` branch and one pull request; each step is one commit that
 leaves every check green. Small, unrelated fixes stay in
 [backlog.md](backlog.md); direction and exit criteria are in the

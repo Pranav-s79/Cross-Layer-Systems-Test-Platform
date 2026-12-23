@@ -7,7 +7,7 @@ its own code, its contracts, a real end-to-end system, CI, and every bug fix.
 
 ```sh
 ruff check .                         # pyflakes rules only (F, E9)
-mypy                                 # crosslayer/core, cli.py
+mypy                                 # everything but the RV32I and textlog adapters
 python -m pytest                     # all automated tests
 python -m pytest --cov=crosslayer/core --cov-report=term-missing   # same, with a coverage report
 crosslayer lint experiments/reference/suite.yaml --strict
@@ -17,10 +17,16 @@ crosslayer suite experiments/reference/suite.yaml --out runs
 # With Icarus Verilog (iverilog and vvp) installed:
 crosslayer test-contracts crosslayer/integrations/rv32i/contract_tests.yaml --require-coverage
 crosslayer suite experiments/rv32i/suite.yaml --out runs
+# With Docker:
+crosslayer suite experiments/firmware/suite.yaml --out runs     # about 40 s once the image is built
+crosslayer suite experiments/live-5g/suite.yaml --out runs      # about 5 minutes, 14 containers per run
+docker build -t crosslayer:test . && CROSSLAYER_DOCKER_TESTS=1 python -m pytest tests/test_sandbox.py
 ```
 
 CI runs all of them on every push: ruff and mypy in the lint job, a coverage report for `crosslayer/core` (no threshold), pytest on Linux and Windows across Python
-3.11–3.14, the last three in a "reference experiments" job, and a dedicated Ubuntu RV32I job with Icarus Verilog.
+3.11–3.14, the reference, log and trace suites in a "reference experiments" job, an Ubuntu RV32I job with Icarus Verilog,
+and a Docker job with the firmware suite and the sandbox. **Not in CI:** the live 5G suite and the mutation campaigns, which
+take too long; run them before you change their adapters.
 
 ## 1. Unit tests (`tests/core/`)
 
@@ -120,6 +126,18 @@ invalidates: edited core and log profiles reload, files changed after a
 bundle wrote them are rehashed, the compile key changes with any compiled
 input or tool, and a second build of the same RTL hits the cache.
 
+`tests/integrations/test_compose.py`, `test_device.py` and `test_otlp.py` test the adapters for containers, firmware
+and OpenTelemetry without Docker: on recorded runs, and on a fake board and power supply. They check above all how a run
+ends: instruments are restored and containers removed after a failure, a timeout, and when a worker is killed.
+
+`tests/service/` starts the real service on a free port. Its access test asks every route with no, a wrong, an
+expired and a too weak credential, so a new route is covered without a new test. `docs/service.md` lists which test
+shows which defence.
+
+`tests/core/test_job_queue.py` and `test_workers.py` kill real worker processes and check that no job is lost,
+done twice, or run at the same time on one bench. `tests/core/test_rule_parity.py` checks that the incremental engine
+gives the same results as recorded ones for every rule kind.
+
 ## 4. CLI and scaffold (`tests/test_cli.py`, `tests/test_scaffold.py`)
 
 Every command's exit codes and output, plus `--help` for every subcommand.
@@ -146,6 +164,9 @@ committed (for example, `test_added_files_are_detected_by_verify`).
 | The reference system or its contracts | `tests/integrations/test_sensor_pipeline.py` and `contract_tests.yaml` |
 | The RV32I adapter, contracts, or core profiles | `tests/integrations/test_rv32i.py`, `test_rv32i_profiles.py`, `test_rv32i_roundtrip.py` (assembler/decoder round trip, reserved encodings), and `integrations/rv32i/contract_tests.yaml` |
 | The textlog adapter or a log profile | `tests/integrations/test_textlog.py` and `experiments/textlog/contract_tests.yaml` |
+| The compose or device adapter | `test_compose.py` or `test_device.py`; also run the live suite |
+| The service | `tests/service/`; a new defence also goes into the threat model in `docs/service.md` |
+| The learner | `tests/core/test_learn.py`; then measure again with `crosslayer learn` |
 
 Performance is measured separately with `python benchmarks/bench_core.py`
 (throughput) and `python benchmarks/bench_scaling.py` (time ratio at n and 4n
