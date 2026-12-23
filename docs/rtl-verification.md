@@ -205,10 +205,28 @@ without cycles, and caught through a waveform (`vcd_mem_wait_states`).
 | `rv32i.lockstep_writeback` | alu → regfile | Non-load results are what the operands read call for |
 | `rv32i.load_data` | lsu → regfile | Loaded values match the model |
 | `rv32i.lockstep_memory` | lsu → memory | Address, byte lanes, and write data are what the operands read call for |
+| `rv32i.trap_has_no_effect` | core → tb | An instruction that traps writes no register and no memory, except what the profile's `trap_deviations` names |
 | `rv32i.program_output` | lsu → mmio | Memory-mapped output values match in order |
-| `rv32i.clean_halt` | The run reaches EBREAK at the expected retirement count |
-| `rv32i.no_bus_errors` | No access leaves mapped memory |
-| `rv32i.cpi_budget` | The 95th-percentile CPI of non-shift instructions is at most eight cycles (both cores shift in steps, so shift latency grows with the amount) |
+| `rv32i.output_complete` | lsu → mmio | No output is missing when the program stops |
+| `rv32i.clean_halt` | core → tb | The run stops the way it is meant to, at the expected retirement count |
+| `rv32i.no_bus_errors` | core → memory | No access leaves mapped memory |
+| `rv32i.bus_protocol` | lsu → memory | A request holds until it is answered, then goes away, and is word-aligned (cores with a bus) |
+| `rv32i.exact_timing` | hazard → fetch | Every instruction retires exactly on time: one cycle, plus the declared penalties (pipelined cores) |
+| `rv32i.documented_cycles` | core → fetch | Every instruction takes the cycles its core documents (multi-cycle cores that list them, with `lookahead_memory`) |
+| `rv32i.cpi_budget` | memory → core | The 95th-percentile CPI of non-shift instructions is at most eight cycles (both multi-cycle cores shift in steps, so shift latency grows with the amount) |
+
+### Documented cycles
+
+PicoRV32's README lists the cycles each instruction takes with memory that answers
+within one cycle: 3 for most, 5 for loads, stores and taken branches, 6 for `JALR`,
+4 to 14 for shifts. The profile holds that table (`cycles`), and
+`experiments/rv32i/fast_memory.yaml` checks it with memory on the core's look-ahead
+port. The unmodified core matches it on every instruction of the corner-case program
+(2,287 are judged), with shifts by 0 to 31 bits.
+
+This is the only check that sees a lost cycle or an instruction fetched twice:
+results stay right. Fast memory also shows what slower memory hides, for example a
+branch that uses the comparison of the cycle before.
 
 ### Local and end-to-end checks
 
@@ -271,7 +289,9 @@ the loader stays authoritative (it also checks files, mutant targets and edits).
 | `includes` | Files the sources `` `include ``: copied next to them, never compiled alone |
 | `top` | Root module (`iverilog -s`), for sources that define more than one |
 | `memory_images` | File name to depth in words: the program image is written under each name, zero-padded, for RTL that loads its own memory with `$readmemh` |
-| `pipeline` | `stages` and `bypass_window` (how many previous results can reach execute by forwarding); enables the hazard contracts and the `hazard` subsystem |
+| `pipeline` | `stages` and `bypass_window` (how many previous results can reach execute by forwarding); enables the hazard contracts and the `hazard` subsystem. With `load_use_penalty` and `redirect_penalty`, also `exact_timing` |
+| `cycles` | For cores without a pipeline: cycles per kind of instruction with memory that answers at once, and `shift_units`, the bits a shift moves per step. Needs a testbench that takes `+lookahead` |
+| `trap_deviations` | Known effects of a trapping instruction on this core, each with where it was seen |
 | `defines` | Always passed to `iverilog` as `-D` |
 | `clock_period_ns` | Converts cycles to event timestamps (default 10) |
 | `provenance` | Free-form mapping recorded in the bundle (`upstream`, `commit`, `license`) |
@@ -291,7 +311,10 @@ and provenance in the manifest, and `rtl.diff` names the core.
 |---|---:|---|
 | `core` | `picorv32` | Built-in core name, or path to a `core.yaml` or its directory |
 | `trace` | profile default | A trace format the core's profile lists (`rvfi`, `commit-log`, `vcd-signals`) |
-| `program` | `selftest` | Built-in name, `random`, or path to a `.s` file |
+| `program` | `selftest` | `selftest`, `random`, `corners`, `fence`, `counters`, `trap_<kind>`, or path to a `.s` file |
+| `expected_halt` | by program | How the program must stop: `ebreak`, `ecall` or `trap` |
+| `memory_latency` | `0` | Cycles that memory answers late (0-16), as part of the environment, not as a fault |
+| `lookahead_memory` | `false` | Memory answers in the first cycle of a request; only for cores that list `cycles`, and not with slow memory |
 | `max_cycles` | `100000` | Testbench cycle limit |
 | `waveform` | `false` | Write `waveform.vcd` when true |
 | `random_instructions` | `300` | Body length for `program: random` |
@@ -307,6 +330,11 @@ taken and not taken across seeds. All working registers are XOR-folded into
 the one output value; EBREAK ends the program. The `hazards` mix keeps all
 of that and makes nearby instructions depend on each other; the `uniform`
 mix is unchanged, so existing seeds keep their programs.
+
+`corners` is a fixed program of corner cases, `fence` and `trap_<kind>` test one
+instruction each, and `counters` runs `RDCYCLE`, `RDTIME` and `RDINSTRET`. The
+counters' values depend on timing, so they are read into `x0` and not checked;
+the model treats a counter read into any other register as illegal.
 
 ## Coverage
 

@@ -102,11 +102,13 @@ step-to-step relations such as `PC + 4`. → [Contract language](docs/contract-l
   through a proxy, a contract registry where owners approve changes, signed
   webhooks, signed bundles, retention and a hash-chained audit log.
 - **Mutation testing:** small faults put into a design one by one, to measure what the
-  contracts miss.
+  contracts miss. In three CPU cores, all 1,442 faults not reviewed
+  as harmless are caught.
 - **Fault localization:** every failing run ranks where the fault most likely
   started, with evidence, counter-evidence, and a stated confidence; top-1
   29/36 and top-3 36/36 over all labeled fault experiments (and 40/40 seeds
-  of the hazard sweeps).
+  of the hazard sweeps). Small automatic faults are harder: 47 % first on 1,091 of
+  them, 67 % with a model learned from the same designs' past faults.
 - **Guided follow-up experiments:** when the evidence cannot separate the
   suspects, `crosslayer diagnose` runs the variant that best does (swap a
   component for a reference, space instructions out, trace operand values),

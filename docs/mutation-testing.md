@@ -19,16 +19,18 @@ under `--out`.
 
 ## Results
 
-Every mutant the generator offers for two RISC-V cores was run (Windows 11, 8 logical cores, Python
-3.11, Icarus Verilog):
+Every mutant the generator offers for three RISC-V cores was run (Windows 11, 8 logical cores, Python
+3.11, Icarus Verilog, six mutants at a time):
 
-| Core | Mutants run | Reviewed as equivalent | Detected | Not detected |
-|---|---|---|---|---|
-| FemtoRV32 Quark | 286 | 2 | 283 of 284 (99.6 %) | 1 harness error |
-| Five-stage pipeline | 334 | 15 | 319 of 319 (100 %) | 0 |
+| Core | Mutants run | Same build as the original | Reviewed as equivalent | Detected | Time |
+|---|---|---|---|---|---|
+| FemtoRV32 Quark | 286 | 0 | 2 | 284 of 284 | 3 min |
+| Five-stage pipeline | 334 | 0 | 15 | 319 of 319 | 5 min |
+| PicoRV32 | 1,179 | 131 | 209 | 839 of 839 | 20 min |
 
-The harness error was a compile that timed out on a busy machine. Run alone, the
-same mutant is caught. A build that times out is now tried once more.
+PicoRV32 has many equivalents because most of its options (compressed instructions,
+interrupts, co-processors) are off here, and code for them has no effect. Counting
+all reviewed equivalents as missed, its score would be 80.1 %.
 
 These scores describe the battery after it was improved with the survivors of
 earlier campaigns, so they are not an estimate for a new design. They also cover
@@ -47,6 +49,16 @@ trap, missing output and the memory handshake. The work also exposed real bugs:
 - FemtoRV32 Quark decodes `FENCE` as `JAL`. It is kept as an expected failure in
   `experiments/rv32i-quark/fence.yaml`.
 
+The first complete campaign on PicoRV32 left 65 survivors. Each was reviewed against
+the source: 22 change nothing that a program could rely on, and 43 were gaps:
+
+| Gap | Survivors | Closed by |
+|---|---|---|
+| A lost cycle or an instruction fetched twice | 16 | the cycles that PicoRV32 documents, checked exactly ([documented cycles](rtl-verification.md#documented-cycles)) |
+| Counter instructions (`RDCYCLE`, ...) were never run | 20 | `experiments/rv32i/counters.yaml` |
+| Memory was too slow, and held read data after the answer | 5 | memory on the look-ahead port; read data is unknown outside the answer |
+| Nothing read `x2` before writing it after reset | 2 | `counters.yaml` reads every register first |
+
 ### Localization on the same mutants
 
 Each caught mutant with a known location also scores fault localization. The
@@ -54,8 +66,15 @@ hand-written faults in `experiments/` are much easier than these:
 
 | Core | Scored | True subsystem first | In the top three | "Confident" and right |
 |---|---|---|---|---|
-| FemtoRV32 Quark | 223 | 160 (72 %) | 185 (83 %) | 42 of 43 |
+| FemtoRV32 Quark | 224 | 161 (72 %) | 186 (83 %) | 42 of 43 |
 | Five-stage pipeline | 302 | 192 (64 %) | 219 (73 %) | 43 of 44 |
+| PicoRV32 | 565 | 158 (28 %) | 237 (42 %) | 0 of 9 |
+
+**On PicoRV32 the built-in ranking is poor, and its few confident calls were all
+wrong.** Half of the scored faults there are in the decoder. A wrongly decoded
+instruction gives a wrong result or an unexpected stop, so the ranking blames the ALU
+or the core as a whole. [Learning from past faults](fault-localization.md#learning-from-past-faults)
+helps here.
 
 On the pipeline, guided follow-up experiments raised first place only from 192 to
 194, so they are not worth their time there.

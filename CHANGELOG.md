@@ -28,6 +28,7 @@ All notable changes are recorded here, in the
 - The `compose` adapter runs any Docker Compose system and injects network, processor and outage faults; `experiments/live-5g` is a live 5G core with a simulated phone and base station (`docs/live-5g.md`).
 - `crosslayer monitor` judges a trace or a raw log while it is written; memory stays bounded by what is open, not by the length of the trace (`docs/streaming.md`).
 - `crosslayer submit`, `worker` and `jobs`: a job queue with leases, reserved resources (a bench, a licence) and budgets. `suite --shard`, `mutate --shard` and `crosslayer merge` split work without a queue (`docs/distributed.md`).
+- PicoRV32 is checked against the cycles per instruction that it documents (`rv32i.documented_cycles`, `lookahead_memory`), and its counter instructions are run (`program: counters`). Its testbench no longer holds read data after the answer.
 - Waivers with an owner, a reason and an expiry date (`--waivers`), and `expect_contracts` in suites: a fault must be caught by the contract that is meant to catch it.
 
 **Fixed**

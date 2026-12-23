@@ -125,6 +125,60 @@ helped without breaking other cases.
 | Treat violations within 1% of the trace span as simultaneous | top-1 16 -> 15, interface 10 -> 8 | rejected: it merges causally ordered failures microseconds apart |
 | Ambiguous whenever the top two share any failing contracts | confident calls 3/4 right | replaced by the direct-endpoint rule (1/1 right) |
 
+## Learning from past faults
+
+The built-in ranking uses fixed weights. `crosslayer learn` uses faults whose place is
+known instead: a [mutation campaign](mutation-testing.md) or labeled runs.
+
+```sh
+crosslayer mutate experiments/rv32i-mutation/picorv32.yaml --out runs -j auto
+crosslayer learn runs/mutation-rv32i-picorv32-*/results.json --out model.json
+crosslayer localize runs/<bundle> --model model.json
+```
+
+A new failure is compared with every past one: which contracts failed, and which failed
+first. Alike cases vote for the place where their fault was, and the built-in ranking counts
+as a few votes more. With nothing alike, you get the built-in ranking. Each suspect
+comes with its reasons:
+
+```
+status    ambiguous: top-two margin 0.90 (confident from 0.92), 752 past faults share a failed contract
+  1. lsu            p=0.95  built-in p=0.45, 190 past fault(s)
+       100% alike: femtorv32_quark.v:247:43:rel, which also failed rv32i.load_data, rv32i.lockstep_memory, ...
+```
+
+**A model is written only if it beats the built-in ranking on faults it has not seen**
+(sign test over distinct faults, p at most 0.05); otherwise the command exits 1. The
+faults are split into five parts, and each part is predicted by a model that saw it
+neither in training nor when its settings were chosen. Mutants of one source line always stay
+together, because they are near copies.
+
+### Measured
+
+All caught mutants with a known place, from the campaigns on three cores:
+
+| Trained on | Tested on | Right first: built-in | Right first: learned | In the top three: built-in | In the top three: learned |
+|---|---|---|---|---|---|
+| all three cores | their held-out faults (1,091) | 511 (47 %) | **728 (67 %)** | 642 (59 %) | **1,024 (94 %)** |
+| Quark | its held-out faults (224) | 161 (72 %) | 184 (82 %) | 186 (83 %) | 214 (96 %) |
+| pipeline | its held-out faults (302) | 192 (64 %) | 225 (75 %) | 219 (73 %) | 279 (92 %) |
+| PicoRV32 | its held-out faults (565) | 158 (28 %) | 333 (59 %) | 237 (42 %) | 513 (91 %) |
+| Quark and pipeline | PicoRV32, a core it never saw (565) | 158 (28 %) | 170 (30 %) | 237 (42 %) | 340 (60 %) |
+| all three cores | the 67 hand-written RTL fault runs | **64 (96 %)** | 44 (66 %) | 67 (100 %) | 56 (84 %) |
+
+The first four rows are each a proven gain (p at most 0.005). The last two rows show where it ends:
+
+* **A model does not carry over to another design.** On a core it never saw, first place is not
+  proven better (p = 0.14); only the top three gains clearly. Run a campaign on your own
+  design and learn from that.
+* **It knows the kind of fault it was trained on.** On the hand-written faults, for
+  which the built-in ranking and its contracts were tuned, it is worse. 20 of its 23
+  misses are seeds of two bypass faults that break many contracts at once.
+* **"Confident" is meant to be right 95 times in 100, and was 93** (178 of 191); on
+  PicoRV32 alone 22 of 27.
+
+So the built-in ranking stays the default, and a model is used only when you name it.
+
 ## Limits
 
 * A ranking from contract outcomes and graph structure; it does not inspect
@@ -132,5 +186,7 @@ helped without breaking other cases.
 * The graph is only as good as the adapter's description: a missing data
   path hides the true cause (see RV32I above).
 * 36 fault experiments (plus 40 sweep seeds of four of them) are a small
-  set; the weights are documented defaults, not fitted. Phase 9 is where
-  weights are learned and tested on held-out data.
+  set; the weights are documented defaults, not fitted.
+* They are also easier than the small automatic faults of a mutation campaign, on which the
+  built-in ranking is right first in 28 % to 72 % of cases, depending on the core
+  ([numbers](mutation-testing.md#localization-on-the-same-mutants)).

@@ -114,8 +114,8 @@ changing its CPI profile; `ignores` fixed that.
 
 ## Limits
 
-* An action's likelihoods are declared by its adapter, not learned. Phase 9
-  is where they would be fitted from labeled runs.
+* An action's likelihoods are declared by its adapter, not learned. `crosslayer learn`
+  learns the ranking only.
 * Actions are tried at most once each, because the runs are deterministic. A
   flaky system would need repeats and a noise model per action.
 * Analyzed runs (logs given as `inputs`) cannot be re-run, so they get no

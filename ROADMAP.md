@@ -173,11 +173,14 @@ information gain. Over 76 failing labeled runs, top-1 goes from 69 to 73,
 the same as running every action, with 46 follow-up runs instead of 65. See
 [docs/guided-experiments.md](docs/guided-experiments.md).
 
-### Phase 9 · Learning-assisted triage 📋
-* Cluster failures, detect flaky contracts, learn localization priors.
+### Phase 9 · Learning-assisted triage ✅
+* Cluster failures, detect flaky contracts, learn localization from past faults.
 
-**Entry:** enough labeled history for a held-out test set.
-**Exit:** beats the Phase 7 baseline on held-out data, with explanations.
+**Exit (met, within a design):** on 1,091 automatic faults in three CPU cores, the learned
+ranking puts the right subsystem first for 67 % of faults it has not seen, against
+47 % for Phase 7, and names the past faults behind each suspect. It does not
+carry over to a core it never saw, and it is worse on the hand-written faults, so it is
+opt-in. See [docs/fault-localization.md](docs/fault-localization.md#learning-from-past-faults).
 
 ---
 

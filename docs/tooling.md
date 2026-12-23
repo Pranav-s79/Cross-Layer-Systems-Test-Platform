@@ -330,6 +330,14 @@ top-3 accuracy, interface accuracy, and how many confident calls were right;
 `--min-top1` / `--min-top3` exit 1 below a rate (0-1). See
 [fault-localization.md](fault-localization.md).
 
+```sh
+crosslayer learn PATH... --out model.json [--json]          # campaign results, or directories of labeled runs
+crosslayer localize runs/<bundle> --model model.json        # also with --score
+```
+
+`learn` writes a model only if it beats the built-in ranking on faults it has not seen,
+and exits 1 otherwise ([how, and how well](fault-localization.md#learning-from-past-faults)).
+
 ## Guided follow-up experiments
 
 ```sh
