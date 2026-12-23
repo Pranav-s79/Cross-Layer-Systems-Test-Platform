@@ -36,9 +36,12 @@ def test_schema_is_valid_and_checked_in_copy_is_current(name):
     )
 
 
-def _kind(path: Path) -> str:
-    """Tell files under experiments/ apart by their top-level keys, as `crosslayer check` does."""
+def _kind(path: Path) -> str | None:
+    """Tell files under experiments/ apart by their top-level keys, as `crosslayer check` does.
+    None: a Compose file or a log profile, which have no schema here."""
     doc = load(path)
+    if "services" in doc or "source_system" in doc:
+        return None
     if "experiments" in doc:
         return "suite"
     if "cases" in doc:
@@ -51,7 +54,7 @@ def _kind(path: Path) -> str:
 def _repo_files():
     yield from (("contracts", p) for p in ROOT.glob("crosslayer/integrations/*/contracts.yaml"))
     yield from (("contract-tests", p) for p in ROOT.glob("crosslayer/integrations/*/contract_tests.yaml"))
-    yield from ((_kind(p), p) for p in ROOT.glob("experiments/**/*.yaml"))
+    yield from ((kind, p) for p in ROOT.glob("experiments/**/*.yaml") if (kind := _kind(p)))
 
 
 @pytest.mark.parametrize("name, path", list(_repo_files()), ids=lambda x: getattr(x, "name", x))
