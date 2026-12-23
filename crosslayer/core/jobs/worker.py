@@ -49,6 +49,17 @@ def _archive_dir(store: Path, sha256: str) -> Path:
     return store / "archives" / sha256
 
 
+def discard(folder: Path) -> bool:
+    """Delete a run that was not accepted; False if it is still there. Windows closes the files of a
+    killed simulator only some time after it is gone, so one try is not enough."""
+    end = time.monotonic() + EXIT_WAIT_S
+    while True:
+        shutil.rmtree(folder, ignore_errors=True)
+        if not folder.exists() or time.monotonic() > end:
+            return not folder.exists()
+        time.sleep(0.1)
+
+
 def run_job(runner: ExperimentRunner, job: Mapping[str, Any], folder: Path) -> list[dict[str, Any]]:
     """Run a leased job into ``folder/runs`` and return its attempts, every bundle verified."""
     doc = load_yaml(job["config"])
@@ -144,7 +155,7 @@ class Worker:
             reply = {"error": str(exc)}
         except BaseException:
             self._end_child()
-            shutil.rmtree(folder, ignore_errors=True)
+            discard(folder)
             raise
         if reply is None:
             accepted, outcome = False, "lost the lease; another worker may have it"
@@ -158,8 +169,8 @@ class Worker:
             accepted = self.queue.complete(token, reply["attempts"])["accepted"]
             verdict = reply["attempts"][-1]["verdict"].upper()
             outcome = verdict if accepted else f"{verdict}, refused: the lease had expired"
-        if not accepted:  # what is rejected must not lie around as evidence
-            shutil.rmtree(folder, ignore_errors=True)
+        if not accepted and not discard(folder):  # what is rejected must not lie around as evidence
+            self._say(f"warning   cannot delete {folder}, which holds a run that does not count")
         self._say(f"{'done' if accepted else 'dropped':<9} {what} {outcome} ({time.monotonic() - started:.1f} s)")
         return accepted
 
