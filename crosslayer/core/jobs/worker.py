@@ -139,7 +139,8 @@ class Worker:
         started = time.monotonic()
         try:
             reply = self._supervise(job, folder)
-        except ConfigError as exc:  # an archive that cannot be unpacked
+        except ConfigError as exc:  # an archive that cannot be unpacked, or a queue that cannot be reached
+            self._end_child()
             reply = {"error": str(exc)}
         except BaseException:
             self._end_child()

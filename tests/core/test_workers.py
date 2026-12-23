@@ -238,6 +238,19 @@ def test_a_result_that_comes_too_late_is_refused_and_its_bundle_deleted(tmp_path
     assert [p.name for p in store_of(tmp_path / "q.sqlite").iterdir()] == [job["leases"][1]["token"]]
 
 
+def test_an_experiment_is_stopped_before_its_job_is_given_up_when_the_queue_cannot_be_reached(tmp_path, queue, monkeypatch):
+    submit_suite(queue, load_suite(_bench_suite(tmp_path, {"a": {"bench": "x"}}, 50)), max_attempts=1)
+
+    def unreachable(token):
+        raise ConfigError("the job queue cannot be used: disk I/O error")
+
+    monkeypatch.setattr(queue, "heartbeat", unreachable)
+    held, children = [], []
+    log = _work(queue, on=lambda text: children.append(held[0]._child), setup=lambda w: (held.append(w), setattr(w, "ttl_s", 6.0)))
+    assert "disk I/O error" in log[1] and children[1] is None
+    assert _jobs(tmp_path)[0]["state"] == "failed"
+
+
 def test_an_experiment_that_hangs_is_killed_and_ends_as_an_error(tmp_path, queue, monkeypatch):
     monkeypatch.setattr(worker_module, "time_limit", lambda job: 2.0)
     submit_suite(queue, load_suite(_bench_suite(tmp_path, {"a": {"bench": "x"}, "b": {"bench": "y", "depends_on": ["a"]}}, 50)),

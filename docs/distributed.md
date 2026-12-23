@@ -171,7 +171,8 @@ Contracts and parameters are copied into the queue at submission. Other files
 (designs, firmware) are read when the job runs. If an `inputs` file or an adapter's
 contracts changed in between, the job fails instead of testing something else; other
 files are not compared. `submit --pack DIR` stores a copy of `DIR` in the queue and
-runs from that, so you can go on editing.
+runs from that, so you can go on editing. Adapters always come from the worker's own
+installation.
 
 Bundles wait in `<queue file>.store` until you collect them, and packed files are
 unpacked there. Nothing deletes the store or the queue; remove both together when you
@@ -190,3 +191,28 @@ are done. `replay` of a run from a pack needs the store.
 * Leases use the system clock. Setting it forward ends them early.
 * A job that needs several of a resource can wait long behind jobs that need one.
 * Mutation campaigns use shards, not the queue.
+
+### Does it get faster?
+
+Wall time from `submit` to the collected output, in seconds: median (range). Every
+bundle of the first two rows was then checked with `crosslayer verify`.
+
+| Suite | `suite -j 1` | 1 worker | 2 workers | 3 workers | `suite -j 3` |
+|---|---|---|---|---|---|
+| reference: 6 experiments of about 0.5 s, 5 rounds | 6.0 (3.8-9.3) | 8.7 (6.1-10.9) | 6.5 (5.3-9.1) | 8.8 (6.2-11.3) | 7.1 (4.8-8.6) |
+| `rv32i-quark`: 32 experiments of about 0.5 s, 3 rounds | 19.2 (16.3-21.9) | 30.4 (28.4-43.6) | 23.3 (18.4-24.0) | 18.4 (16.9-21.0) | 10.7 (9.1-11.8) |
+| synthetic: 12 experiments that only wait 3 s, 2 rounds | not run | 44.5, 47.7 | 25.1, 27.4 | 18.8, 19.6 | not run |
+| the same 12, all needing one bench | not run | not run | not run | 48.2, 50.7 | not run |
+
+Windows 11, 8 logical cores, Python 3.11, on a machine that other jobs kept 4 to 79 %
+busy, so compare only large differences.
+
+* **Short experiments gain nothing.** Starting workers costs a few seconds, and
+  leasing, checking the inputs and verifying the bundle about 0.3 s per job. On one
+  machine `suite -j 3` is faster than three workers.
+* **Long experiments scale**: 2.4 times as fast with three workers for a wait of 3 s,
+  and the fixed cost matters less the longer they are.
+* **A scarce bench does not scale.** Three workers with one bench take as long as one.
+
+Use the queue for benches that must not be shared, workers that may die, or several
+people's suites on one machine; not to speed up a suite that fits in `-j N`.

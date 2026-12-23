@@ -31,7 +31,7 @@ What is implemented today. Planned work is in the [roadmap](../ROADMAP.md).
 |---|---|---|
 | 1. Systems under test | Reference simulation and PicoRV32 RTL | `integrations/sensor_pipeline/`, `integrations/rv32i/` |
 | 2. Adapters | Implemented | `core/adapters/` |
-| 3. Orchestrator | Implemented (local) | `core/orchestrator/` |
+| 3. Orchestrator | Implemented; workers share one machine | `core/orchestrator/`, `core/jobs/` |
 | 4. Contract engine | Implemented | `core/contracts/` |
 | 5. Diagnosis | Planned (Phase 7) | — |
 | 6. Output | JSON, Markdown, interactive HTML, JUnit, comparison | `core/artifacts/`, `orchestrator/compare.py` |
@@ -56,7 +56,11 @@ found through the `crosslayer.adapters` entry point or a `module:Class` path.
 * `suite.py`: experiments in dependency order with expected verdicts.
 * `shard.py`, `merge.py`: one part of a suite or campaign, and one result from all parts.
 
-Suites and campaigns can be spread over machines: [distributed.md](distributed.md).
+**Jobs** (`core/jobs/`, [distributed.md](distributed.md)). `queue.py` keeps jobs,
+leases and resources in SQLite and knows nothing about how experiments run.
+`worker.py` runs a leased job in a child process and reports the verified bundle.
+`submit.py` turns a suite into jobs, and accepted results into a suite output through
+`merge.py`, so a status is decided by the same code however the work was spread.
 
 **Contracts.** A `BoundaryContract` has an owner, a `source -> destination`
 boundary, a rule, a severity, `on_fail` (`fail_run` or `warn`), an optional

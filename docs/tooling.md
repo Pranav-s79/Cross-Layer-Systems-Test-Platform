@@ -159,10 +159,11 @@ crosslayer suite experiments/reference/suite.yaml --out runs
   `-j`. With `--fail-fast`, nothing new starts after a miss; runs already
   going finish.
 * `--shard I/N` runs one of N parts, for N machines, and `crosslayer merge`
-  combines them ([distributed.md](distributed.md)).
+  combines them. `crosslayer submit` and `crosslayer worker` run a suite from a
+  queue instead ([distributed.md](distributed.md)).
 * `resources: {bench: 1}` on an entry names what it occupies while it runs.
   With `-j`, entries that share a resource take turns: together they never use
-  more of it than the largest of them needs alone.
+  more of it than the largest of them needs alone. `labels` are for queue workers.
 * `--fail-on SEVERITY` (`critical`, `major`, `minor`): an experiment that
   expects PASS and got FAIL still counts as met if every failing contract is
   below that severity (see `run --fail-on` below). Experiments that expect a
