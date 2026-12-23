@@ -68,6 +68,11 @@ only its own:
 | `charged_twice` | a retry charges a card again | `shop.charged_once` |
 | `stock_not_reserved` | one order never reserves stock | `shop.stock_reserved` |
 
+[Fault localization](fault-localization.md) names the faulty service first for the
+first two. For `stock_not_reserved` it puts `inventory` (0.48) before `checkout`
+(0.40) and calls that ambiguous: when a call is missing, the trace does not show
+whether the caller never asked or the callee never answered.
+
 ### Sampling
 
 **A missing span looks like missing work.** If traces are sampled, or spans are

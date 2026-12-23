@@ -83,14 +83,15 @@ jobs:
           crosslayer lint experiments/5g-logs/suite.yaml --strict
           crosslayer test-contracts experiments/5g-logs/contract_tests.yaml --require-coverage
           crosslayer suite experiments/5g-logs/suite.yaml --out runs -j auto
+      # Before the OpenTelemetry runs: a recorded trace has no follow-up experiment to judge here.
+      - name: Guided follow-up experiments (diagnosis accuracy)
+        run: crosslayer diagnose runs --min-top1 0.8
       - name: Distributed traces (OpenTelemetry, a recorded shop)
         run: |
           crosslayer lint experiments/otlp/suite.yaml --strict
           crosslayer suite experiments/otlp/suite.yaml --out runs -j auto
-      - name: Fault localization accuracy (reference, textlog, 5G)
+      - name: Fault localization accuracy (reference, textlog, 5G, OpenTelemetry)
         run: crosslayer localize runs --score --min-top1 0.5 --min-top3 1.0
-      - name: Guided follow-up experiments (diagnosis accuracy)
-        run: crosslayer diagnose runs --min-top1 0.8
       - name: Upload run bundles
         if: always()
         uses: actions/upload-artifact@v4
