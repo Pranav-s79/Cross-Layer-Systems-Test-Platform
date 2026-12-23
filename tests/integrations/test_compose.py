@@ -1,6 +1,6 @@
 """The compose adapter without Docker: configuration errors, the order of a run, and contracts on recorded live 5G runs.
 
-``data/live_5g`` holds what three real runs of ``experiments/live-5g`` saved
+``data/live_5g`` holds what four real runs of ``experiments/live-5g`` saved
 (Open5GS 2.8.0, UERANSIM 3.3.0), without color codes.
 ``CROSSLAYER_DOCKER_TESTS=1`` also runs the network itself.
 """
@@ -211,6 +211,7 @@ class Recorded(ComposeAdapter):
     ("baseline", set()),
     ("smf_outage", {"live5g.session_request_routed", "live5g.session_allocated"}),
     ("wrong_key", {"live5g.subscriber_authenticated", "live5g.registration_accepted"}),
+    ("upf_congested", {"live5g.throughput"}),  # only the downlink is slow
 ])
 def test_contracts_judge_recorded_live_runs(tmp_path, name, failing):
     result = ExperimentRunner(tmp_path, adapter_loader=lambda _: Recorded(name)).run(load_experiment(LIVE / f"{name}.yaml"))

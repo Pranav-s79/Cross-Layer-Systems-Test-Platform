@@ -1,0 +1,55 @@
+2026-12-23T04:42:10.791522482Z PING 10.45.0.1 (10.45.0.1) from 10.45.0.2 uesimtun0: 56(84) bytes of data.
+2026-12-23T04:42:10.791522482Z 64 bytes from 10.45.0.1: icmp_seq=1 ttl=64 time=1.87 ms
+2026-12-23T04:42:10.842443282Z 64 bytes from 10.45.0.1: icmp_seq=2 ttl=64 time=2.64 ms
+2026-12-23T04:42:10.896135182Z 64 bytes from 10.45.0.1: icmp_seq=3 ttl=64 time=4.09 ms
+2026-12-23T04:42:10.943957782Z 64 bytes from 10.45.0.1: icmp_seq=4 ttl=64 time=2.95 ms
+2026-12-23T04:42:10.997682082Z 64 bytes from 10.45.0.1: icmp_seq=5 ttl=64 time=4.66 ms
+2026-12-23T04:42:11.046765682Z 64 bytes from 10.45.0.1: icmp_seq=6 ttl=64 time=3.52 ms
+2026-12-23T04:42:11.096589182Z 64 bytes from 10.45.0.1: icmp_seq=7 ttl=64 time=4.04 ms
+2026-12-23T04:42:11.146351582Z 64 bytes from 10.45.0.1: icmp_seq=8 ttl=64 time=3.40 ms
+2026-12-23T04:42:11.222305682Z 64 bytes from 10.45.0.1: icmp_seq=9 ttl=64 time=2.42 ms
+2026-12-23T04:42:11.247725182Z 64 bytes from 10.45.0.1: icmp_seq=10 ttl=64 time=2.08 ms
+2026-12-23T04:42:11.295963982Z 64 bytes from 10.45.0.1: icmp_seq=11 ttl=64 time=2.87 ms
+2026-12-23T04:42:11.346629582Z 64 bytes from 10.45.0.1: icmp_seq=12 ttl=64 time=4.70 ms
+2026-12-23T04:42:11.396302782Z 64 bytes from 10.45.0.1: icmp_seq=13 ttl=64 time=3.60 ms
+2026-12-23T04:42:11.447423182Z 64 bytes from 10.45.0.1: icmp_seq=14 ttl=64 time=3.77 ms
+2026-12-23T04:42:11.495582082Z 64 bytes from 10.45.0.1: icmp_seq=15 ttl=64 time=3.26 ms
+2026-12-23T04:42:11.545890882Z 64 bytes from 10.45.0.1: icmp_seq=16 ttl=64 time=3.68 ms
+2026-12-23T04:42:11.597080082Z 64 bytes from 10.45.0.1: icmp_seq=17 ttl=64 time=4.12 ms
+2026-12-23T04:42:11.647174682Z 64 bytes from 10.45.0.1: icmp_seq=18 ttl=64 time=4.10 ms
+2026-12-23T04:42:11.696858882Z 64 bytes from 10.45.0.1: icmp_seq=19 ttl=64 time=3.17 ms
+2026-12-23T04:42:11.747114682Z 64 bytes from 10.45.0.1: icmp_seq=20 ttl=64 time=4.05 ms
+2026-12-23T04:42:11.797451582Z 64 bytes from 10.45.0.1: icmp_seq=21 ttl=64 time=3.57 ms
+2026-12-23T04:42:11.847062682Z 64 bytes from 10.45.0.1: icmp_seq=22 ttl=64 time=3.33 ms
+2026-12-23T04:42:11.897843682Z 64 bytes from 10.45.0.1: icmp_seq=23 ttl=64 time=4.50 ms
+2026-12-23T04:42:11.946769282Z 64 bytes from 10.45.0.1: icmp_seq=24 ttl=64 time=2.86 ms
+2026-12-23T04:42:11.996721082Z 64 bytes from 10.45.0.1: icmp_seq=25 ttl=64 time=2.54 ms
+2026-12-23T04:42:12.046230682Z 64 bytes from 10.45.0.1: icmp_seq=26 ttl=64 time=2.76 ms
+2026-12-23T04:42:12.097917282Z 64 bytes from 10.45.0.1: icmp_seq=27 ttl=64 time=3.35 ms
+2026-12-23T04:42:12.147824882Z 64 bytes from 10.45.0.1: icmp_seq=28 ttl=64 time=2.65 ms
+2026-12-23T04:42:12.197566282Z 64 bytes from 10.45.0.1: icmp_seq=29 ttl=64 time=3.08 ms
+2026-12-23T04:42:12.246355582Z 64 bytes from 10.45.0.1: icmp_seq=30 ttl=64 time=2.12 ms
+2026-12-23T04:42:12.296844582Z 64 bytes from 10.45.0.1: icmp_seq=31 ttl=64 time=1.93 ms
+2026-12-23T04:42:12.346964182Z 64 bytes from 10.45.0.1: icmp_seq=32 ttl=64 time=2.73 ms
+2026-12-23T04:42:12.397116382Z 64 bytes from 10.45.0.1: icmp_seq=33 ttl=64 time=1.68 ms
+2026-12-23T04:42:12.448336082Z 64 bytes from 10.45.0.1: icmp_seq=34 ttl=64 time=2.66 ms
+2026-12-23T04:42:12.497906882Z 64 bytes from 10.45.0.1: icmp_seq=35 ttl=64 time=1.88 ms
+2026-12-23T04:42:12.549310182Z 64 bytes from 10.45.0.1: icmp_seq=36 ttl=64 time=2.92 ms
+2026-12-23T04:42:12.599135182Z 64 bytes from 10.45.0.1: icmp_seq=37 ttl=64 time=2.50 ms
+2026-12-23T04:42:12.650721782Z 64 bytes from 10.45.0.1: icmp_seq=38 ttl=64 time=3.67 ms
+2026-12-23T04:42:12.701417482Z 64 bytes from 10.45.0.1: icmp_seq=39 ttl=64 time=3.43 ms
+2026-12-23T04:42:12.750040582Z 64 bytes from 10.45.0.1: icmp_seq=40 ttl=64 time=2.30 ms
+2026-12-23T04:42:12.800450882Z 64 bytes from 10.45.0.1: icmp_seq=41 ttl=64 time=2.57 ms
+2026-12-23T04:42:12.851474982Z 64 bytes from 10.45.0.1: icmp_seq=42 ttl=64 time=3.49 ms
+2026-12-23T04:42:12.900816982Z 64 bytes from 10.45.0.1: icmp_seq=43 ttl=64 time=2.88 ms
+2026-12-23T04:42:12.952300282Z 64 bytes from 10.45.0.1: icmp_seq=44 ttl=64 time=4.46 ms
+2026-12-23T04:42:13.001886082Z 64 bytes from 10.45.0.1: icmp_seq=45 ttl=64 time=3.68 ms
+2026-12-23T04:42:13.052879782Z 64 bytes from 10.45.0.1: icmp_seq=46 ttl=64 time=4.05 ms
+2026-12-23T04:42:13.101994982Z 64 bytes from 10.45.0.1: icmp_seq=47 ttl=64 time=3.10 ms
+2026-12-23T04:42:13.152946782Z 64 bytes from 10.45.0.1: icmp_seq=48 ttl=64 time=3.80 ms
+2026-12-23T04:42:13.204255282Z 64 bytes from 10.45.0.1: icmp_seq=49 ttl=64 time=3.97 ms
+2026-12-23T04:42:13.253241382Z 64 bytes from 10.45.0.1: icmp_seq=50 ttl=64 time=3.46 ms
+2026-12-23T04:42:13.253766082Z 
+2026-12-23T04:42:13.254452282Z --- 10.45.0.1 ping statistics ---
+2026-12-23T04:42:13.254452282Z 50 packets transmitted, 50 received, 0% packet loss, time 2459ms
+2026-12-23T04:42:13.254452282Z rtt min/avg/max/mdev = 1.677/3.217/4.702/0.765 ms

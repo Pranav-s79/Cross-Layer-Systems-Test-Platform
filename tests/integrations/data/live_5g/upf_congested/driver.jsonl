@@ -1,0 +1,12 @@
+{"clock_offset_ms": 590.276, "clock_uncertainty_ms": 330.343, "cpus": 8, "docker": "29.4.0", "event": "engine", "kernel": "6.6.87.2-microsoft-standard-WSL2", "memory_bytes": 16496427008, "os": "Docker Desktop", "time_ns": 1798000923461931482}
+{"event": "step.started", "service": "ue", "step": "attach", "time_ns": 1798000928920583682}
+{"duration_ms": 1078.0, "event": "step.finished", "exit_code": null, "outcome": "ok", "service": "ue", "step": "attach", "time_ns": 1798000929998849482}
+{"event": "fault.applied", "fault": "netem", "service": "upf", "time_ns": 1798000930653211182, "values": {"interface": "eth0", "rate_kbit": 4000}}
+{"event": "step.started", "service": "ue", "step": "ping", "time_ns": 1798000930653762382}
+{"duration_ms": 2625.0, "event": "step.finished", "exit_code": 0, "outcome": "ok", "service": "ue", "step": "ping", "time_ns": 1798000933273270182}
+{"event": "step.started", "service": "upf", "step": "iperf_server", "time_ns": 1798000933273270182}
+{"duration_ms": 156.0, "event": "step.finished", "exit_code": 0, "outcome": "ok", "service": "upf", "step": "iperf_server", "time_ns": 1798000933437362482}
+{"event": "step.started", "service": "ue", "step": "uplink", "time_ns": 1798000933437362482}
+{"duration_ms": 3063.0, "event": "step.finished", "exit_code": 0, "outcome": "ok", "service": "ue", "step": "uplink", "time_ns": 1798000936493229082}
+{"event": "step.started", "service": "ue", "step": "downlink", "time_ns": 1798000936493229082}
+{"duration_ms": 3562.0, "event": "step.finished", "exit_code": 0, "outcome": "ok", "service": "ue", "step": "downlink", "time_ns": 1798000940067378882}

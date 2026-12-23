@@ -88,7 +88,7 @@ contracts:
       min_samples: 20
 
   - id: live5g.throughput
-    title: One UE receives at least 10 Mbit/s through the user plane
+    title: One UE gets at least 10 Mbit/s through the user plane, up and down
     owner: user-plane
     source: ue
     destination: upf
@@ -99,4 +99,4 @@ contracts:
       aggregate: min
       op: ">="
       value: 10
-      min_samples: 1
+      min_samples: 2

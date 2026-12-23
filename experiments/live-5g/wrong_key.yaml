@@ -15,14 +15,16 @@ parameters:
     - {name: attach, start: ue, until: TUN interface.* is up, timeout_s: 15}
     - {name: ping, service: ue, command: [ping, -I, uesimtun0, -c, 50, -i, 0.05, -W, 1, 10.45.0.1], timeout_s: 20}
     - {name: iperf_server, service: upf, command: [iperf3, -s, -D, -B, 10.45.0.1]}
-    - {name: throughput, service: ue, command: [iperf3, -c, 10.45.0.1, --bind-dev, uesimtun0, -t, 3, -f, m], timeout_s: 15}
+    - {name: uplink, service: ue, command: [iperf3, -c, 10.45.0.1, --bind-dev, uesimtun0, -t, 3, -f, m], timeout_s: 15}
+    - {name: downlink, service: ue, command: [iperf3, -c, 10.45.0.1, --bind-dev, uesimtun0, -t, 3, -f, m, -R], timeout_s: 15}
   sources:
     - {service: ue, profile: ueransim_ue, unmatched: ignore}
     - {service: gnb, profile: ueransim_gnb, unmatched: ignore}
     - {service: amf, profile: open5gs_amf, unmatched: ignore}
     - {service: smf, profile: open5gs_smf, unmatched: ignore}
     - {step: ping, profile: ping.yaml}
-    - {step: throughput, profile: iperf3.yaml}
+    - {step: uplink, profile: iperf3.yaml}
+    - {step: downlink, profile: iperf3.yaml}
 faults:
   - {name: variable, params: {name: UE_KEY, value: 00112233445566778899AABBCCDDEEFF}}
 ground_truth: {subsystem: ue}

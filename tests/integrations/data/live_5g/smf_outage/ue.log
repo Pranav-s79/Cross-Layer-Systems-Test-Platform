@@ -1,75 +1,67 @@
 GNB_IP: 172.19.0.14
 Launching ue: nr-ue -c ue.yaml
 UERANSIM v3.3.0
-[2026-12-22 21:53:43.602] [rrc] [debug] New signal detected for cell[1], total [1] cells in coverage
-[2026-12-22 21:53:43.605] [nas] [info] UE switches to state [MM-DEREGISTERED/PLMN-SEARCH]
-[2026-12-22 21:53:43.614] [nas] [info] Selected plmn[999/70]
-[2026-12-22 21:53:43.614] [rrc] [info] Selected cell plmn[999/70] tac[1] category[SUITABLE]
-[2026-12-22 21:53:43.614] [nas] [info] UE switches to state [MM-DEREGISTERED/PS]
-[2026-12-22 21:53:43.614] [nas] [info] UE switches to state [MM-DEREGISTERED/NORMAL-SERVICE]
-[2026-12-22 21:53:43.614] [nas] [debug] Initial registration required due to [MM-DEREG-NORMAL-SERVICE]
-[2026-12-22 21:53:43.622] [nas] [debug] UAC access attempt is allowed for identity[0], category[MO_sig]
-[2026-12-22 21:53:43.622] [nas] [debug] Sending Initial Registration
-[2026-12-22 21:53:43.622] [rrc] [debug] Sending RRC Setup Request
-[2026-12-22 21:53:43.622] [nas] [info] UE switches to state [MM-REGISTER-INITIATED]
-[2026-12-22 21:53:43.623] [rrc] [info] RRC connection established
-[2026-12-22 21:53:43.623] [rrc] [info] UE switches to state [RRC-CONNECTED]
-[2026-12-22 21:53:43.623] [nas] [info] UE switches to state [CM-CONNECTED]
-[2026-12-22 21:53:43.669] [nas] [debug] Authentication Request received
-[2026-12-22 21:53:43.669] [nas] [debug] Received SQN [000000000000]
-[2026-12-22 21:53:43.678] [nas] [debug] SQN-MS [000000000000]
-[2026-12-22 21:53:43.679] [nas] [debug] Sending Authentication Failure due to SQN out of range
-[2026-12-22 21:53:43.708] [nas] [debug] Authentication Request received
-[2026-12-22 21:53:43.708] [nas] [debug] Received SQN [000000000021]
-[2026-12-22 21:53:43.708] [nas] [debug] SQN-MS [000000000000]
-[2026-12-22 21:53:43.714] [nas] [debug] Security Mode Command received
-[2026-12-22 21:53:43.714] [nas] [debug] Selected integrity[2] ciphering[0]
-[2026-12-22 21:53:43.800] [nas] [debug] Registration accept received
-[2026-12-22 21:53:43.800] [nas] [info] UE switches to state [MM-REGISTERED/NORMAL-SERVICE]
-[2026-12-22 21:53:43.800] [nas] [debug] Sending Registration Complete
-[2026-12-22 21:53:43.800] [nas] [info] Initial Registration is successful
-[2026-12-22 21:53:43.800] [nas] [debug] Sending PDU Session Establishment Request
-[2026-12-22 21:53:43.815] [nas] [debug] UAC access attempt is allowed for identity[0], category[MO_sig]
-[2026-12-22 21:53:44.023] [nas] [debug] Configuration Update Command received
-[2026-12-22 21:53:54.031] [nas] [error] SM forwarding failure for message type[193] with cause[PAYLOAD_NOT_FORWARDED]
-[2026-12-22 21:53:54.031] [nas] [debug] Aborting SM procedure for PTI[1], PSI[1]
-[2026-12-22 21:53:54.626] [nas] [debug] Sending PDU Session Establishment Request
-[2026-12-22 21:53:54.634] [nas] [debug] UAC access attempt is allowed for identity[0], category[MO_sig]
-[2026-12-22 21:53:54.647] [nas] [error] SM forwarding failure for message type[193] with cause[PAYLOAD_NOT_FORWARDED]
-[2026-12-22 21:53:54.647] [nas] [debug] Aborting SM procedure for PTI[1], PSI[1]
-[2026-12-22 21:53:55.727] [nas] [debug] Sending PDU Session Establishment Request
-[2026-12-22 21:53:55.741] [nas] [debug] UAC access attempt is allowed for identity[0], category[MO_sig]
-[2026-12-22 21:53:55.755] [nas] [error] SM forwarding failure for message type[193] with cause[PAYLOAD_NOT_FORWARDED]
-[2026-12-22 21:53:55.755] [nas] [debug] Aborting SM procedure for PTI[1], PSI[1]
-[2026-12-22 21:53:56.828] [nas] [debug] Sending PDU Session Establishment Request
-[2026-12-22 21:53:56.834] [nas] [debug] UAC access attempt is allowed for identity[0], category[MO_sig]
-[2026-12-22 21:53:56.849] [nas] [error] SM forwarding failure for message type[193] with cause[PAYLOAD_NOT_FORWARDED]
-[2026-12-22 21:53:56.849] [nas] [debug] Aborting SM procedure for PTI[1], PSI[1]
-[2026-12-22 21:53:57.930] [nas] [debug] Sending PDU Session Establishment Request
-[2026-12-22 21:53:57.940] [nas] [debug] UAC access attempt is allowed for identity[0], category[MO_sig]
-[2026-12-22 21:53:57.964] [nas] [error] SM forwarding failure for message type[193] with cause[PAYLOAD_NOT_FORWARDED]
-[2026-12-22 21:53:57.964] [nas] [debug] Aborting SM procedure for PTI[1], PSI[1]
-[2026-12-22 21:53:59.040] [nas] [debug] Sending PDU Session Establishment Request
-[2026-12-22 21:53:59.075] [nas] [debug] UAC access attempt is allowed for identity[0], category[MO_sig]
-[2026-12-22 21:53:59.084] [nas] [error] SM forwarding failure for message type[193] with cause[PAYLOAD_NOT_FORWARDED]
-[2026-12-22 21:53:59.084] [nas] [debug] Aborting SM procedure for PTI[1], PSI[1]
-[2026-12-22 21:54:00.143] [nas] [debug] Sending PDU Session Establishment Request
-[2026-12-22 21:54:00.145] [nas] [debug] UAC access attempt is allowed for identity[0], category[MO_sig]
-[2026-12-22 21:54:00.170] [nas] [error] SM forwarding failure for message type[193] with cause[PAYLOAD_NOT_FORWARDED]
-[2026-12-22 21:54:00.173] [nas] [debug] Aborting SM procedure for PTI[1], PSI[1]
-[2026-12-22 21:54:01.252] [nas] [debug] Sending PDU Session Establishment Request
-[2026-12-22 21:54:01.254] [nas] [debug] UAC access attempt is allowed for identity[0], category[MO_sig]
-[2026-12-22 21:54:01.291] [nas] [error] SM forwarding failure for message type[193] with cause[PAYLOAD_NOT_FORWARDED]
-[2026-12-22 21:54:01.291] [nas] [debug] Aborting SM procedure for PTI[1], PSI[1]
-[2026-12-22 21:54:02.353] [nas] [debug] Sending PDU Session Establishment Request
-[2026-12-22 21:54:02.353] [nas] [debug] UAC access attempt is allowed for identity[0], category[MO_sig]
-[2026-12-22 21:54:02.372] [nas] [error] SM forwarding failure for message type[193] with cause[PAYLOAD_NOT_FORWARDED]
-[2026-12-22 21:54:02.372] [nas] [debug] Aborting SM procedure for PTI[1], PSI[1]
-[2026-12-22 21:54:03.115] [nas] [debug] Sending PDU Session Establishment Request
-[2026-12-22 21:54:03.117] [nas] [debug] UAC access attempt is allowed for identity[0], category[MO_sig]
-[2026-12-22 21:54:03.135] [nas] [error] SM forwarding failure for message type[193] with cause[PAYLOAD_NOT_FORWARDED]
-[2026-12-22 21:54:03.135] [nas] [debug] Aborting SM procedure for PTI[1], PSI[1]
-[2026-12-22 21:54:03.482] [nas] [debug] Sending PDU Session Establishment Request
-[2026-12-22 21:54:03.482] [nas] [debug] UAC access attempt is allowed for identity[0], category[MO_sig]
-[2026-12-22 21:54:03.485] [nas] [error] SM forwarding failure for message type[193] with cause[PAYLOAD_NOT_FORWARDED]
-[2026-12-22 21:54:03.485] [nas] [debug] Aborting SM procedure for PTI[1], PSI[1]
+[2026-12-23 04:38:49.217] [nas] [info] UE switches to state [MM-DEREGISTERED/PLMN-SEARCH]
+[2026-12-23 04:38:49.218] [rrc] [debug] New signal detected for cell[1], total [1] cells in coverage
+[2026-12-23 04:38:49.219] [nas] [info] Selected plmn[999/70]
+[2026-12-23 04:38:49.219] [rrc] [info] Selected cell plmn[999/70] tac[1] category[SUITABLE]
+[2026-12-23 04:38:49.220] [nas] [info] UE switches to state [MM-DEREGISTERED/PS]
+[2026-12-23 04:38:49.220] [nas] [info] UE switches to state [MM-DEREGISTERED/NORMAL-SERVICE]
+[2026-12-23 04:38:49.220] [nas] [debug] Initial registration required due to [MM-DEREG-NORMAL-SERVICE]
+[2026-12-23 04:38:49.220] [nas] [debug] UAC access attempt is allowed for identity[0], category[MO_sig]
+[2026-12-23 04:38:49.220] [nas] [debug] Sending Initial Registration
+[2026-12-23 04:38:49.220] [nas] [info] UE switches to state [MM-REGISTER-INITIATED]
+[2026-12-23 04:38:49.220] [rrc] [debug] Sending RRC Setup Request
+[2026-12-23 04:38:49.221] [rrc] [info] RRC connection established
+[2026-12-23 04:38:49.221] [rrc] [info] UE switches to state [RRC-CONNECTED]
+[2026-12-23 04:38:49.221] [nas] [info] UE switches to state [CM-CONNECTED]
+[2026-12-23 04:38:49.234] [nas] [debug] Authentication Request received
+[2026-12-23 04:38:49.234] [nas] [debug] Received SQN [000000000000]
+[2026-12-23 04:38:49.234] [nas] [debug] SQN-MS [000000000000]
+[2026-12-23 04:38:49.234] [nas] [debug] Sending Authentication Failure due to SQN out of range
+[2026-12-23 04:38:49.241] [nas] [debug] Authentication Request received
+[2026-12-23 04:38:49.241] [nas] [debug] Received SQN [000000000021]
+[2026-12-23 04:38:49.241] [nas] [debug] SQN-MS [000000000000]
+[2026-12-23 04:38:49.248] [nas] [debug] Security Mode Command received
+[2026-12-23 04:38:49.248] [nas] [debug] Selected integrity[2] ciphering[0]
+[2026-12-23 04:38:49.265] [nas] [debug] Registration accept received
+[2026-12-23 04:38:49.265] [nas] [info] UE switches to state [MM-REGISTERED/NORMAL-SERVICE]
+[2026-12-23 04:38:49.265] [nas] [debug] Sending Registration Complete
+[2026-12-23 04:38:49.265] [nas] [info] Initial Registration is successful
+[2026-12-23 04:38:49.265] [nas] [debug] Sending PDU Session Establishment Request
+[2026-12-23 04:38:49.265] [nas] [debug] UAC access attempt is allowed for identity[0], category[MO_sig]
+[2026-12-23 04:38:49.470] [nas] [debug] Configuration Update Command received
+[2026-12-23 04:38:56.986] [nas] [error] SM forwarding failure for message type[193] with cause[PAYLOAD_NOT_FORWARDED]
+[2026-12-23 04:38:56.986] [nas] [debug] Aborting SM procedure for PTI[1], PSI[1]
+[2026-12-23 04:38:57.442] [nas] [debug] Sending PDU Session Establishment Request
+[2026-12-23 04:38:57.442] [nas] [debug] UAC access attempt is allowed for identity[0], category[MO_sig]
+[2026-12-23 04:38:57.449] [nas] [error] SM forwarding failure for message type[193] with cause[PAYLOAD_NOT_FORWARDED]
+[2026-12-23 04:38:57.449] [nas] [debug] Aborting SM procedure for PTI[1], PSI[1]
+[2026-12-23 04:38:58.048] [nas] [debug] Sending PDU Session Establishment Request
+[2026-12-23 04:38:58.048] [nas] [debug] UAC access attempt is allowed for identity[0], category[MO_sig]
+[2026-12-23 04:38:58.052] [nas] [error] SM forwarding failure for message type[193] with cause[PAYLOAD_NOT_FORWARDED]
+[2026-12-23 04:38:58.052] [nas] [debug] Aborting SM procedure for PTI[1], PSI[1]
+[2026-12-23 04:38:59.149] [nas] [debug] Sending PDU Session Establishment Request
+[2026-12-23 04:38:59.149] [nas] [debug] UAC access attempt is allowed for identity[0], category[MO_sig]
+[2026-12-23 04:38:59.153] [nas] [error] SM forwarding failure for message type[193] with cause[PAYLOAD_NOT_FORWARDED]
+[2026-12-23 04:38:59.153] [nas] [debug] Aborting SM procedure for PTI[1], PSI[1]
+[2026-12-23 04:39:00.252] [nas] [debug] Sending PDU Session Establishment Request
+[2026-12-23 04:39:00.252] [nas] [debug] UAC access attempt is allowed for identity[0], category[MO_sig]
+[2026-12-23 04:39:00.256] [nas] [error] SM forwarding failure for message type[193] with cause[PAYLOAD_NOT_FORWARDED]
+[2026-12-23 04:39:00.256] [nas] [debug] Aborting SM procedure for PTI[1], PSI[1]
+[2026-12-23 04:39:01.356] [nas] [debug] Sending PDU Session Establishment Request
+[2026-12-23 04:39:01.356] [nas] [debug] UAC access attempt is allowed for identity[0], category[MO_sig]
+[2026-12-23 04:39:01.361] [nas] [error] SM forwarding failure for message type[193] with cause[PAYLOAD_NOT_FORWARDED]
+[2026-12-23 04:39:01.361] [nas] [debug] Aborting SM procedure for PTI[1], PSI[1]
+[2026-12-23 04:39:02.457] [nas] [debug] Sending PDU Session Establishment Request
+[2026-12-23 04:39:02.457] [nas] [debug] UAC access attempt is allowed for identity[0], category[MO_sig]
+[2026-12-23 04:39:02.467] [nas] [error] SM forwarding failure for message type[193] with cause[PAYLOAD_NOT_FORWARDED]
+[2026-12-23 04:39:02.467] [nas] [debug] Aborting SM procedure for PTI[1], PSI[1]
+[2026-12-23 04:39:03.558] [nas] [debug] Sending PDU Session Establishment Request
+[2026-12-23 04:39:03.558] [nas] [debug] UAC access attempt is allowed for identity[0], category[MO_sig]
+[2026-12-23 04:39:03.564] [nas] [error] SM forwarding failure for message type[193] with cause[PAYLOAD_NOT_FORWARDED]
+[2026-12-23 04:39:03.564] [nas] [debug] Aborting SM procedure for PTI[1], PSI[1]
+[2026-12-23 04:39:04.659] [nas] [debug] Sending PDU Session Establishment Request
+[2026-12-23 04:39:04.659] [nas] [debug] UAC access attempt is allowed for identity[0], category[MO_sig]
+[2026-12-23 04:39:04.700] [nas] [error] SM forwarding failure for message type[193] with cause[PAYLOAD_NOT_FORWARDED]
+[2026-12-23 04:39:04.700] [nas] [debug] Aborting SM procedure for PTI[1], PSI[1]

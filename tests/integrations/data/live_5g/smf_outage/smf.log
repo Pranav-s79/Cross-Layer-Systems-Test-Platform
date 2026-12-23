@@ -1,78 +1,78 @@
 Open5GS daemon v2.8.0
 
-12/22 21:53:16.817: [app] INFO: Configuration: '/opt/open5gs/etc/open5gs/smf.yaml' (../lib/app/ogs-init.c:144)
-12/22 21:53:16.817: [app] INFO: File Logging: '/opt/open5gs/var/log/open5gs/smf.log' (../lib/app/ogs-init.c:147)
-12/22 21:53:17.112: [sbi] INFO: Setup NF EndPoint(fqdn) [scp:7777] (../lib/sbi/context.c:499)
-12/22 21:53:17.131: [metrics] INFO: metrics_server() [http://172.19.0.10]:9090 (../lib/metrics/prometheus/context.c:392)
-12/22 21:53:17.921: [app] INFO: Polling freeDiameter stats every 60000000 usecs (../lib/diameter/common/stats.c:77)
-12/22 21:53:17.921: [gtp] INFO: gtp_server() [172.19.0.10]:2123 (../lib/gtp/path.c:30)
-12/22 21:53:17.922: [gtp] INFO: gtp_server() [172.19.0.10]:2152 (../lib/gtp/path.c:30)
-12/22 21:53:17.922: [pfcp] INFO: pfcp_server() [172.19.0.10]:8805 (../lib/pfcp/path.c:30)
-12/22 21:53:17.923: [sbi] INFO: NF Service [nsmf-pdusession] (../lib/sbi/context.c:2012)
-12/22 21:53:17.923: [sbi] INFO: nghttp2_server() [http://172.19.0.10]:7777 (../lib/sbi/nghttp2-server.c:454)
-12/22 21:53:17.940: [smf] INFO: PFCP associated [172.19.0.8]:8805 (../src/smf/pfcp-sm.c:189)
-12/22 21:53:17.961: [app] INFO: SMF initialize...done (../src/smf/app.c:31)
-12/22 21:53:17.968: [diam] ERROR: pid:PSM/pcrf.gradiant in fd_p_ce_msgrcv@p_ce.c:747: ERROR: in '(save_remote_CE_info(*msg, peer, &pei, &rc))' :	Invalid argument
+12/23 04:38:45.192: [app] INFO: Configuration: '/opt/open5gs/etc/open5gs/smf.yaml' (../lib/app/ogs-init.c:144)
+12/23 04:38:45.193: [app] INFO: File Logging: '/opt/open5gs/var/log/open5gs/smf.log' (../lib/app/ogs-init.c:147)
+12/23 04:38:45.254: [sbi] INFO: Setup NF EndPoint(fqdn) [scp:7777] (../lib/sbi/context.c:499)
+12/23 04:38:45.254: [metrics] INFO: metrics_server() [http://172.19.0.10]:9090 (../lib/metrics/prometheus/context.c:392)
+12/23 04:38:45.320: [app] INFO: Polling freeDiameter stats every 60000000 usecs (../lib/diameter/common/stats.c:77)
+12/23 04:38:45.321: [gtp] INFO: gtp_server() [172.19.0.10]:2123 (../lib/gtp/path.c:30)
+12/23 04:38:45.321: [gtp] INFO: gtp_server() [172.19.0.10]:2152 (../lib/gtp/path.c:30)
+12/23 04:38:45.321: [pfcp] INFO: pfcp_server() [172.19.0.10]:8805 (../lib/pfcp/path.c:30)
+12/23 04:38:45.322: [sbi] INFO: NF Service [nsmf-pdusession] (../lib/sbi/context.c:2012)
+12/23 04:38:45.322: [sbi] INFO: nghttp2_server() [http://172.19.0.10]:7777 (../lib/sbi/nghttp2-server.c:454)
+12/23 04:38:45.322: [app] INFO: SMF initialize...done (../src/smf/app.c:31)
+12/23 04:38:45.323: [smf] INFO: PFCP associated [172.19.0.6]:8805 (../src/smf/pfcp-sm.c:189)
+12/23 04:38:45.324: [diam] ERROR: pid:PSM/pcrf.gradiant in fd_p_ce_msgrcv@p_ce.c:747: ERROR: in '(save_remote_CE_info(*msg, peer, &pei, &rc))' :	Invalid argument
  ((null):0)
-12/22 21:53:17.968: [diam] ERROR: pid:PSM/pcrf.gradiant in md_hook_cb_tree@dbg_msg_dumps.c:116: DROPPED 'Internal error ('pcrf.gradiant'): unhandled message.'
+12/23 04:38:45.324: [diam] ERROR: pid:PSM/pcrf.gradiant in md_hook_cb_tree@dbg_msg_dumps.c:116: DROPPED 'Internal error ('pcrf.gradiant'): unhandled message.'
  ((null):0)
-12/22 21:53:17.969: [diam] ERROR: pid:PSM/pcrf.gradiant in md_hook_cb_tree@dbg_msg_dumps.c:117:      'Capabilities-Exchange-Answer'
+12/23 04:38:45.324: [diam] ERROR: pid:PSM/pcrf.gradiant in md_hook_cb_tree@dbg_msg_dumps.c:117:      'Capabilities-Exchange-Answer'
  ((null):0)
-12/22 21:53:17.969: [diam] ERROR: pid:PSM/pcrf.gradiant in md_hook_cb_tree@dbg_msg_dumps.c:117:        Version: 0x01
+12/23 04:38:45.324: [diam] ERROR: pid:PSM/pcrf.gradiant in md_hook_cb_tree@dbg_msg_dumps.c:117:        Version: 0x01
  ((null):0)
-12/22 21:53:17.969: [diam] ERROR: pid:PSM/pcrf.gradiant in md_hook_cb_tree@dbg_msg_dumps.c:117:        Length: 112
+12/23 04:38:45.324: [diam] ERROR: pid:PSM/pcrf.gradiant in md_hook_cb_tree@dbg_msg_dumps.c:117:        Length: 112
  ((null):0)
-12/22 21:53:17.969: [diam] ERROR: pid:PSM/pcrf.gradiant in md_hook_cb_tree@dbg_msg_dumps.c:117:        Flags: 0x20 (--E-)
+12/23 04:38:45.324: [diam] ERROR: pid:PSM/pcrf.gradiant in md_hook_cb_tree@dbg_msg_dumps.c:117:        Flags: 0x20 (--E-)
  ((null):0)
-12/22 21:53:17.969: [diam] ERROR: pid:PSM/pcrf.gradiant in md_hook_cb_tree@dbg_msg_dumps.c:117:        Command Code: 257
+12/23 04:38:45.324: [diam] ERROR: pid:PSM/pcrf.gradiant in md_hook_cb_tree@dbg_msg_dumps.c:117:        Command Code: 257
  ((null):0)
-12/22 21:53:17.969: [diam] ERROR: pid:PSM/pcrf.gradiant in md_hook_cb_tree@dbg_msg_dumps.c:117:        ApplicationId: 0
+12/23 04:38:45.324: [diam] ERROR: pid:PSM/pcrf.gradiant in md_hook_cb_tree@dbg_msg_dumps.c:117:        ApplicationId: 0
  ((null):0)
-12/22 21:53:17.969: [diam] ERROR: pid:PSM/pcrf.gradiant in md_hook_cb_tree@dbg_msg_dumps.c:117:        Hop-by-Hop Identifier: 0x0171C70B
+12/23 04:38:45.324: [diam] ERROR: pid:PSM/pcrf.gradiant in md_hook_cb_tree@dbg_msg_dumps.c:117:        Hop-by-Hop Identifier: 0x24E06C2F
  ((null):0)
-12/22 21:53:17.969: [diam] ERROR: pid:PSM/pcrf.gradiant in md_hook_cb_tree@dbg_msg_dumps.c:117:        End-to-End Identifier: 0x14D5A752
+12/23 04:38:45.324: [diam] ERROR: pid:PSM/pcrf.gradiant in md_hook_cb_tree@dbg_msg_dumps.c:117:        End-to-End Identifier: 0x055A7A86
  ((null):0)
-12/22 21:53:17.969: [diam] ERROR: pid:PSM/pcrf.gradiant in md_hook_cb_tree@dbg_msg_dumps.c:117:         {internal data}: src:pcrf.gradiant(13) rwb:(nil) rt:2 cb:(nil),(nil)((nil)) qry:0x77d0e4000ce0 asso:0 sess:(nil)
+12/23 04:38:45.324: [diam] ERROR: pid:PSM/pcrf.gradiant in md_hook_cb_tree@dbg_msg_dumps.c:117:         {internal data}: src:pcrf.gradiant(13) rwb:(nil) rt:2 cb:(nil),(nil)((nil)) qry:0x7a1d0c000ce0 asso:0 sess:(nil)
  ((null):0)
-12/22 21:53:17.969: [diam] ERROR: pid:PSM/pcrf.gradiant in md_hook_cb_tree@dbg_msg_dumps.c:117:         AVP: 'Result-Code'(268) l=12 f=-M val='DIAMETER_UNKNOWN_PEER' (3010 (0xbc2))
+12/23 04:38:45.324: [diam] ERROR: pid:PSM/pcrf.gradiant in md_hook_cb_tree@dbg_msg_dumps.c:117:         AVP: 'Result-Code'(268) l=12 f=-M val='DIAMETER_UNKNOWN_PEER' (3010 (0xbc2))
  ((null):0)
-12/22 21:53:17.969: [diam] ERROR: pid:PSM/pcrf.gradiant in md_hook_cb_tree@dbg_msg_dumps.c:117:         AVP: 'Error-Message'(281) l=29 f=-- val="DIAMETER_UNKNOWN_PEER"
+12/23 04:38:45.324: [diam] ERROR: pid:PSM/pcrf.gradiant in md_hook_cb_tree@dbg_msg_dumps.c:117:         AVP: 'Error-Message'(281) l=29 f=-- val="DIAMETER_UNKNOWN_PEER"
  ((null):0)
-12/22 21:53:17.969: [diam] ERROR: pid:PSM/pcrf.gradiant in md_hook_cb_tree@dbg_msg_dumps.c:117:         AVP: 'Origin-Host'(264) l=20 f=-M val="smf.gradiant"
+12/23 04:38:45.324: [diam] ERROR: pid:PSM/pcrf.gradiant in md_hook_cb_tree@dbg_msg_dumps.c:117:         AVP: 'Origin-Host'(264) l=20 f=-M val="smf.gradiant"
  ((null):0)
-12/22 21:53:17.969: [diam] ERROR: pid:PSM/pcrf.gradiant in md_hook_cb_tree@dbg_msg_dumps.c:117:         AVP: 'Origin-Realm'(296) l=16 f=-M val="gradiant"
+12/23 04:38:45.324: [diam] ERROR: pid:PSM/pcrf.gradiant in md_hook_cb_tree@dbg_msg_dumps.c:117:         AVP: 'Origin-Realm'(296) l=16 f=-M val="gradiant"
  ((null):0)
-12/22 21:53:17.969: [diam] ERROR: pid:PSM/pcrf.gradiant in md_hook_cb_tree@dbg_msg_dumps.c:117:         AVP: 'Origin-State-Id'(278) l=12 f=-M val=1797976397 (0x6b2af14d)
+12/23 04:38:45.324: [diam] ERROR: pid:PSM/pcrf.gradiant in md_hook_cb_tree@dbg_msg_dumps.c:117:         AVP: 'Origin-State-Id'(278) l=12 f=-M val=1798000725 (0x6b2b5055)
  ((null):0)
-12/22 21:53:17.988: [sbi] INFO: [181e7d3a-fe52-41f1-8ebe-0f0da8ca9d03] NF registered [Heartbeat:10s] (../lib/sbi/nf-sm.c:368)
-12/22 21:53:18.091: [sbi] INFO: Setup NF EndPoint(addr) [172.19.0.2:7777] (../lib/sbi/nnrf-handler.c:1113)
-12/22 21:53:18.091: [sbi] INFO: [18b37e08-fe52-41f1-bb75-5957eb3a7028] Subscription created until 2026-12-23T21:53:18.038884+00:00 [duration:86400000000,validity:86400.000000,patch:43200.000000] (../lib/sbi/nnrf-handler.c:1032)
-12/22 21:53:18.092: [sbi] INFO: Setup NF EndPoint(addr) [172.19.0.2:7777] (../lib/sbi/nnrf-handler.c:1113)
-12/22 21:53:18.092: [sbi] INFO: [18b39d84-fe52-41f1-bb75-5957eb3a7028] Subscription created until 2026-12-23T21:53:18.048116+00:00 [duration:86400000000,validity:86400.000000,patch:43200.000000] (../lib/sbi/nnrf-handler.c:1032)
-12/22 21:53:18.092: [sbi] INFO: Setup NF EndPoint(addr) [172.19.0.2:7777] (../lib/sbi/nnrf-handler.c:1113)
-12/22 21:53:18.092: [sbi] INFO: [18b51f38-fe52-41f1-bb75-5957eb3a7028] Subscription created until 2026-12-23T21:53:18.049320+00:00 [duration:86400000000,validity:86400.000000,patch:43200.000000] (../lib/sbi/nnrf-handler.c:1032)
-12/22 21:53:18.092: [sbi] INFO: Setup NF EndPoint(addr) [172.19.0.2:7777] (../lib/sbi/nnrf-handler.c:1113)
-12/22 21:53:18.134: [sbi] INFO: [18b5a052-fe52-41f1-bb75-5957eb3a7028] Subscription created until 2026-12-23T21:53:18.052744+00:00 [duration:86400000000,validity:86400.000000,patch:43200.000000] (../lib/sbi/nnrf-handler.c:1032)
-12/22 21:53:18.136: [sbi] INFO: Setup NF EndPoint(addr) [172.19.0.2:7777] (../lib/sbi/nnrf-handler.c:1113)
-12/22 21:53:18.136: [sbi] INFO: [18b7a730-fe52-41f1-bb75-5957eb3a7028] Subscription created until 2026-12-23T21:53:18.065961+00:00 [duration:86400000000,validity:86400.000000,patch:43200.000000] (../lib/sbi/nnrf-handler.c:1032)
-12/22 21:53:18.153: [sbi] INFO: [166661b0-fe52-41f1-a4f7-c3f022cf636b] (NRF-profile-get) NF registered (../lib/sbi/nf-sm.c:104)
-12/22 21:53:18.165: [sbi] INFO: [UDM] NFInstance associated [166661b0-fe52-41f1-a4f7-c3f022cf636b] (../lib/sbi/context.c:2498)
-12/22 21:53:18.166: [sbi] INFO: Setup NF EndPoint(addr) [172.19.0.7:80] (../lib/sbi/context.c:2503)
-12/22 21:53:18.166: [sbi] INFO: [nudm-ueau] NFService associated [16691e64-fe52-41f1-a4f7-c3f022cf636b] (../lib/sbi/context.c:2138)
-12/22 21:53:18.166: [sbi] INFO: Setup NF EndPoint(addr) [172.19.0.7:7777] (../lib/sbi/context.c:2141)
-12/22 21:53:18.176: [sbi] INFO: [nudm-uecm] NFService associated [166921fc-fe52-41f1-a4f7-c3f022cf636b] (../lib/sbi/context.c:2138)
-12/22 21:53:18.176: [sbi] INFO: Setup NF EndPoint(addr) [172.19.0.7:7777] (../lib/sbi/context.c:2141)
-12/22 21:53:18.176: [sbi] INFO: [nudm-sdm] NFService associated [1669242c-fe52-41f1-a4f7-c3f022cf636b] (../lib/sbi/context.c:2138)
-12/22 21:53:18.176: [sbi] INFO: Setup NF EndPoint(addr) [172.19.0.7:7777] (../lib/sbi/context.c:2141)
-12/22 21:53:30.518: [sbi] INFO: [201d3e2c-fe52-41f1-b256-ff081ed20d3a] (NRF-notify) NF registered (../lib/sbi/nnrf-handler.c:1310)
-12/22 21:53:30.518: [sbi] INFO: [201d3e2c-fe52-41f1-b256-ff081ed20d3a] (NRF-notify) NF Profile updated [type:PCF] (../lib/sbi/nnrf-handler.c:1348)
-12/22 21:53:30.518: [sbi] INFO: [PCF] NFInstance associated [201d3e2c-fe52-41f1-b256-ff081ed20d3a] (../lib/sbi/context.c:2498)
-12/22 21:53:30.518: [sbi] INFO: Setup NF EndPoint(addr) [172.19.0.11:80] (../lib/sbi/context.c:2503)
-12/22 21:53:30.518: [sbi] INFO: [npcf-smpolicycontrol] NFService associated [2021f034-fe52-41f1-b256-ff081ed20d3a] (../lib/sbi/context.c:2138)
-12/22 21:53:30.518: [sbi] INFO: Setup NF EndPoint(addr) [172.19.0.11:7777] (../lib/sbi/context.c:2141)
-12/22 21:53:32.171: [sbi] INFO: [211ca8bc-fe52-41f1-91f8-316029a9b4a8] (NRF-notify) NF registered (../lib/sbi/nnrf-handler.c:1310)
-12/22 21:53:32.171: [sbi] INFO: [211ca8bc-fe52-41f1-91f8-316029a9b4a8] (NRF-notify) NF Profile updated [type:AMF] (../lib/sbi/nnrf-handler.c:1348)
-12/22 21:53:32.171: [sbi] INFO: [AMF] NFInstance associated [211ca8bc-fe52-41f1-91f8-316029a9b4a8] (../lib/sbi/context.c:2498)
-12/22 21:53:32.171: [sbi] INFO: Setup NF EndPoint(addr) [172.19.0.13:80] (../lib/sbi/context.c:2503)
-12/22 21:53:32.171: [sbi] INFO: [namf-comm] NFService associated [211d7f9e-fe52-41f1-91f8-316029a9b4a8] (../lib/sbi/context.c:2138)
-12/22 21:53:32.171: [sbi] INFO: Setup NF EndPoint(addr) [172.19.0.13:7777] (../lib/sbi/context.c:2141)
+12/23 04:38:45.328: [sbi] INFO: [bcd90fec-fe8a-41f1-ab6e-4ff87e7216f3] NF registered [Heartbeat:10s] (../lib/sbi/nf-sm.c:368)
+12/23 04:38:45.330: [sbi] INFO: Setup NF EndPoint(addr) [172.19.0.2:7777] (../lib/sbi/nnrf-handler.c:1113)
+12/23 04:38:45.330: [sbi] INFO: [bce56dfa-fe8a-41f1-92e3-01f330a3063f] Subscription created until 2026-12-24T04:38:45.329109+00:00 [duration:86400000000,validity:86400.000000,patch:43200.000000] (../lib/sbi/nnrf-handler.c:1032)
+12/23 04:38:45.330: [sbi] INFO: Setup NF EndPoint(addr) [172.19.0.2:7777] (../lib/sbi/nnrf-handler.c:1113)
+12/23 04:38:45.330: [sbi] INFO: [bce572a0-fe8a-41f1-92e3-01f330a3063f] Subscription created until 2026-12-24T04:38:45.329197+00:00 [duration:86400000000,validity:86400.000000,patch:43200.000000] (../lib/sbi/nnrf-handler.c:1032)
+12/23 04:38:45.330: [sbi] INFO: Setup NF EndPoint(addr) [172.19.0.2:7777] (../lib/sbi/nnrf-handler.c:1113)
+12/23 04:38:45.330: [sbi] INFO: [bce57624-fe8a-41f1-92e3-01f330a3063f] Subscription created until 2026-12-24T04:38:45.329285+00:00 [duration:86400000000,validity:86400.000000,patch:43200.000000] (../lib/sbi/nnrf-handler.c:1032)
+12/23 04:38:45.330: [sbi] INFO: Setup NF EndPoint(addr) [172.19.0.2:7777] (../lib/sbi/nnrf-handler.c:1113)
+12/23 04:38:45.330: [sbi] INFO: [bce57b38-fe8a-41f1-92e3-01f330a3063f] Subscription created until 2026-12-24T04:38:45.329416+00:00 [duration:86400000000,validity:86400.000000,patch:43200.000000] (../lib/sbi/nnrf-handler.c:1032)
+12/23 04:38:45.330: [sbi] INFO: Setup NF EndPoint(addr) [172.19.0.2:7777] (../lib/sbi/nnrf-handler.c:1113)
+12/23 04:38:45.330: [sbi] INFO: [bce57fde-fe8a-41f1-92e3-01f330a3063f] Subscription created until 2026-12-24T04:38:45.329533+00:00 [duration:86400000000,validity:86400.000000,patch:43200.000000] (../lib/sbi/nnrf-handler.c:1032)
+12/23 04:38:45.335: [sbi] INFO: [bca6cc58-fe8a-41f1-b9f8-11446f2e11b9] (NRF-profile-get) NF registered (../lib/sbi/nf-sm.c:104)
+12/23 04:38:45.335: [sbi] INFO: [UDM] NFInstance associated [bca6cc58-fe8a-41f1-b9f8-11446f2e11b9] (../lib/sbi/context.c:2498)
+12/23 04:38:45.335: [sbi] INFO: Setup NF EndPoint(addr) [172.19.0.8:80] (../lib/sbi/context.c:2503)
+12/23 04:38:45.335: [sbi] INFO: [nudm-ueau] NFService associated [bca6de3c-fe8a-41f1-b9f8-11446f2e11b9] (../lib/sbi/context.c:2138)
+12/23 04:38:45.335: [sbi] INFO: Setup NF EndPoint(addr) [172.19.0.8:7777] (../lib/sbi/context.c:2141)
+12/23 04:38:45.335: [sbi] INFO: [nudm-uecm] NFService associated [bca6e026-fe8a-41f1-b9f8-11446f2e11b9] (../lib/sbi/context.c:2138)
+12/23 04:38:45.335: [sbi] INFO: Setup NF EndPoint(addr) [172.19.0.8:7777] (../lib/sbi/context.c:2141)
+12/23 04:38:45.335: [sbi] INFO: [nudm-sdm] NFService associated [bca6e06c-fe8a-41f1-b9f8-11446f2e11b9] (../lib/sbi/context.c:2138)
+12/23 04:38:45.335: [sbi] INFO: Setup NF EndPoint(addr) [172.19.0.8:7777] (../lib/sbi/context.c:2141)
+12/23 04:38:46.846: [sbi] INFO: [bdcb3614-fe8a-41f1-91cb-4b2564fd332c] (NRF-notify) NF registered (../lib/sbi/nnrf-handler.c:1310)
+12/23 04:38:46.846: [sbi] INFO: [bdcb3614-fe8a-41f1-91cb-4b2564fd332c] (NRF-notify) NF Profile updated [type:PCF] (../lib/sbi/nnrf-handler.c:1348)
+12/23 04:38:46.846: [sbi] INFO: [PCF] NFInstance associated [bdcb3614-fe8a-41f1-91cb-4b2564fd332c] (../lib/sbi/context.c:2498)
+12/23 04:38:46.846: [sbi] INFO: Setup NF EndPoint(addr) [172.19.0.11:80] (../lib/sbi/context.c:2503)
+12/23 04:38:46.846: [sbi] INFO: [npcf-smpolicycontrol] NFService associated [bdcbeaaa-fe8a-41f1-91cb-4b2564fd332c] (../lib/sbi/context.c:2138)
+12/23 04:38:46.846: [sbi] INFO: Setup NF EndPoint(addr) [172.19.0.11:7777] (../lib/sbi/context.c:2141)
+12/23 04:38:47.136: [sbi] INFO: [bdf7d8c2-fe8a-41f1-981d-75355c7e83f4] (NRF-notify) NF registered (../lib/sbi/nnrf-handler.c:1310)
+12/23 04:38:47.136: [sbi] INFO: [bdf7d8c2-fe8a-41f1-981d-75355c7e83f4] (NRF-notify) NF Profile updated [type:AMF] (../lib/sbi/nnrf-handler.c:1348)
+12/23 04:38:47.136: [sbi] INFO: [AMF] NFInstance associated [bdf7d8c2-fe8a-41f1-981d-75355c7e83f4] (../lib/sbi/context.c:2498)
+12/23 04:38:47.136: [sbi] INFO: Setup NF EndPoint(addr) [172.19.0.13:80] (../lib/sbi/context.c:2503)
+12/23 04:38:47.136: [sbi] INFO: [namf-comm] NFService associated [bdf83600-fe8a-41f1-981d-75355c7e83f4] (../lib/sbi/context.c:2138)
+12/23 04:38:47.136: [sbi] INFO: Setup NF EndPoint(addr) [172.19.0.13:7777] (../lib/sbi/context.c:2141)

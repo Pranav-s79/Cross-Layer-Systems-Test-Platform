@@ -1,18 +1,18 @@
-N2_BIND_IP: 172.20.0.14
-N3_BIND_IP: 172.20.0.14
-N3_ADVERTISE_IP: 172.20.0.14
-RADIO_BIND_IP: 172.20.0.14
-AMF_IP: 172.20.0.13
+N2_BIND_IP: 172.19.0.14
+N3_BIND_IP: 172.19.0.14
+N3_ADVERTISE_IP: 172.19.0.14
+RADIO_BIND_IP: 172.19.0.14
+AMF_IP: 172.19.0.13
 Launching gnb: nr-gnb -c gnb.yaml
 UERANSIM v3.3.0
-[2026-12-22 21:53:32.691] [sctp] [info] Trying to establish SCTP connection... (172.20.0.13:38412)
-[2026-12-22 21:53:32.696] [sctp] [info] SCTP connection established (172.20.0.13:38412)
-[2026-12-22 21:53:32.696] [sctp] [debug] SCTP association setup ascId[15]
-[2026-12-22 21:53:32.696] [ngap] [debug] Sending NG Setup Request
-[2026-12-22 21:53:32.721] [ngap] [debug] NG Setup Response received
-[2026-12-22 21:53:32.721] [ngap] [info] NG Setup procedure is successful
-[2026-12-22 21:53:42.125] [rrc] [debug] UE[1] new signal detected
-[2026-12-22 21:53:42.128] [rrc] [info] RRC Setup for UE[1]
-[2026-12-22 21:53:42.155] [ngap] [debug] Initial NAS message received from UE[1]
-[2026-12-22 21:53:42.204] [ngap] [debug] UE Context Release Command received
-[2026-12-22 21:53:42.204] [rrc] [info] Releasing RRC connection for UE[1]
+[2026-12-23 04:39:21.257] [sctp] [info] Trying to establish SCTP connection... (172.19.0.13:38412)
+[2026-12-23 04:39:21.259] [sctp] [info] SCTP connection established (172.19.0.13:38412)
+[2026-12-23 04:39:21.260] [sctp] [debug] SCTP association setup ascId[45]
+[2026-12-23 04:39:21.260] [ngap] [debug] Sending NG Setup Request
+[2026-12-23 04:39:21.273] [ngap] [debug] NG Setup Response received
+[2026-12-23 04:39:21.273] [ngap] [info] NG Setup procedure is successful
+[2026-12-23 04:39:22.910] [rrc] [debug] UE[1] new signal detected
+[2026-12-23 04:39:22.919] [rrc] [info] RRC Setup for UE[1]
+[2026-12-23 04:39:22.929] [ngap] [debug] Initial NAS message received from UE[1]
+[2026-12-23 04:39:22.947] [ngap] [debug] UE Context Release Command received
+[2026-12-23 04:39:22.947] [rrc] [info] Releasing RRC connection for UE[1]

@@ -1,0 +1,15 @@
+{"event": "start", "service": "nrf", "time_ns": 1798000923193707337}
+{"event": "start", "service": "mongo", "time_ns": 1798000923293146082}
+{"event": "start", "service": "scp", "time_ns": 1798000923449452702}
+{"event": "start", "service": "udm", "time_ns": 1798000923871993743}
+{"event": "start", "service": "upf", "time_ns": 1798000923939539711}
+{"event": "start", "service": "nssf", "time_ns": 1798000923948389457}
+{"event": "start", "service": "ausf", "time_ns": 1798000924010659735}
+{"event": "start", "service": "bsf", "time_ns": 1798000924049830250}
+{"event": "start", "service": "smf", "time_ns": 1798000924246348586}
+{"event": "health_status", "service": "mongo", "status": "healthy", "time_ns": 1798000925112581858}
+{"event": "start", "service": "udr", "time_ns": 1798000925404084174}
+{"event": "start", "service": "pcf", "time_ns": 1798000925430723062}
+{"event": "start", "service": "amf", "time_ns": 1798000925689051395}
+{"event": "start", "service": "gnb", "time_ns": 1798000925967163688}
+{"event": "start", "service": "ue", "time_ns": 1798000927505685931}

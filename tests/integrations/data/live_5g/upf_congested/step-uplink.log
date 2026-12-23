@@ -1,0 +1,12 @@
+2026-12-23T04:42:16.482120882Z Connecting to host 10.45.0.1, port 5201
+2026-12-23T04:42:16.482120882Z [  5] local 10.45.0.2 port 56956 connected to 10.45.0.1 port 5201
+2026-12-23T04:42:16.482120882Z [ ID] Interval           Transfer     Bitrate         Retr  Cwnd
+2026-12-23T04:42:16.482120882Z [  5]   0.00-1.00   sec  18.9 MBytes   158 Mbits/sec   11    125 KBytes       
+2026-12-23T04:42:16.482120882Z [  5]   1.00-2.00   sec  22.1 MBytes   186 Mbits/sec    1    155 KBytes       
+2026-12-23T04:42:16.482120882Z [  5]   2.00-3.00   sec  22.2 MBytes   187 Mbits/sec   15    170 KBytes       
+2026-12-23T04:42:16.482120882Z - - - - - - - - - - - - - - - - - - - - - - - - -
+2026-12-23T04:42:16.482120882Z [ ID] Interval           Transfer     Bitrate         Retr
+2026-12-23T04:42:16.482120882Z [  5]   0.00-3.00   sec  63.2 MBytes   177 Mbits/sec   27             sender
+2026-12-23T04:42:16.482120882Z [  5]   0.00-3.04   sec  62.2 MBytes   172 Mbits/sec                  receiver
+2026-12-23T04:42:16.482120882Z 
+2026-12-23T04:42:16.482120882Z iperf Done.

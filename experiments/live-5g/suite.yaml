@@ -3,35 +3,47 @@ schema_version: 1
 name: live-5g
 description: >
   A live 5G network: the clean run must pass and every injected fault must be
-  caught. Each experiment starts its own 14 containers and removes them.
+  caught. Each experiment starts its own 14 containers and removes them (docs/live-5g.md).
 experiments:
   - id: baseline
     path: baseline.yaml
   - id: smf_outage
     path: smf_outage.yaml
     expect: fail
+    expect_contracts: [live5g.session_allocated]
     depends_on: [baseline]
   - id: wrong_key
     path: wrong_key.yaml
     expect: fail
+    expect_contracts: [live5g.subscriber_authenticated]
     depends_on: [baseline]
   - id: slow_udm
     path: slow_udm.yaml
     expect: fail
+    expect_contracts: [live5g.registration_accepted]
     depends_on: [baseline]
   - id: radio_loss
     path: radio_loss.yaml
     expect: fail
+    expect_contracts: [live5g.no_packet_loss]
     depends_on: [baseline]
   - id: slow_radio
     path: slow_radio.yaml
     expect: fail
+    expect_contracts: [live5g.round_trip_time]
     depends_on: [baseline]
   - id: upf_congested
     path: upf_congested.yaml
     expect: fail
+    expect_contracts: [live5g.throughput]
+    depends_on: [baseline]
+  - id: upf_starved
+    path: upf_starved.yaml
+    expect: fail
+    expect_contracts: [live5g.throughput]
     depends_on: [baseline]
   - id: upf_crash
     path: upf_crash.yaml
     expect: fail
+    expect_contracts: [compose.no_container_crash]
     depends_on: [baseline]

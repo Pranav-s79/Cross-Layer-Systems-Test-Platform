@@ -1,15 +1,15 @@
-{"event": "start", "service": "nrf", "time_ns": 1797976287161234616}
-{"event": "start", "service": "mongo", "time_ns": 1797976288254354810}
-{"event": "start", "service": "scp", "time_ns": 1797976288718634216}
-{"event": "start", "service": "nssf", "time_ns": 1797976290041487145}
-{"event": "start", "service": "udm", "time_ns": 1797976290203390211}
-{"event": "start", "service": "upf", "time_ns": 1797976290335149999}
-{"event": "start", "service": "bsf", "time_ns": 1797976290341460827}
-{"event": "start", "service": "ausf", "time_ns": 1797976290539154255}
-{"event": "start", "service": "smf", "time_ns": 1797976291652985795}
-{"event": "health_status", "service": "mongo", "status": "healthy", "time_ns": 1797976300774639468}
-{"event": "start", "service": "udr", "time_ns": 1797976300116441446}
-{"event": "start", "service": "pcf", "time_ns": 1797976300260838277}
-{"event": "start", "service": "amf", "time_ns": 1797976301357878745}
-{"event": "start", "service": "gnb", "time_ns": 1797976302559074196}
-{"event": "start", "service": "ue", "time_ns": 1797976309624958652}
+{"event": "start", "service": "nrf", "time_ns": 1798000696425733581}
+{"event": "start", "service": "mongo", "time_ns": 1798000696478392822}
+{"event": "start", "service": "scp", "time_ns": 1798000696742135048}
+{"event": "start", "service": "upf", "time_ns": 1798000697222923900}
+{"event": "start", "service": "nssf", "time_ns": 1798000697237919798}
+{"event": "start", "service": "udm", "time_ns": 1798000697371600503}
+{"event": "start", "service": "bsf", "time_ns": 1798000697382874147}
+{"event": "start", "service": "ausf", "time_ns": 1798000697404714683}
+{"event": "start", "service": "smf", "time_ns": 1798000697571037407}
+{"event": "health_status", "service": "mongo", "status": "healthy", "time_ns": 1798000698446585433}
+{"event": "start", "service": "pcf", "time_ns": 1798000699254600915}
+{"event": "start", "service": "udr", "time_ns": 1798000699311684186}
+{"event": "start", "service": "amf", "time_ns": 1798000699551943177}
+{"event": "start", "service": "gnb", "time_ns": 1798000699808984757}
+{"event": "start", "service": "ue", "time_ns": 1798000701377392319}

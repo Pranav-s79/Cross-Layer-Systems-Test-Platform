@@ -5,14 +5,14 @@ RADIO_BIND_IP: 172.19.0.14
 AMF_IP: 172.19.0.13
 Launching gnb: nr-gnb -c gnb.yaml
 UERANSIM v3.3.0
-[2026-12-22 21:51:42.785] [sctp] [info] Trying to establish SCTP connection... (172.19.0.13:38412)
-[2026-12-22 21:51:42.793] [sctp] [info] SCTP connection established (172.19.0.13:38412)
-[2026-12-22 21:51:42.795] [sctp] [debug] SCTP association setup ascId[13]
-[2026-12-22 21:51:42.795] [ngap] [debug] Sending NG Setup Request
-[2026-12-22 21:51:42.835] [ngap] [debug] NG Setup Response received
-[2026-12-22 21:51:42.835] [ngap] [info] NG Setup procedure is successful
-[2026-12-22 21:51:49.758] [rrc] [debug] UE[1] new signal detected
-[2026-12-22 21:51:49.779] [rrc] [info] RRC Setup for UE[1]
-[2026-12-22 21:51:49.788] [ngap] [debug] Initial NAS message received from UE[1]
-[2026-12-22 21:51:49.947] [ngap] [debug] Initial Context Setup Request received
-[2026-12-22 21:51:50.308] [ngap] [info] PDU session resource(s) setup for UE[1] count[1]
+[2026-12-23 04:38:19.860] [sctp] [info] Trying to establish SCTP connection... (172.19.0.13:38412)
+[2026-12-23 04:38:19.862] [sctp] [info] SCTP connection established (172.19.0.13:38412)
+[2026-12-23 04:38:19.863] [sctp] [debug] SCTP association setup ascId[41]
+[2026-12-23 04:38:19.863] [ngap] [debug] Sending NG Setup Request
+[2026-12-23 04:38:19.878] [ngap] [debug] NG Setup Response received
+[2026-12-23 04:38:19.878] [ngap] [info] NG Setup procedure is successful
+[2026-12-23 04:38:21.399] [rrc] [debug] UE[1] new signal detected
+[2026-12-23 04:38:21.406] [rrc] [info] RRC Setup for UE[1]
+[2026-12-23 04:38:21.408] [ngap] [debug] Initial NAS message received from UE[1]
+[2026-12-23 04:38:21.457] [ngap] [debug] Initial Context Setup Request received
+[2026-12-23 04:38:21.698] [ngap] [info] PDU session resource(s) setup for UE[1] count[1]
