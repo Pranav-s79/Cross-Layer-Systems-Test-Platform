@@ -315,7 +315,7 @@ def test_clean_pipeline_passes_through_every_trace_source(tmp_path: Path, trace:
     assert result.verdict is Verdict.PASS
     skipped = {r.contract.id for r in result.results if r.verdict is Verdict.SKIPPED}
     untimed = {"rv32i.lockstep_operands", "rv32i.cpi_budget"} | HAZARD_CONTRACTS
-    assert skipped == {"rv32i.bus_protocol"} | (untimed if trace == "commit-log" else set())
+    assert skipped == {"rv32i.bus_protocol", "rv32i.documented_cycles"} | (untimed if trace == "commit-log" else set())
 
 
 @pytest.mark.skipif(not HAS_ICARUS, reason="Icarus Verilog is not installed")

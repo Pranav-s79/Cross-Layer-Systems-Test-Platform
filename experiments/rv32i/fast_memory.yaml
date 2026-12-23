@@ -1,0 +1,15 @@
+# yaml-language-server: $schema=../../schemas/experiment.schema.json
+schema_version: 1
+name: rv32i-fast-memory
+description: >
+  The corner-case program with memory on PicoRV32's look-ahead port, which
+  answers in the first cycle of a request. Every instruction must take exactly
+  the cycles that PicoRV32 documents for it. All contracts that apply must pass.
+adapter: rv32i
+seed: 1
+timeout_s: 120
+parameters:
+  core: picorv32
+  program: corners
+  lookahead_memory: true
+  max_cycles: 60000

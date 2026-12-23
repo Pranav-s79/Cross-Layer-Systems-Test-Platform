@@ -10,12 +10,15 @@
 //   +words=N           number of words in the image (default: fill memory)
 //   +max_cycles=N      cycle limit (default 100000)
 //   +wait_states=N     extra cycles before memory answers (default 0)
+//   +lookahead         memory on the core's look-ahead port: it answers in the
+//                      first cycle of a request, the memory that PicoRV32's
+//                      documented cycles per instruction assume
 //   +vcd=FILE          write a waveform of the testbench and core top level
 //   +commit_log        print Spike-style commit lines instead of RET lines
 //   +no_retire_lines   print no retirement lines (the waveform is the trace)
 //
 // Output lines (parsed by crosslayer/integrations/rv32i/adapter.py):
-//   BOOT    max_cycles=.. wait_states=..
+//   BOOT    max_cycles=.. wait_states=.. bus_checks=.. lookahead=..
 //   RET     cyc=.. ord=.. pc=.. insn=.. rs1=.. rs1v=.. rs2=.. rs2v=.. rd=.. rdv=..
 //           npc=.. maddr=.. wmask=.. wdata=.. trap=..
 //   or, with +commit_log, the Spike --log-commits format:
@@ -45,7 +48,7 @@ module tb;
 	reg [1023:0] hex_file;
 	reg [1023:0] vcd_file;
 	integer max_cycles, wait_states, wait_count, cycle, retired, words, i, shift;
-	reg halting, commit_log, retire_lines;
+	reg halting, commit_log, retire_lines, lookahead;
 	reg [3:0] lanes;
 	reg [31:0] data;
 
@@ -54,6 +57,9 @@ module tb;
 	wire [31:0] mem_addr, mem_wdata;
 	wire [ 3:0] mem_wstrb;
 	reg  [31:0] mem_rdata;
+	wire        mem_la_read, mem_la_write;
+	wire [31:0] mem_la_addr, mem_la_wdata;
+	wire [ 3:0] mem_la_wstrb;
 	wire        trap;
 
 	wire        rvfi_valid, rvfi_trap;
@@ -72,6 +78,8 @@ module tb;
 		.clk(clk), .resetn(resetn), .trap(trap),
 		.mem_valid(mem_valid), .mem_instr(mem_instr), .mem_ready(mem_ready),
 		.mem_addr(mem_addr), .mem_wdata(mem_wdata), .mem_wstrb(mem_wstrb), .mem_rdata(mem_rdata),
+		.mem_la_read(mem_la_read), .mem_la_write(mem_la_write), .mem_la_addr(mem_la_addr),
+		.mem_la_wdata(mem_la_wdata), .mem_la_wstrb(mem_la_wstrb),
 		.pcpi_wr(1'b0), .pcpi_rd(32'b0), .pcpi_wait(1'b0), .pcpi_ready(1'b0),
 		.irq(32'b0),
 		.rvfi_valid(rvfi_valid), .rvfi_order(rvfi_order), .rvfi_insn(rvfi_insn),
@@ -90,6 +98,7 @@ module tb;
 		if (!$value$plusargs("max_cycles=%d", max_cycles)) max_cycles = 100000;
 		if (!$value$plusargs("wait_states=%d", wait_states)) wait_states = 0;
 		if (!$value$plusargs("words=%d", words)) words = MEM_WORDS;
+		lookahead = $test$plusargs("lookahead");
 		commit_log = $test$plusargs("commit_log");
 		retire_lines = !$test$plusargs("no_retire_lines");
 		if ($value$plusargs("vcd=%s", vcd_file)) begin
@@ -98,7 +107,7 @@ module tb;
 			$dumpvars(1, tb.uut);
 		end
 		$readmemh(hex_file, memory, 0, words - 1);
-		$display("BOOT max_cycles=%0d wait_states=%0d bus_checks=1", max_cycles, wait_states);
+		$display("BOOT max_cycles=%0d wait_states=%0d bus_checks=1 lookahead=%0d", max_cycles, wait_states, lookahead);
 		cycle = 0;
 		retired = 0;
 		wait_count = 0;
@@ -107,27 +116,40 @@ module tb;
 		resetn <= 1;
 	end
 
-	// Memory: answers after wait_states extra cycles; OUT_ADDR is an output port.
+	// One transfer; OUT_ADDR is an output port.
+	task access(input [31:0] addr, input [31:0] wdata, input [3:0] wstrb);
+		begin
+			mem_rdata <= 0;
+			if (addr == OUT_ADDR) begin
+				if (wstrb) $display("OUT cyc=%0d data=%08x", cycle, wdata);
+			end else if (addr < 4 * MEM_WORDS) begin
+				mem_rdata <= memory[addr >> 2];
+				if (wstrb[0]) memory[addr >> 2][ 7: 0] <= wdata[ 7: 0];
+				if (wstrb[1]) memory[addr >> 2][15: 8] <= wdata[15: 8];
+				if (wstrb[2]) memory[addr >> 2][23:16] <= wdata[23:16];
+				if (wstrb[3]) memory[addr >> 2][31:24] <= wdata[31:24];
+			end else begin
+				$display("BUSERR cyc=%0d addr=%08x", cycle, addr);
+			end
+		end
+	endtask
+
+	// Memory: answers after wait_states extra cycles, or at once on the look-ahead
+	// port. Read data is there only in the cycle that answers: the core has to
+	// latch it (LATCHED_MEM_RDATA is 0).
 	always @(posedge clk) begin
 		mem_ready <= 0;
-		if (resetn && mem_valid && !mem_ready) begin
+		mem_rdata <= 32'bx;
+		if (lookahead) begin
+			mem_ready <= mem_la_read || mem_la_write;
+			if (mem_la_read || mem_la_write) access(mem_la_addr, mem_la_wdata, mem_la_write ? mem_la_wstrb : 4'b0);
+		end else if (resetn && mem_valid && !mem_ready) begin
 			if (wait_count < wait_states) begin
 				wait_count <= wait_count + 1;
 			end else begin
 				wait_count <= 0;
 				mem_ready <= 1;
-				mem_rdata <= 0;
-				if (mem_addr == OUT_ADDR) begin
-					if (mem_wstrb) $display("OUT cyc=%0d data=%08x", cycle, mem_wdata);
-				end else if (mem_addr < 4 * MEM_WORDS) begin
-					mem_rdata <= memory[mem_addr >> 2];
-					if (mem_wstrb[0]) memory[mem_addr >> 2][ 7: 0] <= mem_wdata[ 7: 0];
-					if (mem_wstrb[1]) memory[mem_addr >> 2][15: 8] <= mem_wdata[15: 8];
-					if (mem_wstrb[2]) memory[mem_addr >> 2][23:16] <= mem_wdata[23:16];
-					if (mem_wstrb[3]) memory[mem_addr >> 2][31:24] <= mem_wdata[31:24];
-				end else begin
-					$display("BUSERR cyc=%0d addr=%08x", cycle, mem_addr);
-				end
+				access(mem_addr, mem_wdata, mem_wstrb);
 			end
 		end
 	end

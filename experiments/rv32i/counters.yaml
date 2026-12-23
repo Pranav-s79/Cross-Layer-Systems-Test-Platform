@@ -1,0 +1,15 @@
+# yaml-language-server: $schema=../../schemas/experiment.schema.json
+schema_version: 1
+name: rv32i-counters
+description: >
+  RDCYCLE, RDTIME and RDINSTRET, low and high words, between ordinary
+  instructions: PicoRV32 has them, so none may trap or disturb its neighbours.
+  Their values are not checked. The program first reads every register, which
+  reset must have left alone. All contracts that apply must pass.
+adapter: rv32i
+seed: 1
+timeout_s: 60
+parameters:
+  core: picorv32
+  program: counters
+  max_cycles: 5000

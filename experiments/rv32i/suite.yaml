@@ -150,3 +150,9 @@ experiments:
   - id: fence
     path: fence.yaml
     depends_on: [baseline]
+  - id: fast_memory
+    path: fast_memory.yaml
+    depends_on: [baseline]
+  - id: counters
+    path: counters.yaml
+    depends_on: [baseline]

@@ -62,7 +62,7 @@ def lanes(wmask: int) -> int:
 class Decoded:
     mnemonic: str
     kind: str
-    """alu, upper, load, store, branch, jal, jalr, fence, system, or illegal."""
+    """alu, upper, load, store, branch, jal, jalr, fence, counter, system, or illegal."""
     rd: int
     rs1: int
     rs2: int
@@ -78,6 +78,9 @@ _LOADS = {0: "lb", 1: "lh", 2: "lw", 4: "lbu", 5: "lhu"}
 _STORES = {0: "sb", 1: "sh", 2: "sw"}
 _BRANCHES = {0: "beq", 1: "bne", 4: "blt", 5: "bge", 6: "bltu", 7: "bgeu"}
 _SHIFTS_I = ("slli", "srli", "srai")
+SHIFTS = ("sll", "srl", "sra", *_SHIFTS_I)
+COUNTERS = {0xC00: "rdcycle", 0xC01: "rdtime", 0xC02: "rdinstret", 0xC80: "rdcycleh", 0xC81: "rdtimeh", 0xC82: "rdinstreth"}
+"""Zicntr reads, known only when they discard the value (into x0): no RV32I model can say what it is."""
 MNEMONICS = (
     *_R.values(), *_I.values(), *_SHIFTS_I, *_LOADS.values(), *_STORES.values(), *_BRANCHES.values(),
     "lui", "auipc", "jal", "jalr", "ecall", "ebreak", "fence",
@@ -130,6 +133,8 @@ def decode(insn: int) -> Decoded:
         return Decoded("ebreak", "system", 0, 0, 0, 0, False, False)
     if insn == 0x0000_0073:
         return Decoded("ecall", "system", 0, 0, 0, 0, False, False)
+    if insn & 0xFFFFF == 0x02073 and insn >> 20 in COUNTERS:  # csrrs x0, <counter>, x0
+        return Decoded(COUNTERS[insn >> 20], "counter", 0, 0, 0, 0, False, False)
     return illegal
 
 
@@ -333,7 +338,7 @@ class Model:
                 mem_wmask = ((1 << size) - 1) << (shift // 8)
                 mem_wdata = ((b & ((1 << (8 * size)) - 1)) << shift) & lanes(mem_wmask)
                 self._write_word(mem_addr, mem_wdata, mem_wmask)
-        elif d.kind == "fence":
+        elif d.kind in ("fence", "counter"):
             pass
         elif d.kind == "system":
             trap = d.mnemonic
@@ -450,7 +455,7 @@ def local_effects(insn: int, pc: int, a: int, b: int) -> Effects | None:
         value = (d.imm if d.mnemonic == "lui" else pc + d.imm) & MASK32
     elif d.kind in ("jal", "jalr"):
         value = (pc + 4) & MASK32
-    elif d.kind in ("branch", "fence"):
+    elif d.kind in ("branch", "fence", "counter"):
         value = 0
     elif d.kind in ("load", "store"):
         addr = (a + d.imm) & MASK32

@@ -25,8 +25,9 @@ EXPERIMENTS = Path(__file__).resolve().parents[2] / "experiments" / "rv32i"
 SELFTEST_SOURCE = (PACKAGE / "programs" / "selftest.s").read_text(encoding="utf-8")
 HAS_ICARUS = shutil.which("iverilog") is not None and shutil.which("vvp") is not None
 PICORV32_FAULTS = sorted(m.model_fault for m in load_profile("picorv32").mutants.values() if m.model_fault)
-HAZARD_CONTRACTS = {"rv32i.forwarded_operands", "rv32i.redirect_followed", "rv32i.exact_timing"}
-"""Pipeline-only contracts: SKIPPED on PicoRV32 and Quark, which are not pipelined."""
+HAZARD_CONTRACTS = {"rv32i.forwarded_operands", "rv32i.redirect_followed", "rv32i.exact_timing",
+                    "rv32i.documented_cycles"}
+"""SKIPPED on PicoRV32 and Quark: they are not pipelined, and only ``lookahead_memory`` checks documented cycles."""
 
 
 def _context(tmp_path: Path, *, parameters: dict[str, object] | None = None) -> RunContext:

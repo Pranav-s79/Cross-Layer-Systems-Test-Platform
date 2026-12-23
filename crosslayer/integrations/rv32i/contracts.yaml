@@ -173,6 +173,27 @@ contracts:
         where: e.attributes["rv.order"] > 0
       expect: e.attributes["rv.cpi"] == e.attributes["rv.exp_cpi"]
 
+  - id: rv32i.documented_cycles
+    title: Each instruction takes the cycles the core documents for it
+    owner: rtl-performance
+    source: core
+    destination: fetch
+    severity: major
+    description: >
+      For cores without a pipeline whose profile lists cycles per instruction,
+      with memory that answers at once (lookahead_memory). A lost cycle or a
+      repeated fetch breaks no functional contract; this catches it.
+      Instructions the documentation does not list (rv.exp_cpi 0) are not judged.
+    precondition:
+      event_type: cpu.boot
+      where: e.attributes["rv.documented_cycles"] == 1
+    rule:
+      kind: invariant
+      select:
+        event_type: cpu.retire
+        where: e.attributes["rv.order"] > 0 and e.attributes["rv.exp_cpi"] > 0
+      expect: e.attributes["rv.cpi"] == e.attributes["rv.exp_cpi"]
+
   - id: rv32i.lockstep_writeback
     title: Register writes are what the instruction computes from the operands it read
     owner: rtl-core

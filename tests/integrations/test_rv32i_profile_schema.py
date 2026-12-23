@@ -24,6 +24,8 @@ BASE = {
     "schema_version": 1, "name": "toy", "isa": "rv32i", "trace": "rvfi", "testbench": "tb.v", "sources": ["core.v"],
 }
 SIGNALS = {"clock": "tb.clk", "valid": "tb.v", "fields": {"pc": "tb.pc", "insn": "tb.insn"}}
+CYCLES = {"alu": 3, "upper": 3, "branch": 3, "branch_taken": 5, "jal": 3, "jalr": 6, "load": 5, "store": 5, "shift": 4,
+          "shift_units": [4, 1]}
 MUTANT = {"target_subsystem": "alu", "edits": [{"file": "core.v", "find": "a", "replace": "b"}]}
 
 # (name, overrides): each accepted by the loader and therefore by the schema.
@@ -39,6 +41,7 @@ ACCEPTED = [
                                                  "description": "d"}}}),
     ("includes, top, images", {"includes": ["inc.v"], "top": "tb", "memory_images": {"ROM.hex": 1024}}),
     ("pipeline", {"pipeline": {"stages": 5, "bypass_window": 2}}),
+    ("cycles", {"cycles": CYCLES}),
 ]
 # Rejected by the loader and expected to be rejected by the schema too.
 REJECTED = [
@@ -62,6 +65,9 @@ REJECTED = [
     ("image depth", {"memory_images": {"rom.hex": 0}}),
     ("pipeline without window", {"pipeline": {"stages": 5}}),
     ("pipeline extra key", {"pipeline": {"stages": 5, "bypass_window": 2, "width": 2}}),
+    ("cycles without shift units", {"cycles": {k: v for k, v in CYCLES.items() if k != "shift_units"}}),
+    ("zero cycles", {"cycles": {**CYCLES, "load": 0}}),
+    ("cycles extra key", {"cycles": {**CYCLES, "mul": 40}}),
     ("one-stage pipeline", {"pipeline": {"stages": 1, "bypass_window": 0}}),
 ]
 
@@ -108,6 +114,13 @@ def test_schema_accepts_what_the_loader_accepts(tmp_path, label, extra):
     doc = {**BASE, **copy.deepcopy(extra)}
     load_profile(str(_profile(tmp_path, doc)))
     assert _errors(doc) == []
+
+
+@pytest.mark.parametrize("extra", [{"cycles": {**CYCLES, "shift_units": [1, 4]}}, {"cycles": {**CYCLES, "shift_units": [4]}},
+                                   {"cycles": CYCLES, "pipeline": {"stages": 5, "bypass_window": 2}}])
+def test_the_loader_rejects_cycles_that_cannot_be(tmp_path, extra):
+    with pytest.raises(ConfigError, match="falling order|without a pipeline"):
+        load_profile(str(_profile(tmp_path, {**BASE, **extra})))
 
 
 @pytest.mark.parametrize("label, extra", REJECTED, ids=[r[0] for r in REJECTED])

@@ -53,7 +53,7 @@ from crosslayer.core.telemetry.events import NormalizedEvent, Severity
 from crosslayer.core.telemetry.store import order_events
 from crosslayer.integrations.rv32i import mutate, simcache
 from crosslayer.integrations.rv32i.asm import AsmError, Program, assemble
-from crosslayer.integrations.rv32i.cornerprog import TRAPS, fence_program, trap_program
+from crosslayer.integrations.rv32i.cornerprog import TRAPS, counters_program, fence_program, trap_program
 from crosslayer.integrations.rv32i.iss import (
     ACCESS_BYTES,
     BRANCH_MNEMONICS,
@@ -61,6 +61,7 @@ from crosslayer.integrations.rv32i.iss import (
     EBREAK,
     MNEMONICS,
     MODEL_FAULTS,
+    SHIFTS,
     Model,
     ModelRun,
     decode,
@@ -101,6 +102,7 @@ _DEFAULTS: dict[str, Any] = {
     "random_mix": "uniform",
     "nop_spacing": 0,
     "memory_latency": 0,
+    "lookahead_memory": False,
     "expected_halt": None,
 }
 MAX_MEMORY_LATENCY = 16
@@ -117,6 +119,7 @@ OBSERVE_ACCURACY = 0.8
 RANDOM_PROGRAM = "random"
 """``program: random`` generates a program from the experiment seed (``randprog.py``)."""
 FENCE_PROGRAM = "fence"
+COUNTER_PROGRAM = "counters"
 CORNER_PROGRAM = "corners"
 """``program: corners`` is a fixed program of corner cases (``cornerprog.py``)."""
 TRAP_PREFIX = "trap_"
@@ -330,7 +333,7 @@ class Rv32iAdapter(SystemAdapter):
         return [
             EventSpec("cpu.boot", ("tb",), ("rv.max_cycles", "rv.wait_states", "rv.trace", "rv.timed", "rv.has_operands",
                                             "rv.has_next_pc", "rv.pipelined", "rv.bypass_window",
-                                            "rv.exact_timing", "rv.memory_latency", "rv.checks_bus"),
+                                            "rv.exact_timing", "rv.documented_cycles", "rv.memory_latency", "rv.checks_bus"),
                       description="run start; what the trace records, and whether the core is pipelined"),
             EventSpec("cpu.retire", ("core",), retire, ("retire",),
                       description="one retired instruction (RVFI) with the reference model's values"),
@@ -358,9 +361,9 @@ class Rv32iAdapter(SystemAdapter):
         program = parameters.get("program", _DEFAULTS["program"])
         if not isinstance(program, str) or not program:
             raise ConfigError("must be a built-in program name or a path to a .s file", location="parameters.program")
-        builtin_ok = program in (RANDOM_PROGRAM, CORNER_PROGRAM, FENCE_PROGRAM) or _trap_kind(program) in TRAPS or (PROGRAMS_DIR / f"{program}.s").is_file()
+        builtin_ok = program in (RANDOM_PROGRAM, CORNER_PROGRAM, FENCE_PROGRAM, COUNTER_PROGRAM) or _trap_kind(program) in TRAPS or (PROGRAMS_DIR / f"{program}.s").is_file()
         if not program.endswith(".s") and not builtin_ok:
-            builtin = sorted([p.stem for p in PROGRAMS_DIR.glob("*.s")] + [RANDOM_PROGRAM, CORNER_PROGRAM, FENCE_PROGRAM, *(TRAP_PREFIX + k for k in TRAPS)])
+            builtin = sorted([p.stem for p in PROGRAMS_DIR.glob("*.s")] + [RANDOM_PROGRAM, CORNER_PROGRAM, FENCE_PROGRAM, COUNTER_PROGRAM, *(TRAP_PREFIX + k for k in TRAPS)])
             raise ConfigError(f"unknown program {program!r} (built-in: {builtin}, or give a .s path)",
                               location="parameters.program")
         for key in ("max_cycles", "random_instructions"):
@@ -371,6 +374,8 @@ class Rv32iAdapter(SystemAdapter):
         latency = parameters.get("memory_latency", 0)
         if isinstance(latency, bool) or not isinstance(latency, int) or not 0 <= latency <= MAX_MEMORY_LATENCY:
             raise ConfigError(f"must be an integer from 0 to {MAX_MEMORY_LATENCY}", location="parameters.memory_latency")
+        if latency and parameters.get("lookahead_memory"):
+            raise ConfigError("cannot be combined with memory_latency: it answers at once", location="parameters.lookahead_memory")
         spacing = parameters.get("nop_spacing", 0)
         if isinstance(spacing, bool) or not isinstance(spacing, int) or not 0 <= spacing <= MAX_NOP_SPACING:
             raise ConfigError(f"must be an integer from 0 to {MAX_NOP_SPACING}", location="parameters.nop_spacing")
@@ -378,8 +383,9 @@ class Rv32iAdapter(SystemAdapter):
 
         if parameters.get("random_mix", "uniform") not in MIXES:
             raise ConfigError(f"must be one of {list(MIXES)}", location="parameters.random_mix")
-        if not isinstance(parameters.get("waveform", False), bool):
-            raise ConfigError("must be true or false", location="parameters.waveform")
+        for key in ("waveform", "lookahead_memory"):
+            if not isinstance(parameters.get(key, False), bool):
+                raise ConfigError("must be true or false", location=f"parameters.{key}")
 
     def validate_faults(self, faults: Sequence[FaultRequest]) -> None:
         for fault in faults:
@@ -420,6 +426,8 @@ class Rv32iAdapter(SystemAdapter):
             source = corners()
         elif self._param(ctx, "program") == FENCE_PROGRAM:
             source = fence_program()
+        elif self._param(ctx, "program") == COUNTER_PROGRAM:
+            source = counters_program()
         elif _trap_kind(self._param(ctx, "program")) in TRAPS:
             source = trap_program(_trap_kind(self._param(ctx, "program")))
         else:
@@ -446,6 +454,8 @@ class Rv32iAdapter(SystemAdapter):
         for fault in ctx.faults:
             if fault.name == "mem_wait_states":
                 latency += int(fault.params.get("cycles", 3))
+        if latency and self._param(ctx, "lookahead_memory"):
+            raise AdapterError("lookahead_memory answers at once: it cannot be combined with memory_latency or mem_wait_states")
         return latency
 
     # -- lifecycle ----------------------------------------------------------------------
@@ -459,6 +469,9 @@ class Rv32iAdapter(SystemAdapter):
         shutil.copyfile(ctx.raw_dir / HEX_NAME, ctx.work_dir / HEX_NAME)
 
         profile = self._profile(ctx)
+        if self._param(ctx, "lookahead_memory") and profile.cycles is None:
+            raise AdapterError(f"core {profile.name!r} declares no cycles for lookahead_memory")
+        self._wait_states(ctx)  # says now what cannot be combined
         for name, depth in profile.memory_images.items():
             if len(program.words) > depth:
                 raise AdapterError(f"program of {len(program.words)} words does not fit {name} "
@@ -535,6 +548,8 @@ class Rv32iAdapter(SystemAdapter):
         words = sum(1 for _ in (ctx.work_dir / HEX_NAME).open(encoding="utf-8"))
         command = [vvp, "-n", "sim.vvp", f"+hex={HEX_NAME}", f"+words={words}",
                    f"+max_cycles={self._param(ctx, 'max_cycles')}", f"+wait_states={self._wait_states(ctx)}"]
+        if self._param(ctx, "lookahead_memory"):
+            command.append("+lookahead")
         command += self._source(ctx, self._profile(ctx)).plusargs()
         if self._param(ctx, "waveform") and f"+vcd={WAVE_NAME}" not in command:
             command.append(f"+vcd={WAVE_NAME}")
@@ -643,6 +658,17 @@ _RETIRE_ATTRS = {
 }
 
 
+def _documented_cpi(cycles: Mapping[str, Any], d: Decoded, f: Mapping[str, int]) -> int:
+    """Cycles this instruction takes by the profile's ``cycles`` table; 0 if the table does not list it."""
+    a, b = f.get("rs1v", 0), f.get("rs2v", 0)
+    if d.mnemonic in SHIFTS:
+        left, steps = (b if d.uses_rs2 else d.imm) & 31, 0
+        for unit in cycles["shift_units"]:
+            steps, left = steps + left // unit, left % unit
+        return int(cycles["shift"]) + steps
+    return int(cycles.get("branch_taken" if d.kind == "branch" and redirects(f["insn"], a, b) else d.kind, 0))
+
+
 class _TraceParser:
     """Turns trace records into events, each annotated with the reference model's values."""
 
@@ -658,6 +684,7 @@ class _TraceParser:
         self.bypass_window = profile.pipeline["bypass_window"] if profile.pipeline else 0
         self.exact_timing = bool(profile.pipeline and "load_use_penalty" in profile.pipeline
                                  and source.timed and source.operands)
+        self.cycles = profile.cycles if ctx.parameters.get("lookahead_memory") and source.timed and source.operands else None
         self.source = source
         self.writers: dict[int, tuple[int, str]] = {}
         """Register -> (order, kind) of the last retired instruction that wrote it."""
@@ -766,7 +793,7 @@ class _TraceParser:
             "rv.trace": self.source.name, "rv.timed": int(self.source.timed),
             "rv.has_operands": int(self.source.operands), "rv.has_next_pc": int(not self.source.next_pc_inferred),
             "rv.pipelined": int(self.pipeline is not None), "rv.bypass_window": self.bypass_window,
-            "rv.exact_timing": int(self.exact_timing),
+            "rv.exact_timing": int(self.exact_timing), "rv.documented_cycles": int(self.cycles is not None),
             "rv.memory_latency": self.ctx.parameters.get("memory_latency", _DEFAULTS["memory_latency"]),
             "rv.checks_bus": f.get("bus_checks", 0),
         })
@@ -810,6 +837,8 @@ class _TraceParser:
         attrs.update(self._expected(f, attrs))
         if self.exact_timing and self.last_retire is not None:
             attrs["rv.exp_cpi"] = self._expected_cpi(self.last_retire, f["insn"])
+        elif self.cycles is not None:
+            attrs["rv.exp_cpi"] = _documented_cpi(self.cycles, d, f)
         self.last_retire = f
         self._event(record, "cpu.retire", "core", attrs,
                     Severity.WARNING if f.get("trap") else Severity.INFO, {"retire": str(order)})

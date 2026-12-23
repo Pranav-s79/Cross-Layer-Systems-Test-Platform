@@ -234,6 +234,69 @@
       },
       "description": "Pipelined cores: stage count, how many previous results reach execute by forwarding, and the extra cycles of a load-use and of a taken jump or branch"
     },
+    "cycles": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "alu",
+        "upper",
+        "branch",
+        "branch_taken",
+        "jal",
+        "jalr",
+        "load",
+        "store",
+        "shift",
+        "shift_units"
+      ],
+      "properties": {
+        "alu": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "upper": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "branch": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "branch_taken": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "jal": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "jalr": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "load": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "store": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "shift": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "shift_units": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "minItems": 1
+        }
+      },
+      "description": "Cores without a pipeline: cycles per instruction with memory that answers in the first cycle; a shift takes one more per step, stepping by each of shift_units bits in turn"
+    },
     "provenance": {
       "type": "object",
       "description": "Upstream URL, commit, license, modifications"

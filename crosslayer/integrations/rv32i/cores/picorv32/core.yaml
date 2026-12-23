@@ -12,6 +12,10 @@ sources: [picorv32.v]
 top: tb                    # picorv32.v also defines AXI and Wishbone wrappers
 defines: [RISCV_FORMAL]
 clock_period_ns: 10
+# Upstream's README, "Cycles per Instruction Performance", for memory that answers
+# within one cycle (parameters.lookahead_memory). Shifts take 4-14: "first shifts in
+# units of 4 bits and then shifts in units of 1 bit" (TWO_STAGE_SHIFT).
+cycles: {alu: 3, upper: 3, branch: 3, branch_taken: 5, jal: 3, jalr: 6, load: 5, store: 5, shift: 4, shift_units: [4, 1]}
 # Observed on the unmodified RTL. rv32i.trap_has_no_effect allows exactly these.
 trap_deviations:
   jump_link_write: "RVFI reports rd and the link value on a JAL or JALR that traps (traps/misaligned_jal, misaligned_jalr)"

@@ -26,7 +26,8 @@ SELFTEST = (PACKAGE / "programs" / "selftest.s").read_text(encoding="utf-8")
 HAS_ICARUS = shutil.which("iverilog") is not None and shutil.which("vvp") is not None
 SIMULATED_TRACES = ["rvfi", "commit-log", "vcd-signals"]
 UNTIMED_SKIPS = {"rv32i.lockstep_operands", "rv32i.cpi_budget"}
-HAZARD_CONTRACTS = {"rv32i.forwarded_operands", "rv32i.redirect_followed", "rv32i.exact_timing"}
+HAZARD_CONTRACTS = {"rv32i.forwarded_operands", "rv32i.redirect_followed", "rv32i.exact_timing",
+                    "rv32i.documented_cycles"}
 """Pipeline-only contracts: SKIPPED on PicoRV32 and Quark, which are not pipelined."""
 BUS_CONTRACT = {"rv32i.bus_protocol"}
 """Only PicoRV32's testbench has a bus with a handshake to check."""

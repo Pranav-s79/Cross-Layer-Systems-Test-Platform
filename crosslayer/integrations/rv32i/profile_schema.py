@@ -117,6 +117,13 @@ def core_profile_schema() -> dict[str, Any]:
                 "description": "Pipelined cores: stage count, how many previous results reach execute by forwarding, "
                                "and the extra cycles of a load-use and of a taken jump or branch",
             },
+            "cycles": {
+                "type": "object", "additionalProperties": False, "required": [*profile.CYCLE_KINDS, "shift_units"],
+                "properties": {**{k: {"type": "integer", "minimum": 1} for k in profile.CYCLE_KINDS},
+                               "shift_units": {"type": "array", "items": {"type": "integer", "minimum": 1}, "minItems": 1}},
+                "description": "Cores without a pipeline: cycles per instruction with memory that answers in the first "
+                               "cycle; a shift takes one more per step, stepping by each of shift_units bits in turn",
+            },
             "provenance": {"type": "object", "description": "Upstream URL, commit, license, modifications"},
             "signals": signals,
             "mutants": {"type": ["object", "null"],

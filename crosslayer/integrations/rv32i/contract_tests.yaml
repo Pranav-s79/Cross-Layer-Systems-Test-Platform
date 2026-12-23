@@ -340,6 +340,29 @@ cases:
       - {t_us: 0, type: cpu.boot, subsystem: tb, attrs: {rv.exact_timing: 1, rv.wait_states: 3}}
       - {t_us: 1, type: cpu.retire, subsystem: core, attrs: {rv.order: 1, rv.cpi: 4, rv.exp_cpi: 1}}
 
+  - name: each instruction takes its documented cycles, and an unlisted one is not judged
+    contract: rv32i.documented_cycles
+    expect: pass
+    events:
+      - {t_us: 0, type: cpu.boot, subsystem: tb, attrs: {rv.documented_cycles: 1}}
+      - {t_us: 1, type: cpu.retire, subsystem: core, attrs: {rv.order: 0, rv.cpi: 9, rv.exp_cpi: 3}}
+      - {t_us: 2, type: cpu.retire, subsystem: core, attrs: {rv.order: 1, rv.cpi: 5, rv.exp_cpi: 5}}
+      - {t_us: 3, type: cpu.retire, subsystem: core, attrs: {rv.order: 2, rv.cpi: 7, rv.exp_cpi: 0}}
+  - name: one instruction loses a cycle
+    contract: rv32i.documented_cycles
+    expect: fail
+    expect_violations: 1
+    events:
+      - {t_us: 0, type: cpu.boot, subsystem: tb, attrs: {rv.documented_cycles: 1}}
+      - {t_us: 1, type: cpu.retire, subsystem: core, attrs: {rv.order: 1, rv.cpi: 3, rv.exp_cpi: 3}}
+      - {t_us: 2, type: cpu.retire, subsystem: core, attrs: {rv.order: 2, rv.cpi: 4, rv.exp_cpi: 3}}
+  - name: documented cycles are not checked with ordinary memory
+    contract: rv32i.documented_cycles
+    expect: skipped
+    events:
+      - {t_us: 0, type: cpu.boot, subsystem: tb, attrs: {rv.documented_cycles: 0}}
+      - {t_us: 1, type: cpu.retire, subsystem: core, attrs: {rv.order: 1, rv.cpi: 4}}
+
   - name: the instruction after a taken branch is its target
     contract: rv32i.redirect_followed
     expect: pass

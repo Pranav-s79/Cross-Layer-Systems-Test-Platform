@@ -38,7 +38,7 @@ MAX_IMAGE_WORDS = 1 << 20
 _TOP_KEYS = {
     "schema_version", "name", "description", "isa", "trace", "testbench", "sources", "includes", "top",
     "memory_images", "defines", "clock_period_ns", "pipeline", "provenance", "signals", "mutants",
-    "mutation_regions", "trap_deviations",
+    "mutation_regions", "trap_deviations", "cycles",
 }
 TRAP_DEVIATIONS = {
     "jump_link_write": "a jump that traps on its misaligned target still reports writing its link register",
@@ -48,6 +48,7 @@ TRAP_DEVIATIONS = {
 profile must name each one its core has; anything else fails."""
 _REGION_KEYS = {"file", "from", "to", "subsystem", "interface"}
 _PIPELINE_KEYS = {"stages", "bypass_window", "load_use_penalty", "redirect_penalty"}
+CYCLE_KINDS = ("alu", "upper", "branch", "branch_taken", "jal", "jalr", "load", "store", "shift")
 _SIGNAL_KEYS = {"clock", "valid", "fields"}
 _SIGNAL_NAME_RE = re.compile(r"^[A-Za-z_][\w$]*(\.[A-Za-z_][\w$]*)*$")
 _REQUIRED = ("schema_version", "name", "isa", "trace", "testbench", "sources")
@@ -108,6 +109,11 @@ class CoreProfile:
     after a load whose result the next instruction reads and after a taken jump
     or branch, which make the core's timing checkable cycle by cycle. None for
     a core that finishes each instruction before starting the next."""
+    cycles: Mapping[str, Any] | None = None
+    """For a multi-cycle core: the cycles each kind of instruction takes
+    (``CYCLE_KINDS``) when memory answers in the first cycle of a request, which
+    the testbench must offer as ``+lookahead``. A shift takes ``shift`` cycles plus
+    one per step, and steps by each of ``shift_units`` bits in turn."""
 
     @property
     def trace(self) -> str:
@@ -149,6 +155,8 @@ class CoreProfile:
             out["memory_images"] = dict(self.memory_images)
         if self.pipeline is not None:
             out["pipeline"] = dict(self.pipeline)
+        if self.cycles is not None:
+            out["cycles"] = dict(self.cycles)
         if self.trap_deviations:
             out["trap_deviations"] = dict(self.trap_deviations)
         return out
@@ -256,6 +264,9 @@ def _load_profile(
         raise ConfigError("must be a Verilog module name", location=f"{where}: top")
     memory_images = _memory_images(doc.get("memory_images", {}), f"{where}: memory_images")
     pipeline = _pipeline(doc["pipeline"], f"{where}: pipeline") if "pipeline" in doc else None
+    cycles = _cycles(doc["cycles"], f"{where}: cycles") if "cycles" in doc else None
+    if cycles and pipeline:
+        raise ConfigError("is for cores without a pipeline (a pipeline declares penalties)", location=f"{where}: cycles")
     defines = _defines(doc.get("defines", []), f"{where}: defines")
     period = doc.get("clock_period_ns", 10)
     if isinstance(period, bool) or not isinstance(period, int) or period < 1:
@@ -281,7 +292,7 @@ def _load_profile(
         name=name, path=path, description=str(doc.get("description", "")), isa=isa, traces=tuple(traces),
         testbench=testbench, sources=tuple(sources), defines=tuple(defines), clock_period_ns=period,
         provenance=provenance, mutants=mutants, signals=signals, includes=tuple(includes), top=top,
-        memory_images=memory_images, pipeline=pipeline,
+        memory_images=memory_images, pipeline=pipeline, cycles=cycles,
         trap_deviations=_deviations(doc.get("trap_deviations") or {}, f"{where}: trap_deviations"),
         regions=_regions(doc.get("mutation_regions") or [], f"{where}: mutation_regions", sources, subsystems,
                          interfaces),
@@ -344,6 +355,19 @@ def _pipeline(value: Any, loc: str) -> dict[str, int]:
             raise ConfigError("must be a non-negative integer", location=f"{loc}.{key}")
         out[key] = v
     return out
+
+
+def _cycles(value: Any, loc: str) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        raise ConfigError("must be a mapping of instruction kinds to cycles", location=loc)
+    _keys(value, {*CYCLE_KINDS, "shift_units"}, loc)
+    units = value.get("shift_units")
+    for key, v in [*((k, value.get(k)) for k in CYCLE_KINDS), *(("shift_units", u) for u in units or [None])]:
+        if isinstance(v, bool) or not isinstance(v, int) or v < 1:
+            raise ConfigError("must be a positive integer" + (" or a list of them" if key == "shift_units" else ""), location=f"{loc}.{key}")
+    if units != sorted(set(units), reverse=True) or units[-1] != 1:
+        raise ConfigError("must be in falling order and end in 1", location=f"{loc}.shift_units")
+    return dict(value)
 
 
 def _memory_images(value: Any, loc: str) -> dict[str, int]:
