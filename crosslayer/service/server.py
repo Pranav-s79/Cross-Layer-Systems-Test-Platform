@@ -23,6 +23,7 @@ import threading
 import time
 import traceback
 from functools import lru_cache
+from http.client import HTTPMessage
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import import_module
 from pathlib import Path
@@ -166,6 +167,7 @@ class _Handler(BaseHTTPRequestHandler):
         started = time.perf_counter()
         self.close_connection = True  # one request per connection: no body can be mistaken for a second request
         service, label = self.server.service, "unmatched"
+        self.headers = self.headers or HTTPMessage()  # Python 3.13 leaves a plain dict if a request names no HTTP version
         request = Request(self.command, self.path, self.headers, cast(BinaryIO, self.rfile), 0)
         try:
             try:
