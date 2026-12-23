@@ -21,15 +21,18 @@ x-ran: &ran
     RADIO_IFACE: eth0
 
 services:
+  # The health check also adds the subscriber. The image's own way to load it starts a temporary
+  # server first, and the real one then sometimes finds the port still in use and exits.
   mongo:
     image: mongo:7
-    environment: {MONGO_INITDB_DATABASE: open5gs}
-    volumes: ["./subscriber.js:/docker-entrypoint-initdb.d/subscriber.js:ro"]
+    volumes: ["./subscriber.js:/subscriber.js:ro"]
     healthcheck:
-      test: [CMD, mongosh, --quiet, open5gs, --eval, "quit(db.subscribers.countDocuments() ? 0 : 1)"]
-      interval: 2s
-      timeout: 5s
-      retries: 30
+      test: [CMD, mongosh, --quiet, open5gs, /subscriber.js]
+      start_period: 60s
+      start_interval: 1s
+      interval: 60s   # once healthy, stay out of the measurements
+      timeout: 10s
+      retries: 3
   # The image delays NRF and SCP by 10 s for a DNS race that depends_on already avoids.
   nrf:
     image: gradiant/open5gs:2.8.0
