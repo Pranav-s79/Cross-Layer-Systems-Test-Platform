@@ -1,0 +1,22 @@
+schema_version: 1
+name: ping
+description: iputils ping, each line stamped by the compose adapter.
+source_system: iputils
+subsystem: user_plane
+timestamp: {group: ts, format: "%Y-%m-%dT%H:%M:%S.%f%z"}
+clock: {source: compose driver, scale: container host}
+unmatched: ignore
+rules:
+  - name: reply
+    match: '^(?P<ts>\S+) \d+ bytes from (?P<peer>\S+): icmp_seq=(?P<seq>\d+) ttl=\d+ time=(?P<rtt>[\d.]+) ms$'
+    event_type: ping.reply
+    attributes: {net.rtt_ms: {group: rtt, type: float}, net.peer: peer}
+    correlation: {icmp_seq: seq}
+
+  - name: summary
+    match: '^(?P<ts>\S+) (?P<sent>\d+) packets transmitted, (?P<received>\d+) received,.* (?P<loss>[\d.]+)% packet loss'
+    event_type: ping.summary
+    attributes:
+      net.sent: {group: sent, type: int}
+      net.received: {group: received, type: int}
+      net.loss_pct: {group: loss, type: float}

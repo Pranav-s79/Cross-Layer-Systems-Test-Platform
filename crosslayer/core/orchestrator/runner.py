@@ -186,7 +186,7 @@ class ExperimentRunner:
         ensure_unique_ids(contracts)
         if not contracts:
             raise ConfigError("no contracts to evaluate; add contracts or enable include_adapter_contracts")
-        subsystems = set(adapter.describe().subsystems)
+        subsystems = adapter.subsystems_for(experiment.parameters, experiment.base_dir)
         for contract in contracts:
             undeclared = {contract.source, contract.destination} - subsystems
             if undeclared:

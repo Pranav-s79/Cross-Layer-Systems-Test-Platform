@@ -13,6 +13,10 @@ plus optional facts about that capture::
       joins:
         - {name: ngap_ue, keys: [ran_ue_ngap_id, amf_ue_ngap_id],
            fallback_window_ms: 250}
+      subsystems: [database]
+
+A profile loaded from a path may name any subsystems. ``subsystems`` adds
+parts that no log speaks for, so contracts can still name them.
 
 * collect:   copy each input into ``raw_artifacts/`` under its own file name; a
              ``.gz`` input is decompressed and stored without the ``.gz`` suffix,
@@ -64,17 +68,21 @@ from crosslayer.integrations.textlog.profile import (
     CONTINUATION_ATTRIBUTE,
     LINES_ATTRIBUTE,
     SOURCE_ATTRIBUTE,
+    UNMATCHED,
     LogProfile,
     TimestampParser,
     builtin_profiles,
+    check_subsystem,
     check_utc_offset,
     check_year,
     load_profile,
     timestamp_parser,
 )
 
-_PARAMETERS = {"sources", "joins"}
-_SOURCE_KEYS = {"input", "profile", "offset_ms", "utc_offset", "year"}
+_PARAMETERS = {"sources", "joins", "subsystems"}
+_SOURCE_KEYS = {"input", "profile", "offset_ms", "utc_offset", "year", "unmatched"}
+_ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+"""Terminal colours, which many programs also write to a container's log."""
 _JOIN_KEYS = {"name", "keys", "fallback_window_ms"}
 _CORRELATION_NAME_RE = re.compile(r"^[a-z][a-z0-9_]*$")
 _DROPPED = object()
@@ -91,6 +99,8 @@ class Source:
     offset_ms: int | float = 0
     utc_offset: str | None = None
     year: int | None = None
+    unmatched: str | None = None
+    """Overrides the profile: what to do with the lines of this capture that no rule matches."""
 
     @property
     def compressed(self) -> bool:
@@ -172,7 +182,10 @@ def parse_sources(parameters: Mapping[str, Any]) -> list[Source]:
             raise ConfigError(str(exc), location=f"{loc}.offset_ms") from None
         utc_offset = check_utc_offset(entry["utc_offset"], f"{loc}.utc_offset") if "utc_offset" in entry else None
         year = check_year(entry["year"], f"{loc}.year") if "year" in entry else None
-        source = Source(i, entry["input"], entry["profile"], offset, utc_offset, year)
+        unmatched = entry.get("unmatched")
+        if "unmatched" in entry and unmatched not in UNMATCHED:
+            raise ConfigError(f"must be one of {list(UNMATCHED)}", location=f"{loc}.unmatched")
+        source = Source(i, entry["input"], entry["profile"], offset, utc_offset, year, unmatched)
         if not source.artifact or source.artifact.startswith("."):
             raise ConfigError(f"{source.input!r} has no file name once .gz is removed", location=f"{loc}.input")
         for other in sources:
@@ -218,13 +231,16 @@ def parse_joins(parameters: Mapping[str, Any]) -> list[Join]:
     return joins
 
 
-def builtin_subsystems() -> set[str]:
-    return {s for p in _builtins() for s in p.subsystems}
+def parse_subsystems(parameters: Mapping[str, Any]) -> list[str]:
+    """The parts of the system that ``parameters.subsystems`` adds."""
+    raw = parameters.get("subsystems", [])
+    if not isinstance(raw, list):
+        raise ConfigError("must be a list of subsystem names", location="parameters.subsystems")
+    return [check_subsystem(name, f"parameters.subsystems[{i}]") for i, name in enumerate(raw)]
 
 
 def resolve_sources(parameters: Mapping[str, Any], base_dir: Path) -> list[ResolvedSource]:
     """Load every source's profile and check its file, or raise ``ConfigError``."""
-    declared = builtin_subsystems()
     resolved: list[ResolvedSource] = []
     for source in parse_sources(parameters):
         path = (base_dir / source.input).resolve()
@@ -236,14 +252,22 @@ def resolve_sources(parameters: Mapping[str, Any], base_dir: Path) -> list[Resol
             if other.source.artifact == source.artifact:
                 raise ConfigError(f"file name {source.artifact!r} is also used by {other.source.loc}; "
                                   "raw artifacts are stored by file name, so rename one", location=f"{source.loc}.input")
-        profile = load_profile(source.profile, base_dir, subsystems=declared, loc=f"{source.loc}.profile")
-        parser = timestamp_parser(profile, source.utc_offset, source.year, source.loc)
-        resolved.append(ResolvedSource(source, path, profile, parser, ms_to_ns(source.offset_ms)))
-    _validate_joins(parse_joins(parameters), resolved)
+        resolved.append(resolve_source(source, path, base_dir))
+    validate_joins(parse_joins(parameters), resolved)
     return resolved
 
 
-def _validate_joins(joins: Sequence[Join], sources: Sequence[ResolvedSource]) -> None:
+def resolve_source(source: Source, path: Path, base_dir: Path, loc: str | None = None) -> ResolvedSource:
+    """Load one source's profile, to read the log at ``path``. ``loc`` names the source in errors."""
+    loc = loc or source.loc
+    profile = load_profile(source.profile, base_dir, loc=f"{loc}.profile")
+    parser = timestamp_parser(profile, source.utc_offset, source.year, loc)
+    if source.unmatched is not None:
+        profile = replace(profile, unmatched=source.unmatched)
+    return ResolvedSource(source, path, profile, parser, ms_to_ns(source.offset_ms))
+
+
+def validate_joins(joins: Sequence[Join], sources: Sequence[ResolvedSource]) -> None:
     for join in joins:
         profiles = [source.profile for source in sources]
         declared = [profile.name for profile in profiles if join.name in profile.derived_correlation]
@@ -267,6 +291,33 @@ def _builtins() -> list[LogProfile]:
     return [load_profile(name) for name in builtin_profiles()]
 
 
+def configured_profiles(parameters: Mapping[str, Any], base_dir: Path) -> list[LogProfile]:
+    """The built-in profiles plus those the sources load from a path, without reading any log."""
+    selected = [load_profile(s.profile, base_dir, loc=f"{s.loc}.profile") for s in parse_sources(parameters)]
+    return _builtins() + list({p.path: p for p in selected if not p.builtin}.values())
+
+
+def catalog(profiles: Sequence[LogProfile]) -> list[EventSpec]:
+    """Every event the profiles can emit."""
+    merged: dict[str, tuple[set[str], set[str], set[str], list[str]]] = {}
+    for profile in profiles:
+        for rule in profile.rules:
+            subsystems, attributes, ids, notes = merged.setdefault(
+                rule.event_type, (set(), {SOURCE_ATTRIBUTE}, set(), []))
+            if profile.continuation is not None:
+                attributes.update((LINES_ATTRIBUTE, CONTINUATION_ATTRIBUTE))
+            subsystems.add(rule.subsystem)
+            attributes.update(rule.attributes)
+            ids.update(rule.correlation)
+            ids.update(profile.derived_correlation)
+            notes.append(f"{profile.name}/{rule.name}")
+    return [
+        EventSpec(event_type, tuple(sorted(subs)), tuple(sorted(attrs)), tuple(sorted(ids)),
+                  description="from " + ", ".join(notes))
+        for event_type, (subs, attrs, ids, notes) in sorted(merged.items())
+    ]
+
+
 class TextLogAdapter(SystemAdapter):
     def describe(self) -> AdapterDescription:
         profiles = _builtins()
@@ -276,7 +327,7 @@ class TextLogAdapter(SystemAdapter):
             adapter_version="0.1.0",
             system="line-oriented text logs read through declarative log profiles",
             system_version=f"built-in profiles sha256:{digest}",
-            subsystems=tuple(sorted(builtin_subsystems())),
+            subsystems=tuple(sorted({s for p in profiles for s in p.subsystems})),
             description=(
                 "Analyze mode only: turns existing text logs into events with YAML log profiles "
                 "(built-in: " + ", ".join(p.name for p in profiles) + "), one profile per input file."
@@ -286,30 +337,25 @@ class TextLogAdapter(SystemAdapter):
     def capabilities(self) -> frozenset[Capability]:
         return frozenset({Capability.COLLECT, Capability.NORMALIZE})
 
+    def describe_for(self, parameters: Mapping[str, Any], base_dir: Path) -> AdapterDescription:
+        """``describe()`` plus the subsystems that the configured profiles and ``subsystems`` add."""
+        described = self.describe()
+        added = {s for p in configured_profiles(parameters, base_dir) for s in p.subsystems}
+        return replace(described, subsystems=tuple(sorted(
+            {*described.subsystems, *added, *parse_subsystems(parameters)})))
+
     def event_catalog(self) -> list[EventSpec]:
-        """Every event the built-in profiles can emit. Profiles loaded from a
-        path are not known here, so lint cannot check contracts against them."""
-        merged: dict[str, tuple[set[str], set[str], set[str], list[str]]] = {}
-        for profile in _builtins():
-            for rule in profile.rules:
-                subsystems, attributes, ids, notes = merged.setdefault(
-                    rule.event_type, (set(), {SOURCE_ATTRIBUTE}, set(), []))
-                if profile.continuation is not None:
-                    attributes.update((LINES_ATTRIBUTE, CONTINUATION_ATTRIBUTE))
-                subsystems.add(rule.subsystem)
-                attributes.update(rule.attributes)
-                ids.update(rule.correlation)
-                ids.update(profile.derived_correlation)
-                notes.append(f"{profile.name}/{rule.name}")
-        return [
-            EventSpec(event_type, tuple(sorted(subs)), tuple(sorted(attrs)), tuple(sorted(ids)),
-                      description="from " + ", ".join(notes))
-            for event_type, (subs, attrs, ids, notes) in sorted(merged.items())
-        ]
+        """Every event the built-in profiles can emit."""
+        return catalog(_builtins())
+
+    def event_catalog_for(self, parameters: Mapping[str, Any], base_dir: Path) -> list[EventSpec]:
+        """Every event the built-in profiles and the configured ones can emit."""
+        return catalog(configured_profiles(parameters, base_dir))
 
     def validate_parameters(self, parameters: Mapping[str, Any]) -> None:
         parse_sources(parameters)
         parse_joins(parameters)
+        parse_subsystems(parameters)
 
     def faults_for(self, parameters: Mapping[str, Any], base_dir: Path) -> list[FaultSpec]:
         """No faults; called at plan time, so it also loads every profile and checks every file."""
@@ -348,33 +394,34 @@ class TextLogAdapter(SystemAdapter):
         return artifacts
 
     def normalize(self, ctx: RunContext, artifacts: Sequence[Artifact]) -> NormalizationResult:
-        by_name = {a.name: a for a in artifacts}
-        events: list[NormalizedEvent] = []
-        diagnostics: list[ParseDiagnostic] = []
-        per_source = [
-            _read_source(ctx, r, by_name[r.source.artifact].path, events, diagnostics)
-            for r in resolve_sources(ctx.parameters, ctx.base_dir)
-        ]
-        ordered = order_events(events)
-        joined, join_stats = _apply_joins(ordered, parse_joins(ctx.parameters))
-        return NormalizationResult(
-            events=joined,
-            diagnostics=diagnostics,
-            stats={"sources": per_source, "joins": join_stats, "events": len(events), "diagnostics": len(diagnostics)},
-        )
+        by_name = {a.name: a.path for a in artifacts}
+        return read_logs(ctx, resolve_sources(ctx.parameters, ctx.base_dir), by_name, parse_joins(ctx.parameters))
 
     def normalize_lines(
         self, lines: Iterable[bytes], name: str, parameters: Mapping[str, Any], base_dir: Path
     ) -> Iterator[NormalizedEvent | ParseDiagnostic]:
         """One log, read live. ``parameters`` is a ``sources`` entry without ``input``:
-        ``profile`` and optionally ``offset_ms``, ``utc_offset`` and ``year``."""
+        ``profile`` and optionally ``offset_ms``, ``utc_offset``, ``year`` and ``unmatched``."""
         source = parse_sources({"sources": [{**parameters, "input": name}]})[0]
         if source.compressed:
             raise ConfigError("a compressed log cannot be read line by line; decompress it first", location=name)
-        profile = load_profile(source.profile, base_dir, subsystems=builtin_subsystems(), loc="parameters.profile")
-        parser = timestamp_parser(profile, source.utc_offset, source.year, "parameters")
-        resolved = ResolvedSource(source, Path(name), profile, parser, ms_to_ns(source.offset_ms))
+        resolved = resolve_source(source, Path(name), base_dir, "parameters")
         return _read_lines(resolved, lines, "monitor", lambda line: f"{name}#L{line}", Counter())
+
+
+def read_logs(
+    ctx: RunContext, sources: Sequence[ResolvedSource], paths: Mapping[str, Path], joins: Sequence[Join],
+) -> NormalizationResult:
+    """Read every source's stored log (``paths``: artifact name -> file) into time-ordered, joined events."""
+    events: list[NormalizedEvent] = []
+    diagnostics: list[ParseDiagnostic] = []
+    per_source = [_read_source(ctx, r, paths[r.source.artifact], events, diagnostics) for r in sources]
+    joined, join_stats = _apply_joins(order_events(events), joins)
+    return NormalizationResult(
+        events=joined,
+        diagnostics=diagnostics,
+        stats={"sources": per_source, "joins": join_stats, "events": len(events), "diagnostics": len(diagnostics)},
+    )
 
 
 def _apply_joins(events: Sequence[NormalizedEvent], joins: Sequence[Join]) -> tuple[list[NormalizedEvent], list[dict[str, Any]]]:
@@ -503,7 +550,7 @@ def _read_lines(
         if lineno == 1:
             raw = raw.removeprefix(codecs.BOM_UTF8)
         try:
-            line = raw.decode("utf-8").rstrip("\r\n")
+            line = _ANSI_RE.sub("", raw.decode("utf-8")).rstrip("\r\n")
         except UnicodeDecodeError as exc:
             yield from flush()
             yield problem(lineno, f"not valid UTF-8 ({exc.reason} at byte {exc.start})")

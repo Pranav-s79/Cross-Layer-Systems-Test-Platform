@@ -1,0 +1,25 @@
+# yaml-language-server: $schema=../../../schemas/contracts.schema.json
+schema_version: 1
+contracts:
+  - id: compose.steps_succeed
+    title: Every step of the experiment succeeds
+    owner: experiment
+    source: driver
+    destination: containers
+    rule:
+      kind: invariant
+      select: {event_type: step.finished}
+      expect: e.attributes["step.outcome"] == "ok"
+
+  - id: compose.no_container_crash
+    title: No container dies with an error or runs out of memory
+    owner: experiment
+    source: containers
+    destination: driver
+    evidence: [{event_type: step.finished}]
+    rule:
+      kind: count
+      select:
+        event_type: [container.die, container.oom]
+        where: 'e.event_type == "container.oom" or e.attributes["container.exit_code"] != 0'
+      max: 0

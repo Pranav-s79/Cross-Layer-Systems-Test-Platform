@@ -19,6 +19,7 @@ crosslayer = "crosslayer.cli:main"
 # Adapters are discovered through this entry-point group, so the core never
 # imports an integration package directly.
 [project.entry-points."crosslayer.adapters"]
+compose = "crosslayer.integrations.compose:ComposeAdapter"
 sensor_pipeline = "crosslayer.integrations.sensor_pipeline:SensorPipelineAdapter"
 rv32i = "crosslayer.integrations.rv32i:Rv32iAdapter"
 textlog = "crosslayer.integrations.textlog:TextLogAdapter"
@@ -27,6 +28,7 @@ textlog = "crosslayer.integrations.textlog:TextLogAdapter"
 include = ["crosslayer*"]
 
 [tool.setuptools.package-data]
+"crosslayer.integrations.compose" = ["*.yaml"]
 "crosslayer.integrations.sensor_pipeline" = ["*.yaml", "fixtures/*.jsonl"]
 "crosslayer.integrations.rv32i" = ["*.yaml", "cores/*/*.yaml", "cores/*/*.v", "cores/*/*.md", "cores/*/LICENSE", "programs/*.s"]
 "crosslayer.integrations.textlog" = ["profiles/*.yaml"]
@@ -45,7 +47,7 @@ select = ["F", "E9"]
 
 [tool.mypy]
 python_version = "3.11"
-files = ["crosslayer/core", "crosslayer/cli.py", "crosslayer/commands", "crosslayer/service", "crosslayer/integrations/sensor_pipeline"]
+files = ["crosslayer/core", "crosslayer/cli.py", "crosslayer/commands", "crosslayer/service", "crosslayer/integrations/sensor_pipeline", "crosslayer/integrations/compose"]
 disallow_untyped_defs = true
 warn_unused_ignores = true
 ignore_missing_imports = true

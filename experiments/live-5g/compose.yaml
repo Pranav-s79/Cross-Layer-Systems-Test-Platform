@@ -1,0 +1,96 @@
+# A 5G standalone network in containers: the Open5GS core, a UERANSIM gNB and UE.
+# The core is real; the gNB and UE are simulated and their radio link is UDP, so
+# there is no physical layer. Needs a Linux kernel with SCTP and TUN (Docker
+# Desktop's has both).
+x-nf: &nf
+  image: gradiant/open5gs:2.8.0
+  depends_on: [scp]
+x-ran: &ran
+  image: gradiant/ueransim:3.3.0
+  cap_add: [NET_ADMIN]
+  environment: &ran-env
+    MCC: "999"
+    MNC: "70"
+    TAC: "1"
+    SST: "1"
+    SD: "0xffffff"   # "no slice differentiator", which is what the core is configured with
+    AMF_HOSTNAME: amf
+    GNB_HOSTNAME: gnb
+    N2_IFACE: eth0
+    N3_IFACE: eth0
+    RADIO_IFACE: eth0
+
+services:
+  mongo:
+    image: mongo:7
+    environment: {MONGO_INITDB_DATABASE: open5gs}
+    volumes: ["./subscriber.js:/docker-entrypoint-initdb.d/subscriber.js:ro"]
+    healthcheck:
+      test: [CMD, mongosh, --quiet, open5gs, --eval, "quit(db.subscribers.countDocuments() ? 0 : 1)"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+  # The image delays NRF and SCP by 10 s for a DNS race that depends_on already avoids.
+  nrf:
+    image: gradiant/open5gs:2.8.0
+    entrypoint: [open5gs-nrfd]
+  scp:
+    image: gradiant/open5gs:2.8.0
+    entrypoint: [open5gs-scpd]
+    depends_on: [nrf]
+  udr:
+    <<: *nf
+    command: [open5gs-udrd]
+    environment: {DB_URI: "mongodb://mongo/open5gs"}
+    depends_on: {scp: {condition: service_started}, mongo: {condition: service_healthy}}
+  pcf:
+    <<: *nf
+    command: [open5gs-pcfd]
+    environment: {DB_URI: "mongodb://mongo/open5gs"}
+    depends_on: {scp: {condition: service_started}, mongo: {condition: service_healthy}}
+  udm: {<<: *nf, command: [open5gs-udmd]}
+  ausf: {<<: *nf, command: [open5gs-ausfd]}
+  nssf: {<<: *nf, command: [open5gs-nssfd]}
+  bsf: {<<: *nf, command: [open5gs-bsfd]}
+  # The image's own UPF entrypoint writes a sysctl that needs a privileged container.
+  upf:
+    <<: *nf
+    entrypoint: [sh, -ec]
+    command:
+      - |
+        ip tuntap add name ogstun mode tun
+        ip addr add 10.45.0.1/16 dev ogstun
+        ip addr add 2001:db8:cafe::1/48 dev ogstun
+        ip link set ogstun up
+        exec open5gs-upfd
+    user: root
+    cap_add: [NET_ADMIN]
+    devices: [/dev/net/tun]
+    sysctls: {net.ipv4.ip_forward: "1", net.ipv6.conf.all.disable_ipv6: "0"}
+  smf:
+    <<: *nf
+    command: [open5gs-smfd]
+    extra_hosts: ["pcrf:127.0.0.1"]   # the SMF will not start until its 4G Diameter peer resolves
+    depends_on: [upf]
+  amf:
+    <<: *nf
+    command: [open5gs-amfd]
+    cap_add: [NET_ADMIN]
+    user: root
+    depends_on: [smf, ausf, udm, udr, pcf, nssf, bsf]
+  gnb:
+    <<: *ran
+    command: [gnb]
+    depends_on: [amf]
+  ue:
+    <<: *ran
+    command: [ue]
+    devices: [/dev/net/tun]
+    environment:
+      <<: *ran-env
+      MSISDN: "0000000001"
+      KEY: "${UE_KEY:-465B5CE8B199B49FAA5F0A2EE238A6BC}"
+      OP: "E8ED289DEBA952E4283B54E88E6183CA"
+      OP_TYPE: OPC
+      APN: internet
+    depends_on: [gnb]

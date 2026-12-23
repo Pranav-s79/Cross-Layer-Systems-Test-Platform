@@ -97,12 +97,13 @@ def test_adapter_conforms_and_is_analyze_only():
     assert check_adapter_conformance(adapter) == []
     assert {str(c) for c in adapter.capabilities()} == {"collect", "normalize"}
     assert adapter.faults() == [] and adapter.contracts() == []
-    assert adapter.describe().subsystems == ("amf", "client", "gnb", "ngap", "rrc", "server", "smf")
+    assert adapter.describe().subsystems == ("amf", "client", "gnb", "ngap", "rrc", "server", "smf", "ue")
 
 
 def test_builtin_profiles_load():
     assert builtin_profiles() == [
         "ocudu_gnb", "open5gs_amf", "open5gs_smf", "synthetic_client", "synthetic_server",
+        "ueransim_gnb", "ueransim_ue",
     ]
     for name in builtin_profiles():
         profile = load_profile(name)
@@ -111,7 +112,7 @@ def test_builtin_profiles_load():
 
 def test_builtin_profile_copied_to_a_path_loads_as_custom(tmp_path):
     shutil.copyfile(PROFILES_DIR / "synthetic_client.yaml", tmp_path / "mine.yaml")
-    profile = load_profile("mine.yaml", tmp_path, subsystems={"client", "server"})
+    profile = load_profile("mine.yaml", tmp_path)
     assert not profile.builtin and profile.name == "synthetic_client"
 
 
@@ -146,7 +147,7 @@ def _rule(**fields: Any) -> Callable[[dict[str, Any]], None]:
         (_set("schema_version", 2), r"schema_version: unsupported schema_version"),
         (_set("name", "My Profile"), r"name: must be lowercase"),
         (_set("source_system", ""), r"source_system: must be a non-empty string"),
-        (_set("subsystem", "gpu"), r"subsystem: unknown subsystem 'gpu'"),
+        (_set("subsystem", "GPU 0"), r"subsystem: must be lowercase letters"),
         (_set("timestamp", "iso"), r"timestamp: must be a mapping"),
         (_set("timestamp.zone", "UTC"), r"timestamp: unknown keys \['zone'\]"),
         (_set("timestamp.group", None), r"timestamp\.group: must be a non-empty string"),
@@ -173,7 +174,7 @@ def _rule(**fields: Any) -> Callable[[dict[str, Any]], None]:
         (_rule(match=r"^(?P<time>\S+) hello id=(?P<id>\d+) n=(?P<n>\d+)$"),
          r"rules\[0\]\.match: has no named group 'ts'"),
         (_rule(event_type="App Hello"), r"rules\[0\]\.event_type: event_type 'App Hello' must be dotted lowercase"),
-        (_rule(subsystem="gpu"), r"rules\[0\]\.subsystem: unknown subsystem 'gpu'"),
+        (_rule(subsystem="GPU 0"), r"rules\[0\]\.subsystem: must be lowercase letters"),
         (_rule(severity="loud"), r"rules\[0\]\.severity: must be one of"),
         (_rule(attributes={"app.n": "nope"}), r"rules\[0\]\.attributes\.app\.n\.group: names group 'nope'"),
         (_rule(attributes={"app.n": {"group": "n", "type": "bool"}}),
@@ -252,6 +253,8 @@ def _server(**extra: Any) -> dict[str, Any]:
         ({"sources": [_server(utc_offset=None)]}, r"parameters\.sources\[0\]\.utc_offset: is required"),
         ({"sources": [_client(year=2026)]},
          r"parameters\.sources\[0\]\.year: profile 'synthetic_client' reads the year from the timestamp"),
+        ({"sources": [_client()], "subsystems": "db"}, r"parameters\.subsystems: must be a list"),
+        ({"sources": [_client()], "subsystems": ["DB"]}, r"parameters\.subsystems\[0\]: must be lowercase"),
         ({"sources": [_client()], "joins": "ngap_ue"}, r"parameters\.joins: must be a list"),
         ({"sources": [_client()], "joins": [{}]}, r"parameters\.joins\[0\]: missing required keys"),
         ({"sources": [_client()], "joins": [{"name": "NGAP-UE", "keys": ["a", "b"],
@@ -567,6 +570,29 @@ def test_without_the_clock_offset_the_cross_source_contracts_fail(tmp_path):
     assert by_id["demo.request_answered"].stats["violations"] == 5
     assert by_id["demo.request_flow"].verdict is Verdict.FAIL
     assert by_id["demo.server_status_ok"].verdict is Verdict.PASS
+
+
+def test_a_team_profile_brings_its_own_subsystems_and_events(tmp_path):
+    from crosslayer.core.orchestrator.lint import lint_experiment
+
+    doc = {**_profile_doc(), "subsystem": "checkout"}
+    _write_profile(tmp_path, doc)
+    (tmp_path / "a.log").write_text("2026-11-17 09:00:00.0 hello id=1 n=2\n", encoding="utf-8")
+
+    def experiment(event_type: str = "app.hello", **parameters: Any) -> Any:
+        return parse_experiment({
+            "schema_version": 1, "name": "own-profile", "adapter": "textlog", "seed": 1, "inputs": ["a.log"],
+            "parameters": {"sources": [{"input": "a.log", "profile": "custom.yaml"}], **parameters},
+            "contracts": [{"id": "own.hello", "title": "Checkout says hello", "owner": "shop",
+                           "source": "checkout", "destination": "database", "rule": {"kind": "count", "select": {"event_type": event_type}, "min": 1}}],
+        }, base_dir=tmp_path, source="test")
+
+    with pytest.raises(ConfigError, match=r"references subsystems \['database'\]"):  # no log speaks for it
+        ExperimentRunner(tmp_path / "runs").run(experiment())
+    good = experiment(subsystems=["database"])
+    assert ExperimentRunner(tmp_path / "runs").run(good).verdict is Verdict.PASS
+    assert lint_experiment(good) == []
+    assert [f.code for f in lint_experiment(experiment("app.helo", subsystems=["database"]))] == ["CL010"]
 
 
 def test_replay_reproduces_the_bundle(runs, tmp_path):

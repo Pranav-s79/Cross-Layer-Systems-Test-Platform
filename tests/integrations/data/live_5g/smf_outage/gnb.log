@@ -1,0 +1,17 @@
+N2_BIND_IP: 172.19.0.14
+N3_BIND_IP: 172.19.0.14
+N3_ADVERTISE_IP: 172.19.0.14
+RADIO_BIND_IP: 172.19.0.14
+AMF_IP: 172.19.0.13
+Launching gnb: nr-gnb -c gnb.yaml
+UERANSIM v3.3.0
+[2026-12-22 21:53:33.108] [sctp] [info] Trying to establish SCTP connection... (172.19.0.13:38412)
+[2026-12-22 21:53:33.117] [sctp] [info] SCTP connection established (172.19.0.13:38412)
+[2026-12-22 21:53:33.119] [sctp] [debug] SCTP association setup ascId[17]
+[2026-12-22 21:53:33.119] [ngap] [debug] Sending NG Setup Request
+[2026-12-22 21:53:33.158] [ngap] [debug] NG Setup Response received
+[2026-12-22 21:53:33.158] [ngap] [info] NG Setup procedure is successful
+[2026-12-22 21:53:43.607] [rrc] [debug] UE[1] new signal detected
+[2026-12-22 21:53:43.623] [rrc] [info] RRC Setup for UE[1]
+[2026-12-22 21:53:43.623] [ngap] [debug] Initial NAS message received from UE[1]
+[2026-12-22 21:53:43.800] [ngap] [debug] Initial Context Setup Request received

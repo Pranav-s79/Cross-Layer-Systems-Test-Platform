@@ -19,8 +19,8 @@ def lint_experiment(experiment: ExperimentConfig) -> list[LintFinding]:
     ensure_unique_ids(contracts)
     return lint_contracts(
         contracts,
-        catalog=adapter.event_catalog(),
-        subsystems=adapter.describe().subsystems,
+        catalog=adapter.event_catalog_for(experiment.parameters, experiment.base_dir),
+        subsystems=sorted(adapter.subsystems_for(experiment.parameters, experiment.base_dir)),
         timeout_s=experiment.timeout_s,
     )
 

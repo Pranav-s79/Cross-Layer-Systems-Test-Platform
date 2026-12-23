@@ -200,8 +200,6 @@ last check runs at `collect`.
 * Fixed UTC offsets: a capture that crosses a daylight-saving change must be split.
 * Clock offsets are constant per source; no drift correction.
 * `%b` and `%a` use the process's `LC_TIME` locale (English unless the process changes it).
-* `crosslayer lint` knows only the built-in profiles' events; contracts over a profile loaded from a path can get CL010 or CL011.
-* A profile loaded from a path may only use subsystems that the built-in profiles declare.
 
 ## Adding a format
 

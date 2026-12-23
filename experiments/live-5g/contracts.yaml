@@ -1,0 +1,102 @@
+# yaml-language-server: $schema=../../schemas/contracts.schema.json
+schema_version: 1
+contracts:
+  - id: live5g.n2_setup
+    title: The AMF accepts the gNB's N2 setup within 1 s
+    owner: ran
+    source: gnb
+    destination: amf
+    rule:
+      kind: response
+      trigger: {event_type: ngap.setup_requested, subsystem: gnb}
+      response: {event_type: ngap.setup_complete, subsystem: gnb}
+      within_ms: 1000
+
+  - id: live5g.subscriber_authenticated
+    title: The UE and the core agree on the subscriber's key
+    owner: 5g-core
+    severity: critical
+    source: ue
+    destination: udm
+    evidence: [{event_type: registration.sent}]
+    rule: {kind: count, select: {event_type: authentication.mac_mismatch}, max: 0}
+
+  - id: live5g.registration_accepted
+    title: A UE's registration is accepted within 1 s
+    owner: 5g-core
+    severity: critical
+    source: ue
+    destination: amf
+    rule:
+      kind: response
+      trigger: {event_type: registration.sent, subsystem: ue}
+      response: {event_type: registration.accepted, subsystem: ue}
+      within_ms: 1000
+
+  - id: live5g.session_request_routed
+    title: The AMF hands every session request to an SMF
+    owner: 5g-session
+    source: amf
+    destination: smf
+    evidence: [{event_type: pdu_session.requested}]
+    rule: {kind: count, select: {event_type: pdu_session.not_forwarded}, max: 0}
+
+  - id: live5g.session_allocated
+    title: The SMF gives a requested session an address within 1 s
+    owner: 5g-session
+    source: amf
+    destination: smf
+    rule:
+      kind: response
+      trigger: {event_type: pdu_session.requested, subsystem: ue}
+      response: {event_type: pdu_session.allocated, subsystem: smf}
+      within_ms: 1000
+
+  - id: live5g.session_installed
+    title: The gNB installs an allocated session within 500 ms
+    owner: ran
+    source: smf
+    destination: gnb
+    rule:
+      kind: response
+      trigger: {event_type: pdu_session.allocated, subsystem: smf}
+      response: {event_type: pdu_session.setup_complete, subsystem: gnb}
+      within_ms: 500
+
+  - id: live5g.no_packet_loss
+    title: Ping through the user plane loses at most 1 % of its packets
+    owner: user-plane
+    source: ue
+    destination: gnb
+    rule:
+      kind: invariant
+      select: {event_type: ping.summary}
+      expect: e.attributes["net.loss_pct"] <= 1
+
+  - id: live5g.round_trip_time
+    title: The user plane's 95th percentile round trip is at most 25 ms
+    owner: user-plane
+    source: gnb
+    destination: upf
+    rule:
+      kind: threshold
+      select: {event_type: ping.reply}
+      attribute: net.rtt_ms
+      aggregate: p95
+      op: "<="
+      value: 25
+      min_samples: 20
+
+  - id: live5g.throughput
+    title: One UE receives at least 10 Mbit/s through the user plane
+    owner: user-plane
+    source: ue
+    destination: upf
+    rule:
+      kind: threshold
+      select: {event_type: throughput.measured}
+      attribute: net.received_mbps
+      aggregate: min
+      op: ">="
+      value: 10
+      min_samples: 1

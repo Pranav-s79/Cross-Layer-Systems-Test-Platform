@@ -1,0 +1,41 @@
+schema_version: 1
+name: ueransim_gnb
+description: UERANSIM v3.3.0 gNB messages about the N2 connection, RRC and PDU sessions.
+source_system: ueransim
+subsystem: gnb
+timestamp:
+  group: ts
+  format: "%Y-%m-%d %H:%M:%S.%f"
+clock:
+  source: gNB host wall clock
+  sync: capture-specific
+  resolution_ms: 1
+unmatched: diagnostic
+rules:
+  - name: ng_setup_requested
+    match: '^\[(?P<ts>[^\]]+)\] \[ngap\] \[debug\] Sending NG Setup Request$'
+    event_type: ngap.setup_requested
+
+  - name: ng_setup_complete
+    match: '^\[(?P<ts>[^\]]+)\] \[ngap\] \[info\] NG Setup procedure is successful$'
+    event_type: ngap.setup_complete
+
+  - name: rrc_setup
+    match: '^\[(?P<ts>[^\]]+)\] \[rrc\] \[info\] RRC Setup for UE\[(?P<ue>\d+)\]$'
+    event_type: rrc.setup_started
+    correlation: {ran_ue: ue}
+
+  - name: initial_nas_message
+    match: '^\[(?P<ts>[^\]]+)\] \[ngap\] \[debug\] Initial NAS message received from UE\[(?P<ue>\d+)\]$'
+    event_type: ngap.initial_nas_received
+    correlation: {ran_ue: ue}
+
+  - name: context_setup_requested
+    match: '^\[(?P<ts>[^\]]+)\] \[ngap\] \[debug\] Initial Context Setup Request received$'
+    event_type: ngap.context_setup_requested
+
+  - name: pdu_session_setup_complete
+    match: '^\[(?P<ts>[^\]]+)\] \[ngap\] \[info\] PDU session resource\(s\) setup for UE\[(?P<ue>\d+)\] count\[(?P<count>\d+)\]$'
+    event_type: pdu_session.setup_complete
+    attributes: {ran.sessions: {group: count, type: int}}
+    correlation: {ran_ue: ue}

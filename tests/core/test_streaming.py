@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gc
 import tracemalloc
 
 import pytest
@@ -198,21 +199,32 @@ def _pairs(n: int):
                                   correlation_ids={"txn": i, "ue": i % 5}, attributes={"a.n": i})
 
 
-def _peak(rule: dict, pairs: int) -> int:
+def _held(rule: dict, pairs: int) -> int:
+    """Bytes in use after a trace of ``pairs``. Collected first, since a peak also counts whatever the
+    interpreter has not freed yet, which depends on the tests that ran before."""
+    gc.collect()
     tracemalloc.start()
     try:
-        evaluate_contracts([contract(rule)], _pairs(pairs))
-        return tracemalloc.get_traced_memory()[1]
+        stream = StreamEvaluator([contract(rule)])
+        for event in _pairs(pairs):
+            stream.feed(event)
+        gc.collect()
+        return tracemalloc.get_traced_memory()[0]
     finally:
         tracemalloc.stop()
 
 
 @pytest.mark.parametrize("name", _BOUNDED)
 def test_memory_does_not_grow_with_the_trace(name):
-    """Four times the events, the same peak. Holding the events would add over 1 MB."""
-    _peak(_BOUNDED[name], 50)  # fill the caches
-    small, large = _peak(_BOUNDED[name], 300), _peak(_BOUNDED[name], 1200)
-    assert large < small + 30_000, (small, large)
+    """Four times the events, the same memory. Holding the events would add over 1 MB."""
+    _held(_BOUNDED[name], 50)  # fill the caches
+    small, large = _held(_BOUNDED[name], 300), _held(_BOUNDED[name], 1200)
+    assert large < small + 5_000, (small, large)
+
+
+def test_the_memory_check_itself_sees_a_rule_that_grows():
+    rule = {**_BOUNDED["missed response"], "exclusive": True}  # one queue slot per missed trigger
+    assert _held(rule, 1200) > _held(rule, 300) + 5_000
 
 
 def test_events_are_parsed_lazily_and_errors_name_the_line():
