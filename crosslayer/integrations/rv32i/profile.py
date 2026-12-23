@@ -362,9 +362,11 @@ def _cycles(value: Any, loc: str) -> dict[str, Any]:
         raise ConfigError("must be a mapping of instruction kinds to cycles", location=loc)
     _keys(value, {*CYCLE_KINDS, "shift_units"}, loc)
     units = value.get("shift_units")
-    for key, v in [*((k, value.get(k)) for k in CYCLE_KINDS), *(("shift_units", u) for u in units or [None])]:
+    if not isinstance(units, list) or not units:
+        raise ConfigError("must be a list of positive integers", location=f"{loc}.shift_units")
+    for key, v in [*((k, value.get(k)) for k in CYCLE_KINDS), *(("shift_units", u) for u in units)]:
         if isinstance(v, bool) or not isinstance(v, int) or v < 1:
-            raise ConfigError("must be a positive integer" + (" or a list of them" if key == "shift_units" else ""), location=f"{loc}.{key}")
+            raise ConfigError("must be a positive integer", location=f"{loc}.{key}")
     if units != sorted(set(units), reverse=True) or units[-1] != 1:
         raise ConfigError("must be in falling order and end in 1", location=f"{loc}.shift_units")
     return dict(value)
