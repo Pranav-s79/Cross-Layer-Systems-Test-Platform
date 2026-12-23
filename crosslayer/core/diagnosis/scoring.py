@@ -36,7 +36,8 @@ class ScoredRun:
                 "status": self.status, "top": self.top}
 
 
-def _truth(manifest: dict[str, Any]) -> tuple[str, str | None] | None:
+def truth_of(manifest: dict[str, Any]) -> tuple[str, str | None] | None:
+    """The labeled origin, as (subsystem, interface)."""
     truth = manifest.get("ground_truth")
     if not truth:
         labeled = [f for f in manifest.get("faults") or [] if f.get("target_subsystem")]
@@ -46,7 +47,7 @@ def _truth(manifest: dict[str, Any]) -> tuple[str, str | None] | None:
 
 def score_bundle(bundle: Path) -> ScoredRun | None:
     manifest = json.loads((bundle / MANIFEST).read_text(encoding="utf-8"))
-    truth = _truth(manifest)
+    truth = truth_of(manifest)
     loc_path = bundle / "localization.json"
     if truth is None or not loc_path.is_file():
         return None

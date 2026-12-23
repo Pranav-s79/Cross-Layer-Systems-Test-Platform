@@ -153,7 +153,7 @@ def test_unwritable_out_exits_4(passing, tmp_path, capsys):
     blocker = tmp_path / "file"
     blocker.write_text("x")
     assert main(["metrics", str(passing), "--out", str(blocker / "m.prom")]) == 4
-    assert "cannot write metrics" in capsys.readouterr().err
+    assert "cannot write the file" in capsys.readouterr().err
 
 
 # -- --index: the latest run of every experiment and seed ---------------------

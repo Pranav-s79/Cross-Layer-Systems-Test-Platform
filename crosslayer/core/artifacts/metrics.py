@@ -161,8 +161,8 @@ def _bundle_violations(bundle_dir: Path) -> dict[str, int]:
         return {}
 
 
-def write_metrics(text: str, out: Path) -> None:
-    """Write atomically (temp file, then rename) so a collector never reads half a file."""
+def write_atomic(text: str, out: Path) -> None:
+    """Write atomically (temp file, then rename) so nothing ever reads half a file."""
     try:
         out.parent.mkdir(parents=True, exist_ok=True)
         fd, tmp = tempfile.mkstemp(dir=out.parent, prefix=f".{out.name}.", suffix=".tmp")
@@ -174,7 +174,7 @@ def write_metrics(text: str, out: Path) -> None:
             Path(tmp).unlink(missing_ok=True)
             raise
     except OSError as exc:
-        raise ConfigError(f"cannot write metrics: {exc}", location=str(out)) from exc
+        raise ConfigError(f"cannot write the file: {exc}", location=str(out)) from exc
 
 
 def _read(bundle_dir: Path, name: str) -> dict[str, Any]:

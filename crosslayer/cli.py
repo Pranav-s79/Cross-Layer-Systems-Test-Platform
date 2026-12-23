@@ -9,7 +9,8 @@
     crosslayer monitor LOG --raw --adapter textlog --set profile=NAME [--contracts FILE] [--follow]   the same, from a raw log
     crosslayer replay BUNDLE [--out DIR] [--json]   re-run a bundle's configuration and compare hashes
     crosslayer show BUNDLE [--contract ID] [--diagnosis] [--limit N] [--json]   summarize an existing bundle without re-running it
-    crosslayer localize BUNDLE|DIR... [--score] [--min-top1 R] [--min-top3 R] [--json]
+    crosslayer localize BUNDLE|DIR... [--model FILE] [--score] [--min-top1 R] [--min-top3 R] [--json]
+    crosslayer learn CAMPAIGN_RESULTS|DIR... --out FILE [--json]
                                       ranked fault hypotheses; --score: accuracy against fault labels
     crosslayer diagnose BUNDLE|DIR... [--budget N] [--threshold P] [--all] [--min-top1 R] [--json]
                                       run the follow-up experiments that best separate the suspects
@@ -96,7 +97,7 @@ from crosslayer.core.artifacts.export import ArchiveVerificationError, export_bu
 from crosslayer.core.artifacts.bundle import MANIFEST, load_json, load_manifest, verify_bundle
 from crosslayer.core.artifacts.contract_detail import contract_detail, render_contract_detail
 from crosslayer.core.artifacts.diagnosis_trail import diagnosis_trail, render_diagnosis_trail
-from crosslayer.core.artifacts.metrics import render_index_metrics, render_metrics, write_metrics
+from crosslayer.core.artifacts.metrics import render_index_metrics, render_metrics, write_atomic
 from crosslayer.core.artifacts.first_failure import first_failure, render_first_failure
 from crosslayer.core.contracts.waivers import (
     Judgement,
@@ -424,6 +425,10 @@ def _cmd_localize(args: argparse.Namespace) -> int:
         path = bundle / "localization.json"
         if not path.is_file():
             raise ConfigError("bundle has no localization.json (made before fault localization)", location=str(bundle))
+        if args.model is not None:
+            from crosslayer.commands.learn import localize_with
+
+            return localize_with(args.model, bundle, limit=args.limit, as_json=args.json)
         loc = json.loads(path.read_text(encoding="utf-8"))
         if args.json:
             print(json.dumps(loc, indent=2))
@@ -435,6 +440,10 @@ def _cmd_localize(args: argparse.Namespace) -> int:
         return 0
 
     runs = score_paths(args.paths)
+    if args.model is not None:
+        from crosslayer.commands.learn import rescore
+
+        runs = rescore(args.model, runs)
     if not runs:
         raise ConfigError("no bundles with fault labels or ground_truth and a localization.json were found")
     summary = summarize(runs)
@@ -631,7 +640,7 @@ def _cmd_metrics(args: argparse.Namespace) -> int:
         raise ConfigError("give either a bundle or --index [DB], not both and not neither")
     text = render_metrics(args.bundle) if args.bundle is not None else render_index_metrics(args.index)
     if args.out:
-        write_metrics(text, args.out)
+        write_atomic(text, args.out)
         print(f"wrote {args.out}")
     else:
         print(text, end="")
@@ -1731,6 +1740,8 @@ def build_parser() -> argparse.ArgumentParser:
     loc_p.add_argument("--min-top3", type=_rate, default=None, metavar="R",
                        help="with --score: exit 1 if top-3 accuracy is below R (0-1)")
     loc_p.add_argument("--limit", type=int, default=5, help="hypotheses to show for one bundle (default 5)")
+    loc_p.add_argument("--model", type=Path, metavar="FILE",
+                       help="rank with a model from `crosslayer learn`; with --score, faults it was trained on are left out")
     loc_p.add_argument("--json", action="store_true")
     loc_p.set_defaults(func=_cmd_localize)
 

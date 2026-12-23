@@ -84,6 +84,8 @@ class Localization:
     unresolved: list[str]
     """Contracts that were INCONCLUSIVE: evidence that could not be weighed."""
     reason: str = ""
+    subsystems: list[str] = field(default_factory=list)
+    """Every subsystem of this configuration, ranked or not."""
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -92,6 +94,7 @@ class Localization:
             "margin": None if self.margin is None else round(self.margin, 4),
             "reason": self.reason,
             "unresolved_contracts": self.unresolved,
+            "subsystems": self.subsystems,
             "hypotheses": [h.to_dict() for h in self.hypotheses],
         }
 
@@ -138,6 +141,12 @@ class SystemGraph:
 
 
 def localize(description: AdapterDescription, results: Sequence[ContractResult]) -> Localization:
+    found = _localize(description, results)
+    found.subsystems = sorted(description.subsystems)
+    return found
+
+
+def _localize(description: AdapterDescription, results: Sequence[ContractResult]) -> Localization:
     graph = SystemGraph(description, results)
     failing = [r for r in results if r.verdict is Verdict.FAIL]
     passing = [r for r in results if r.verdict is Verdict.PASS]
