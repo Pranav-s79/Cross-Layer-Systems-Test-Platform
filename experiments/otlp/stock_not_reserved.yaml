@@ -1,0 +1,11 @@
+# yaml-language-server: $schema=../../schemas/experiment.schema.json
+schema_version: 1
+name: otlp-shop-stock-not-reserved
+description: SYNTHETIC. The checkout never asks for stock for the 15th order.
+adapter: otlp
+seed: 1
+inputs: [telemetry/stock_not_reserved.jsonl]
+parameters:
+  services: [checkout, payment, inventory]
+ground_truth: {subsystem: checkout}
+contracts: [contracts.yaml]

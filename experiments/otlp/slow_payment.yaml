@@ -1,0 +1,11 @@
+# yaml-language-server: $schema=../../schemas/experiment.schema.json
+schema_version: 1
+name: otlp-shop-slow-payment
+description: SYNTHETIC. The 12th card takes 900 ms to charge.
+adapter: otlp
+seed: 1
+inputs: [telemetry/slow_payment.jsonl]
+parameters:
+  services: [checkout, payment, inventory]
+ground_truth: {subsystem: payment}
+contracts: [contracts.yaml]

@@ -1,0 +1,10 @@
+# yaml-language-server: $schema=../../schemas/experiment.schema.json
+schema_version: 1
+name: otlp-shop-baseline
+description: SYNTHETIC telemetry of 20 orders in a web shop, recorded by the OpenTelemetry Collector. No fault.
+adapter: otlp
+seed: 1
+inputs: [telemetry/baseline.jsonl]
+parameters:
+  services: [checkout, payment, inventory]
+contracts: [contracts.yaml]

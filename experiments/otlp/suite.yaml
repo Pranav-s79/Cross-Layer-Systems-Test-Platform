@@ -1,0 +1,9 @@
+# yaml-language-server: $schema=../../schemas/suite.schema.json
+schema_version: 1
+name: otlp
+description: Contracts on OpenTelemetry data (docs/opentelemetry.md).
+experiments:
+  - {id: baseline, path: baseline.yaml}
+  - {id: slow_payment, path: slow_payment.yaml, expect: fail, expect_contracts: [shop.payment_fast], depends_on: [baseline]}
+  - {id: charged_twice, path: charged_twice.yaml, expect: fail, expect_contracts: [shop.charged_once], depends_on: [baseline]}
+  - {id: stock_not_reserved, path: stock_not_reserved.yaml, expect: fail, expect_contracts: [shop.stock_reserved], depends_on: [baseline]}

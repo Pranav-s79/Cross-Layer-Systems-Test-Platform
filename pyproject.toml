@@ -20,6 +20,7 @@ crosslayer = "crosslayer.cli:main"
 # imports an integration package directly.
 [project.entry-points."crosslayer.adapters"]
 compose = "crosslayer.integrations.compose:ComposeAdapter"
+otlp = "crosslayer.integrations.otlp:OtlpAdapter"
 sensor_pipeline = "crosslayer.integrations.sensor_pipeline:SensorPipelineAdapter"
 rv32i = "crosslayer.integrations.rv32i:Rv32iAdapter"
 textlog = "crosslayer.integrations.textlog:TextLogAdapter"

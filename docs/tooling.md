@@ -349,6 +349,7 @@ below a rate. See [guided-experiments.md](guided-experiments.md).
 ```sh
 crosslayer metrics runs/<bundle> [--out FILE]
 crosslayer metrics --index [DB] [--out FILE]
+crosslayer metrics runs/<bundle> --otlp http://localhost:4318    # to an OpenTelemetry Collector
 ```
 
 Prints a bundle as Prometheus text exposition, or writes it to `FILE`
@@ -361,6 +362,7 @@ Nothing is re-run; the numbers come from the bundle's files.
 | `crosslayer_run_pass` | | 1 if the run verdict is pass, else 0 |
 | `crosslayer_contract_pass` | `contract`, `severity`, `owner` | 1 if the contract passed, else 0 (fail, inconclusive, error, skipped) |
 | `crosslayer_contract_violations` | `contract`, `severity`, `owner` | violation findings the contract reported |
+| `crosslayer_contract_kpi` | `contract`, `kpi`, `unit` | each number the contract measured, for example a p95 latency ([KPIs](run-index.md)) |
 | `crosslayer_events` | | normalized events |
 | `crosslayer_stage_seconds` | `stage` | seconds per runner stage (from `timings.json`; absent in older bundles) |
 | `crosslayer_localization_top_probability` | | probability of the top hypothesis (failing runs with `localization.json`) |

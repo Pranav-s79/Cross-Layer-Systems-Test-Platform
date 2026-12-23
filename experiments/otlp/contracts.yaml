@@ -1,0 +1,73 @@
+# yaml-language-server: $schema=../../schemas/contracts.schema.json
+schema_version: 1
+contracts:
+  - id: shop.order_answered
+    title: An order is answered within 1.5 s
+    owner: checkout
+    severity: critical
+    source: checkout
+    destination: checkout
+    rule:
+      kind: response
+      trigger: {event_type: span.started, subsystem: checkout, where: 'e.attributes["otel.name"] == "POST /orders"'}
+      response: {event_type: span.ended, subsystem: checkout, where: 'e.attributes["otel.name"] == "POST /orders"'}
+      correlate_by: span
+      within_ms: 1500
+
+  - id: shop.payment_fast
+    title: A card is charged within 500 ms
+    owner: payment
+    source: payment
+    destination: checkout
+    rule:
+      kind: invariant
+      select: {event_type: span.ended, subsystem: payment, where: 'e.attributes["otel.name"] == "charge card"'}
+      expect: e.attributes["otel.duration_ms"] <= 500
+
+  - id: shop.charged_once
+    title: An order charges the card once
+    owner: payment
+    severity: critical
+    source: checkout
+    destination: payment
+    rule:
+      kind: transitions
+      select: {event_type: span.ended, subsystem: payment, where: 'e.attributes["otel.name"] == "charge card"'}
+      state: event_type
+      group_by: trace
+      initial: [span.ended]
+      allowed: {span.ended: []}
+
+  - id: shop.stock_reserved
+    title: Stock is reserved within 1 s of the payment
+    owner: inventory
+    severity: critical
+    source: checkout
+    destination: inventory
+    rule:
+      kind: response
+      trigger: {event_type: span.ended, subsystem: payment}
+      response: {event_type: span.started, subsystem: inventory, where: 'e.attributes["otel.name"] == "reserve stock"'}
+      correlate_by: trace
+      within_ms: 1000
+
+  - id: shop.no_errors
+    title: No service logs an error
+    owner: checkout
+    source: payment
+    destination: checkout
+    evidence: [{event_type: log.record}]
+    rule: {kind: count, select: {event_type: log.record, where: 'e.severity in ("error", "critical")'}, max: 0}
+
+  - id: shop.payment_queue_short
+    title: At most 5 payments wait
+    owner: payment
+    source: checkout
+    destination: payment
+    rule:
+      kind: threshold
+      select: {event_type: metric.sample, where: 'e.attributes["otel.name"] == "payment.queue.depth"'}
+      attribute: otel.value
+      aggregate: max
+      op: "<="
+      value: 5

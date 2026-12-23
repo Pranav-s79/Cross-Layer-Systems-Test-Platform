@@ -24,7 +24,7 @@
                                       run queued experiments until Ctrl+C; --drain stops when nothing is left
     crosslayer jobs [ID [--collect [--out DIR]]] [--queue FILE] [--capacity NAME=N] [--json]
                                       what is queued, running and done; --collect writes a normal suite output
-    crosslayer metrics BUNDLE | --index [DB] [--out FILE]   verdicts and numbers as Prometheus text exposition
+    crosslayer metrics BUNDLE | --index [DB] [--out FILE | --otlp URL]   verdicts and numbers for Prometheus or OpenTelemetry
     crosslayer compare BASELINE_BUNDLE CANDIDATE_BUNDLE [--json] [--explain] [--fail-on-change[=verdict|any]]
     crosslayer adapters [--json] [--check]
     crosslayer check FILE... [--json] validate contract or experiment files
@@ -97,7 +97,14 @@ from crosslayer.core.artifacts.export import ArchiveVerificationError, export_bu
 from crosslayer.core.artifacts.bundle import MANIFEST, load_json, load_manifest, verify_bundle
 from crosslayer.core.artifacts.contract_detail import contract_detail, render_contract_detail
 from crosslayer.core.artifacts.diagnosis_trail import diagnosis_trail, render_diagnosis_trail
-from crosslayer.core.artifacts.metrics import render_index_metrics, render_metrics, write_atomic
+from crosslayer.core.artifacts.metrics import (
+    bundle_samples,
+    index_samples,
+    otlp_metrics,
+    render_index_metrics,
+    render_metrics,
+    write_atomic,
+)
 from crosslayer.core.artifacts.first_failure import first_failure, render_first_failure
 from crosslayer.core.contracts.waivers import (
     Judgement,
@@ -638,6 +645,16 @@ def _show_json(bundle: Path, manifest: dict, doc: dict, limit: int, trail: dict 
 def _cmd_metrics(args: argparse.Namespace) -> int:
     if (args.bundle is None) == (args.index is None):
         raise ConfigError("give either a bundle or --index [DB], not both and not neither")
+    if args.otlp is not None:
+        from crosslayer.commands.otlp import Undelivered, send
+
+        samples = bundle_samples(args.bundle) if args.bundle is not None else index_samples(args.index)
+        try:
+            print(f"sent {send(args.otlp, otlp_metrics(samples))} points to {args.otlp}")
+        except Undelivered as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 3
+        return 0
     text = render_metrics(args.bundle) if args.bundle is not None else render_index_metrics(args.index)
     if args.out:
         write_atomic(text, args.out)
@@ -1729,6 +1746,9 @@ def build_parser() -> argparse.ArgumentParser:
     metrics.add_argument("--index", type=Path, nargs="?", const=DEFAULT_DB, default=None, metavar="DB",
                          help=f"export the latest run of every experiment and seed in the run index (default: {DEFAULT_DB})")
     metrics.add_argument("--out", type=Path, metavar="FILE", help="write the text to FILE (atomically) instead of stdout")
+    metrics.add_argument("--otlp", metavar="URL",
+                         help="send the metrics to an OpenTelemetry Collector instead (OTLP over HTTP, for example http://localhost:4318); "
+                              "OTEL_EXPORTER_OTLP_HEADERS adds headers")
     metrics.set_defaults(func=_cmd_metrics)
 
     loc_p = sub.add_parser("localize", help="ranked fault hypotheses of a bundle, or accuracy over many (--score)")
