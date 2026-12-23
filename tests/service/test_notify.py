@@ -256,6 +256,7 @@ def test_an_unreachable_webhook_never_shows_its_address_or_secret(tmp_path, bund
         seen = page + live.api("GET", "/deliveries", "root").text + str(live.audit()) + "".join(capfd.readouterr())
     assert _statuses(live) == ["dead", "dead"]
     assert "capability-in-the-path" not in seen and SECRET.decode() not in seen
+    assert "1 attempt: " in page, "why it failed is on the page"
 
 
 # -- the configuration file --------------------------------------------------

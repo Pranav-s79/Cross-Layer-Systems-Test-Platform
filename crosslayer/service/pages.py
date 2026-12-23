@@ -71,7 +71,7 @@ def error_page(status: int, message: str, who: Principal | None, csrf: str) -> R
 
 
 def _at(text: str | None) -> str:
-    return h(when(text))
+    return f'<span class="nowrap">{h(when(text))}</span>'
 
 
 def _run_link(run_id: str) -> str:
@@ -417,14 +417,15 @@ def show_audit(service: "Service", request: Request) -> Response:
     intro = (f"<p>Head: <code>{h(head)}</code></p><p class=\"muted\">Keep the head somewhere else, and check later that it is still part of "
              "the log: <code>crosslayer audit verify --expect SEQ:HASH</code></p>")
     body = (table("Audit log", ("No.", "When", "Who", "Action", "Object", "Result"),
-                    [(str(r["seq"]), _at(r["at"]), h(r["actor"]), h(r["action"]), h(r["object"]), h(r["result"])) for r in rows], "No entries.") + more)
+                    [(str(r["seq"]), _at(r["at"]), h(r["actor"]), h(r["action"]), f'<span class="any">{h(r["object"])}</span>', f'<span class="any">{h(r["result"])}</span>') for r in rows], "No entries.") + more)
     return _page(request, "Audit log", section("entries", "Entries", body, "Newest first, 100 per page."), "/audit", intro)
 
 
 def show_notifications(service: "Service", request: Request) -> Response:
     rows = [(str(d["id"]), h(d["owner"]), h(d["event"]), _contract_link(d["contract_id"]), h(d["experiment"]), _run_link(d["run_id"]),
-             h(d["status"].replace("_", " ")), str(d["attempts"]), h(d["last_error"] or "–")) for d in deliveries(service)]
-    return _page(request, "Notifications", section("deliveries", "Deliveries", table("Notifications", ("No.", "Owner", "Event", "Contract", "Experiment", "Run", "Status", "Attempts", "Last error"), rows,
+             h(d["status"].replace("_", " ")) + (f'<span class="sub any">{plural(d["attempts"], "attempt")}{h(": " + d["last_error"] if d["last_error"] else "")}</span>' if d["attempts"] else ""))
+            for d in deliveries(service)]
+    return _page(request, "Notifications", section("deliveries", "Deliveries", table("Notifications", ("No.", "Owner", "Event", "Contract", "Experiment", "Run", "Status"), rows,
                          "Nothing has needed a notification yet."),
         'Newest 100. "No webhook" means the owner has none configured, so nobody was told.'), "/notifications")
 

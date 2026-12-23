@@ -56,7 +56,7 @@ a{color:var(--link);text-underline-offset:2px;text-decoration-thickness:1px}a:ho
 :focus-visible{outline:3px solid var(--link);outline-offset:2px;border-radius:4px}
 code,pre{font-family:var(--mono);font-size:.875em}code{overflow-wrap:anywhere}
 pre{background:var(--sunken);border-radius:8px;padding:12px 14px;margin:8px 0;overflow:auto;max-height:480px;white-space:pre-wrap;overflow-wrap:anywhere}
-.muted{color:var(--soft)}.nowrap{white-space:nowrap}.num{text-align:right;font-variant-numeric:tabular-nums}
+.muted{color:var(--soft)}.nowrap{white-space:nowrap}.any{display:block;min-width:9rem;overflow-wrap:anywhere}.num{text-align:right;font-variant-numeric:tabular-nums}
 .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 .skip{position:absolute;left:-999px;z-index:2}.skip:focus{left:12px;top:8px;padding:10px 14px;background:var(--surface);border-radius:8px}
 """
