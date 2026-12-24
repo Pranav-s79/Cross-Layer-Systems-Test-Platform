@@ -14,6 +14,7 @@ All notable changes are recorded here, in the
 
 **Added**
 
+- `crosslayer diff-contracts --fail-on-loosened` exits 1 when a contract is removed or checks less (lower severity, relaxed `on_fail`, widened threshold, `within_ms` or `count` bound, added `precondition` or `when`); `--json` gains a `loosened` list.
 - `crosslayer shrink`: reduces a failing run's trace to the few events that break a contract, and prints them as a contract test.
 - `crosslayer rejudge`: evaluates changed contracts on recorded runs and lists the verdicts that would differ.
 - `crosslayer requirements`: traces requirements to contracts (`tags: ["req:ID"]`) and to the runs that prove them; results of an older version of a contract do not count.

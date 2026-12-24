@@ -247,7 +247,65 @@ def test_diff_contracts_json(tmp_path, capsys):
     doc = json.loads(capsys.readouterr().out)
     assert doc["ok"] is False and any(c["problem"] for c in doc["changes"])
     assert main(["diff-contracts", str(old), str(old), "--json"]) == 0
-    assert json.loads(capsys.readouterr().out) == {"ok": True, "changes": []}
+    assert json.loads(capsys.readouterr().out) == {"ok": True, "loosened": [], "changes": []}
+
+
+_LOOSE_BASE = """schema_version: 1
+contracts:
+  - id: a.latency
+    title: t
+    owner: team-a
+    source: s
+    destination: d
+    version: {version}
+    severity: {severity}
+    rule: {{kind: response, trigger: {{event_type: x}}, response: {{event_type: y}}, within_ms: {within}}}
+"""
+
+
+def _write_contract(path, *, version=1, severity="major", within=5):
+    path.write_text(_LOOSE_BASE.format(version=version, severity=severity, within=within), encoding="utf-8")
+    return path
+
+
+def test_fail_on_loosened_exits_one_and_lists_the_change(tmp_path, capsys):
+    import json
+
+    old = _write_contract(tmp_path / "old.yaml")
+    new = _write_contract(tmp_path / "new.yaml", version=2, within=50)
+    assert main(["diff-contracts", str(old), str(new)]) == 0  # versioned, so no problem without the flag
+    capsys.readouterr()
+    assert main(["diff-contracts", str(old), str(new), "--fail-on-loosened"]) == 1
+    out = capsys.readouterr().out
+    assert "within_ms widened from 5 to 50" in out and "1 contract(s) loosened" in out
+    assert main(["diff-contracts", str(old), str(new), "--fail-on-loosened", "--json"]) == 1
+    doc = json.loads(capsys.readouterr().out)
+    assert doc["ok"] is False
+    assert doc["loosened"] == [{"contract_id": "a.latency", "owner": "team-a",
+                                "reasons": ["within_ms widened from 5 to 50"]}]
+    # without the flag the JSON still lists it, and ok stays true
+    assert main(["diff-contracts", str(old), str(new), "--json"]) == 0
+    doc = json.loads(capsys.readouterr().out)
+    assert doc["ok"] is True and doc["loosened"][0]["contract_id"] == "a.latency"
+
+
+def test_fail_on_loosened_passes_on_tightening_and_additions(tmp_path, capsys):
+    old = _write_contract(tmp_path / "old.yaml")
+    tighter = _write_contract(tmp_path / "new.yaml", version=2, severity="critical", within=2)
+    tighter.write_text(tighter.read_text(encoding="utf-8")
+                       + _LOOSE_BASE.split("contracts:\n")[1].format(version=1, severity="minor", within=9)
+                       .replace("a.latency", "a.extra"), encoding="utf-8")
+    assert main(["diff-contracts", str(old), str(tighter), "--fail-on-loosened"]) == 0
+    assert "loosened" not in capsys.readouterr().out
+
+
+def test_fail_on_loosened_catches_a_removed_contract(tmp_path, capsys):
+    old = _write_contract(tmp_path / "old.yaml")
+    empty = tmp_path / "new.yaml"
+    empty.write_text("schema_version: 1\ncontracts: []\n", encoding="utf-8")
+    assert main(["diff-contracts", str(old), str(empty)]) == 0
+    assert main(["diff-contracts", str(old), str(empty), "--fail-on-loosened"]) == 1
+    assert "removed" in capsys.readouterr().out
 
 
 def test_version_flag(capsys):

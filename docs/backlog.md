@@ -421,11 +421,11 @@ with a one-line reason and take the next one.
   all-passing file, one failing known-bad case produces a `<failure>`, the
   XML parses with `xml.etree`, `--junit` combines with `--json`; document in
   `docs/tooling.md` and the CI example in `docs/testing.md`.
-- [ ] **`crosslayer diff-contracts --fail-on-loosened`.** `diff-contracts`
+- [x] **`crosslayer diff-contracts --fail-on-loosened`.** `diff-contracts`
   reports changes but always exits 0, so a pull request that deletes a
   contract or relaxes a threshold passes CI silently. With the flag, exit 1
   when the new file removes a contract, lowers its severity, widens a numeric
-  threshold or latency bound, or drops a `when` clause, and list each such
+  threshold or latency bound, or adds a `when` clause (dropping one tightens), and list each such
   change under a `loosened` key in `--json`. Tightening and additions exit 0.
   Tests: one case per loosening kind, one case per tightening kind, rename
   handling stays as in the existing diff; document in

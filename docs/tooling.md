@@ -479,6 +479,25 @@ crosslayer diff-contracts /tmp/old.yaml path/contracts.yaml --json      # {ok, c
 
 Problems: a semantic change without a bump, or a version going backwards.
 
+A bumped contract can still check less. `--fail-on-loosened` exits 1 when the
+new file loosens any contract, so a pull request cannot delete a contract or
+relax a bound unnoticed; tightening and additions exit 0. `--json` always has
+a `loosened` list of `{contract_id, owner, reasons}`; `ok` turns false with
+the flag.
+
+| Loosening | Example |
+|---|---|
+| Contract removed | a renamed id counts as removed plus added |
+| `severity` lowered | `critical` to `major` |
+| `on_fail` relaxed | `fail_run` to `warn` |
+| `precondition` added | the contract is skipped when it does not match |
+| `threshold` limit widened | `p99 <= 100` to `<= 200`; `>=` limits lower |
+| `response` `within_ms` raised or removed | `5` to `50` |
+| `count` `min` lowered or `max` raised or removed | `max: 3` to `max: 4` |
+| `successive` `when` clause added | only matching pairs are checked |
+
+Rules whose kind, `op` or `aggregate` changed are not compared.
+
 `crosslayer compare` marks contracts that changed between two bundles
 (`[contract changed: v1 -> v2]`), so a tightened contract isn't mistaken for a
 regression. The event fingerprint shows whether the system itself changed.

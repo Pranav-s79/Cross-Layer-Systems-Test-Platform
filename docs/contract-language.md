@@ -36,6 +36,10 @@ any are listed, 0 when none; an unreadable bundle or contract file exits 4.
 [{"id", "owner", "file", "line", "selected": {selector: count}, "total",
 "unused"}]}`. See [tooling](tooling.md#unused-contracts) for a CI use.
 
+Compare two versions of a contract file with `crosslayer diff-contracts OLD NEW`;
+`--fail-on-loosened` fails when a contract was removed or checks less
+(lower severity, widened bound). See [tooling](tooling.md#contract-versioning).
+
 ## Fields
 
 | Field | Required | Meaning |
