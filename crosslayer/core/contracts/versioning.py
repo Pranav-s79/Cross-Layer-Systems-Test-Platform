@@ -46,6 +46,8 @@ class ContractChange:
     fields: list[str] = field(default_factory=list)
     previous_owner: str | None = None
     problem: str | None = None
+    loosened: list[str] = field(default_factory=list)
+    """Why the new contract checks less than the old one (see ``loosenings``)."""
 
     def describe(self) -> str:
         if self.kind == "added":
@@ -56,9 +58,77 @@ class ContractChange:
             text = f"version v{self.old_version} -> v{self.new_version} with no semantic change"
         else:
             text = f"{self.kind}: {', '.join(self.fields)} (v{self.old_version} -> v{self.new_version})"
+        if self.loosened and self.kind != "removed":
+            text += f"; loosened: {'; '.join(self.loosened)}"
         if self.previous_owner:
             text += f"; owner {self.previous_owner} -> {self.owner}"
         return text
+
+
+_SEVERITY_RANK = {"minor": 0, "major": 1, "critical": 2}
+_UPPER_OPS = ("<", "<=")
+_LOWER_OPS = (">", ">=")
+
+
+def _number(value: Any) -> float | None:
+    return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+
+
+def _bound_change(old: Any, new: Any, *, upper: bool) -> bool:
+    """True when a bound moved so that more values are accepted.
+
+    A removed bound always loosens; otherwise ``upper`` bounds (a maximum, a
+    deadline) loosen when raised and lower bounds (a minimum) when lowered.
+    """
+    o, n = _number(old), _number(new)
+    if o is not None and new is None:
+        return True  # a removed bound accepts everything
+    if o is None or n is None:
+        return False
+    return n > o if upper else n < o
+
+
+def loosenings(old: BoundaryContract, new: BoundaryContract) -> list[str]:
+    """Ways ``new`` accepts runs that ``old`` rejected (or checks them less strictly).
+
+    Only changes that are unambiguous are reported: lowered severity, ``on_fail``
+    relaxed to ``warn``, a widened ``threshold`` limit, a longer or removed
+    ``within_ms``, a wider ``count`` range, and a ``when`` or ``precondition``
+    clause added. Rules of a different kind are not compared.
+    """
+    reasons: list[str] = []
+    o_def, n_def = old.definition, new.definition
+    o_sev, n_sev = str(o_def.get("severity", "major")), str(n_def.get("severity", "major"))
+    if _SEVERITY_RANK.get(n_sev, 1) < _SEVERITY_RANK.get(o_sev, 1):
+        reasons.append(f"severity lowered from {o_sev} to {n_sev}")
+    if o_def.get("on_fail", "fail_run") == "fail_run" and n_def.get("on_fail", "fail_run") == "warn":
+        reasons.append("on_fail relaxed from fail_run to warn")
+    if o_def.get("precondition") is None and n_def.get("precondition") is not None:
+        reasons.append("precondition added (the contract is skipped when it does not match)")
+
+    o_rule, n_rule = o_def.get("rule"), n_def.get("rule")
+    if not (isinstance(o_rule, dict) and isinstance(n_rule, dict)) or o_rule.get("kind") != n_rule.get("kind"):
+        return reasons
+    kind = o_rule["kind"]
+    if kind == "threshold":
+        ov, nv = o_rule.get("value"), n_rule.get("value")
+        if o_rule.get("op") == n_rule.get("op") and o_rule.get("aggregate") == n_rule.get("aggregate"):
+            op = o_rule.get("op")
+            if (op in _UPPER_OPS and _bound_change(ov, nv, upper=True)) or (
+                    op in _LOWER_OPS and _bound_change(ov, nv, upper=False)):
+                reasons.append(f"threshold {o_rule.get('aggregate')} {op} widened from {ov} to {nv}")
+    elif kind == "response":
+        if _bound_change(o_rule.get("within_ms"), n_rule.get("within_ms"), upper=True):
+            reasons.append(f"within_ms widened from {o_rule.get('within_ms')} to {n_rule.get('within_ms', 'unbounded')}")
+    elif kind == "count":
+        if _bound_change(o_rule.get("min"), n_rule.get("min"), upper=False):
+            reasons.append(f"count min lowered from {o_rule.get('min')} to {n_rule.get('min')}")
+        if _bound_change(o_rule.get("max"), n_rule.get("max"), upper=True):
+            reasons.append(f"count max widened from {o_rule.get('max')} to {n_rule.get('max', 'unbounded')}")
+    elif kind == "successive":
+        if o_rule.get("when") is None and n_rule.get("when") is not None:
+            reasons.append("when clause added (the relation is only checked for matching pairs)")
+    return reasons
 
 
 def diff_contracts(old: Iterable[BoundaryContract], new: Iterable[BoundaryContract]) -> list[ContractChange]:
@@ -73,13 +143,15 @@ def diff_contracts(old: Iterable[BoundaryContract], new: Iterable[BoundaryContra
                 changes.append(ContractChange(cid, n.owner, "added", new_version=n.version))
             continue
         if n is None:
-            changes.append(ContractChange(cid, o.owner, "removed", old_version=o.version))
+            changes.append(ContractChange(cid, o.owner, "removed", old_version=o.version,
+                                          loosened=["contract removed"]))
             continue
 
         semantic = changed_fields(o, n, SEMANTIC_FIELDS)
         metadata = changed_fields(o, n, METADATA_FIELDS)
         owner_moved = o.owner if o.owner != n.owner else None
-        change = ContractChange(cid, n.owner, "", o.version, n.version, previous_owner=owner_moved)
+        change = ContractChange(cid, n.owner, "", o.version, n.version, previous_owner=owner_moved,
+                                loosened=loosenings(o, n))
 
         if n.version < o.version:
             change.problem = f"version went backwards (v{o.version} -> v{n.version})"

@@ -34,6 +34,7 @@
     crosslayer lint FILE...           static checks; --adapter for catalog checks, --strict, --json
     crosslayer schema [NAME]          JSON Schemas for editors (--write DIR)
     crosslayer diff-contracts OLD NEW [--json] per-owner changelog; fails on unversioned semantic changes
+                                             (--fail-on-loosened also fails on removed or weakened contracts)
     crosslayer new adapter NAME       scaffold a working adapter project (--dir DIR)
     crosslayer new profile NAME --from LOG   draft a log profile from a sample log (--dir DIR)
     crosslayer shrink BUNDLE CONTRACT_ID [--out FILE] [--json]   the few events that break a contract, as a contract test
@@ -1277,9 +1278,12 @@ def report_campaign(outcome: CampaignResult, args: argparse.Namespace) -> int:
 
 def _cmd_diff_contracts(args: argparse.Namespace) -> int:
     changes = diff_contracts(load_contracts_file(args.old), load_contracts_file(args.new))
+    loosened = [c for c in changes if c.loosened]
+    failed = any(c.problem for c in changes) or (args.fail_on_loosened and bool(loosened))
     if args.json:
         print(json.dumps({
-            "ok": not any(c.problem for c in changes),
+            "ok": not failed,
+            "loosened": [{"contract_id": c.contract_id, "owner": c.owner, "reasons": c.loosened} for c in loosened],
             "changes": [
                 {"contract_id": c.contract_id, "owner": c.owner, "kind": c.kind,
                  "old_version": c.old_version, "new_version": c.new_version,
@@ -1295,7 +1299,9 @@ def _cmd_diff_contracts(args: argparse.Namespace) -> int:
         for c in changes:
             flag = f"  PROBLEM: {c.problem}" if c.problem else ""
             print(f"{c.owner:<16} {c.contract_id:<36} {c.describe()}{flag}")
-    return 1 if any(c.problem for c in changes) else 0
+    if args.fail_on_loosened and loosened and not args.json:
+        print(f"{len(loosened)} contract(s) loosened; failing because of --fail-on-loosened")
+    return 1 if failed else 0
 
 
 def _cmd_new_profile(args: argparse.Namespace) -> int:
@@ -1898,6 +1904,8 @@ def build_parser() -> argparse.ArgumentParser:
     diff.add_argument("new", type=Path)
     diff.add_argument("--markdown", action="store_true", help="print a Markdown changelog grouped by owner")
     diff.add_argument("--json", action="store_true", help="print one JSON document")
+    diff.add_argument("--fail-on-loosened", action="store_true",
+                      help="exit 1 when a contract is removed or checks less (lower severity, wider bound)")
     diff.set_defaults(func=_cmd_diff_contracts)
 
     new = sub.add_parser("new", help="scaffold an adapter project, or draft a log profile from a sample log")
