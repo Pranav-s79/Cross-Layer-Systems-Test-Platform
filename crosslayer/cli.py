@@ -7,7 +7,7 @@
     crosslayer monitor EVENTS.jsonl|- [--contracts FILE] [--adapter NAME] [--follow] [--fail-fast] [--reorder-ms N] [--json]
                                       evaluate contracts live; each violation is printed when it becomes certain
     crosslayer monitor LOG --raw --adapter textlog --set profile=NAME [--contracts FILE] [--follow]   the same, from a raw log
-    crosslayer replay BUNDLE [--out DIR] [--json]   re-run a bundle's configuration and compare hashes
+    crosslayer replay BUNDLE|DIR [--all] [--out DIR] [--json]   re-run a bundle's configuration and compare hashes
     crosslayer show BUNDLE [--contract ID] [--diagnosis] [--limit N] [--json]   summarize an existing bundle without re-running it
     crosslayer localize BUNDLE|DIR... [--model FILE] [--score] [--min-top1 R] [--min-top3 R] [--json]
     crosslayer learn CAMPAIGN_RESULTS|DIR... --out FILE [--json]
@@ -112,6 +112,7 @@ from crosslayer.core.artifacts.export import ArchiveVerificationError, export_bu
 from crosslayer.core.artifacts.bundle import MANIFEST, load_json, load_manifest, verify_bundle
 from crosslayer.core.artifacts.contract_detail import contract_detail, render_contract_detail
 from crosslayer.core.artifacts.diagnosis_trail import diagnosis_trail, render_diagnosis_trail
+from crosslayer.core.results.index import find_bundles
 from crosslayer.core.artifacts.metrics import (
     bundle_samples,
     index_samples,
@@ -367,30 +368,75 @@ def _cmd_run(args: argparse.Namespace) -> int:
     return exit_.code
 
 
-def _cmd_replay(args: argparse.Namespace) -> int:
-    original = load_manifest(args.bundle)
-    config = args.bundle / "configuration.yaml"
+def _replay_bundle(bundle: Path, out: Path) -> dict[str, Any]:
+    """Re-run one bundle's configuration into ``out`` and compare it with the original."""
+    original = load_manifest(bundle)
+    config = bundle / "configuration.yaml"
     if not config.is_file():
-        raise ConfigError("bundle has no configuration.yaml", location=str(args.bundle))
-    out = args.out if args.out is not None else args.bundle.resolve().parent / "replays"
+        raise ConfigError("bundle has no configuration.yaml", location=str(bundle))
     result = ExperimentRunner(out).run(load_experiment(config))
     m = result.manifest
-    same_config = m["config_hash"] == original["config_hash"]
-    same_events = m["events"]["fingerprint"] == original["events"]["fingerprint"]
+    return {
+        "original": {"run_id": original["run_id"], "verdict": original["verdict"]},
+        "replay": {"run_id": result.run_id, "verdict": result.verdict, "bundle": str(result.bundle_dir)},
+        "config_hash_match": m["config_hash"] == original["config_hash"],
+        "fingerprint_match": m["events"]["fingerprint"] == original["events"]["fingerprint"],
+    }
+
+
+def _replay_ok(doc: dict[str, Any]) -> bool:
+    return bool(doc["config_hash_match"] and doc["fingerprint_match"])
+
+
+def _cmd_replay_all(args: argparse.Namespace) -> int:
+    root = args.bundle
+    if args.out is not None:
+        out = args.out
+    elif (root / MANIFEST).is_file():
+        out = root.resolve().parent / "replays"
+    else:
+        out = root.resolve() / "replays"
+    out_resolved = out.resolve()
+    bundles = [b for b in find_bundles(root) if out_resolved not in b.resolve().parents]
+    if not bundles:
+        raise ConfigError(f"no run bundles (no {MANIFEST}) below this directory", location=str(root))
+    rows: list[dict[str, Any]] = []
+    for bundle in bundles:
+        try:
+            doc = _replay_bundle(bundle, out)
+            rows.append({"bundle": str(bundle), "ok": _replay_ok(doc), **doc})
+        except ConfigError as exc:
+            rows.append({"bundle": str(bundle), "ok": False, "error": str(exc)})
+    differ = sum(1 for r in rows if not r["ok"])
     if args.json:
-        print(json.dumps({
-            "original": {"run_id": original["run_id"], "verdict": original["verdict"]},
-            "replay": {"run_id": result.run_id, "verdict": result.verdict, "bundle": str(result.bundle_dir)},
-            "config_hash_match": same_config,
-            "fingerprint_match": same_events,
-        }, indent=2))
-        return 0 if same_config and same_events else 1
-    print(f"original  {original['run_id']}  verdict={original['verdict']}")
-    print(f"replay    {result.run_id}  verdict={result.verdict}")
-    print(f"config hash        {'match' if same_config else 'DIFFERENT'}")
-    print(f"event fingerprint  {'match' if same_events else 'DIFFERENT'}")
-    print(f"bundle    {result.bundle_dir}")
-    return 0 if same_config and same_events else 1
+        print(json.dumps({"bundles": rows, "total": len(rows), "differ": differ}, indent=2))
+        return 1 if differ else 0
+    for r in rows:
+        if "error" in r:
+            print(f"ERROR      {r['bundle']}  {r['error']}")
+            continue
+        config_state = "match" if r["config_hash_match"] else "DIFFERENT"
+        events_state = "match" if r["fingerprint_match"] else "DIFFERENT"
+        print(f"{'ok' if r['ok'] else 'DIFFERENT':<10} {r['bundle']}  config hash {config_state}, fingerprint {events_state}")
+    print(f"{len(rows)} bundle(s) replayed, {differ} differ")
+    return 1 if differ else 0
+
+
+def _cmd_replay(args: argparse.Namespace) -> int:
+    if args.all:
+        return _cmd_replay_all(args)
+    out = args.out if args.out is not None else args.bundle.resolve().parent / "replays"
+    doc = _replay_bundle(args.bundle, out)
+    ok = _replay_ok(doc)
+    if args.json:
+        print(json.dumps(doc, indent=2))
+        return 0 if ok else 1
+    print(f"original  {doc['original']['run_id']}  verdict={doc['original']['verdict']}")
+    print(f"replay    {doc['replay']['run_id']}  verdict={doc['replay']['verdict']}")
+    print(f"config hash        {'match' if doc['config_hash_match'] else 'DIFFERENT'}")
+    print(f"event fingerprint  {'match' if doc['fingerprint_match'] else 'DIFFERENT'}")
+    print(f"bundle    {doc['replay']['bundle']}")
+    return 0 if ok else 1
 
 
 def _rate(text: str) -> float:
@@ -1387,8 +1433,6 @@ def _verify_one(path: Path, signers: Path | None = None) -> list[str]:
 
 def _verify_targets(paths: list[Path]) -> list[Path]:
     """Bundles, zip archives and every bundle under a directory, in argument order, without repeats."""
-    from crosslayer.core.results.index import find_bundles
-
     targets: list[Path] = []
     for path in paths:
         if path.is_file():
@@ -1787,7 +1831,8 @@ def build_parser() -> argparse.ArgumentParser:
     mutate.set_defaults(func=_cmd_mutate)
 
     replay = sub.add_parser("replay", help="re-run a bundle's configuration and compare hashes")
-    replay.add_argument("bundle", type=Path)
+    replay.add_argument("bundle", type=Path, metavar="BUNDLE|DIR")
+    replay.add_argument("--all", action="store_true", help="replay every bundle under DIR; exit 1 if any differs")
     replay.add_argument("--out", type=Path, help="directory for the new bundle (default: replays/ beside the bundle)")
     replay.add_argument("--json", action="store_true", help="print one JSON document")
     replay.set_defaults(func=_cmd_replay)

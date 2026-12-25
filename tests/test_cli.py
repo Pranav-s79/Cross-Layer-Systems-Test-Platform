@@ -74,6 +74,57 @@ def test_replay_rejects_non_bundle(tmp_path, capsys):
     assert main(["replay", str(tmp_path)]) == 4
 
 
+def _replay_runs(tmp_path):
+    runs = tmp_path / "runs"
+    main(["run", str(EXPERIMENTS / "baseline.yaml"), "--out", str(runs), "--quiet"])
+    main(["run", str(EXPERIMENTS / "fault_silent_drop.yaml"), "--out", str(runs), "--quiet"])
+    return runs
+
+
+def test_replay_all_matching_bundles(tmp_path, capsys):
+    runs = _replay_runs(tmp_path)
+    capsys.readouterr()
+    assert main(["replay", str(runs), "--all"]) == 0
+    out = capsys.readouterr().out
+    assert "2 bundle(s) replayed, 0 differ" in out
+    assert out.count("config hash match, fingerprint match") == 2
+    # Replays land in runs/replays, and a second pass does not replay them again.
+    assert main(["replay", str(runs), "--all", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["total"] == 2
+
+
+def test_replay_all_flags_an_edited_configuration(tmp_path, capsys):
+    runs = _replay_runs(tmp_path)
+    victim = sorted(p for p in runs.iterdir() if p.is_dir())[0]
+    config = victim / "configuration.yaml"
+    text = config.read_text(encoding="utf-8")
+    edited = re.sub(r"^seed: \d+", "seed: 4321", text, count=1, flags=re.M)
+    assert edited != text
+    config.write_text(edited, encoding="utf-8")
+    capsys.readouterr()
+    assert main(["replay", str(runs), "--all", "--json"]) == 1
+    doc = json.loads(capsys.readouterr().out)
+    assert doc["total"] == 2 and doc["differ"] == 1
+    bad = [b for b in doc["bundles"] if not b["ok"]]
+    assert [Path(b["bundle"]).name for b in bad] == [victim.name]
+
+
+def test_replay_all_reports_a_bundle_without_configuration(tmp_path, capsys):
+    runs = _replay_runs(tmp_path)
+    victim = sorted(p for p in runs.iterdir() if p.is_dir())[0]
+    (victim / "configuration.yaml").unlink()
+    capsys.readouterr()
+    assert main(["replay", str(runs), "--all"]) == 1
+    out = capsys.readouterr().out
+    assert "ERROR" in out and "no configuration.yaml" in out and "2 bundle(s) replayed, 1 differ" in out
+
+
+def test_replay_all_empty_directory_exits_4(tmp_path, capsys):
+    (tmp_path / "empty").mkdir()
+    assert main(["replay", str(tmp_path / "empty"), "--all"]) == 4
+    assert main(["replay", str(tmp_path / "missing"), "--all"]) == 4
+
+
 def test_config_error_exit_code(tmp_path, capsys):
     bad = tmp_path / "bad.yaml"
     bad.write_text("schema_version: 1\nname: x\nadapter: nope\nseed: 1\n", encoding="utf-8")
