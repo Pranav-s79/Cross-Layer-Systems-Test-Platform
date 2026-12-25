@@ -450,6 +450,57 @@ def test_lint_fix_suggestions(tmp_path, capsys):
     assert finding["suggestion"] == "change event_type 'packet.recieved' to 'packet.received'"
 
 
+_LEVELS_FILE = """schema_version: 1
+contracts:
+  - {id: a.err, title: t, owner: o, source: proc, destination: proc,
+     rule: {kind: count, select: {event_type: packet.recieved}, min: 1}}
+  - {id: a.warn, title: t, owner: o, severity: critical, on_fail: warn, source: proc, destination: proc,
+     rule: {kind: count, select: {event_type: packet.received}, min: 1}}
+  - {id: a.info, title: t, owner: o, source: proc, destination: proc,
+     rule: {kind: threshold, select: {event_type: packet.processed}, attribute: pipeline.latency_us,
+            aggregate: p99, op: "<=", value: 3000, min_samples: 5}}
+"""
+
+
+def _lint_codes(path, *flags, capsys):
+    code = main(["lint", str(path), "--adapter", "sensor_pipeline", "--json", *flags])
+    doc = json.loads(capsys.readouterr().out)
+    return code, [f["code"] for f in doc["targets"][0]["findings"]], doc["passed"]
+
+
+def test_lint_min_level_filters_findings(tmp_path, capsys):
+    path = tmp_path / "levels.yaml"
+    path.write_text(_LEVELS_FILE, encoding="utf-8")
+    assert _lint_codes(path, capsys=capsys) == (1, ["CL010", "CL002", "CL005"], False)
+    assert _lint_codes(path, "--min-level", "info", capsys=capsys)[1] == ["CL010", "CL002", "CL005"]
+    assert _lint_codes(path, "--min-level", "warning", capsys=capsys)[1] == ["CL010", "CL002"]
+    assert _lint_codes(path, "--min-level", "error", capsys=capsys)[1] == ["CL010"]
+    main(["lint", str(path), "--adapter", "sensor_pipeline", "--min-level", "warning"])
+    out = capsys.readouterr().out
+    assert "CL002" in out and "CL005" not in out and "2 finding(s)" in out
+
+
+def test_lint_min_level_error_ignores_warnings_for_strict(tmp_path, capsys):
+    path = tmp_path / "warn.yaml"
+    path.write_text(_LEVELS_FILE.replace("packet.recieved", "packet.received"), encoding="utf-8")
+    assert _lint_codes(path, "--strict", capsys=capsys) == (1, ["CL002", "CL005"], False)
+    assert _lint_codes(path, "--strict", "--min-level", "error", capsys=capsys) == (0, [], True)
+    assert _lint_codes(path, "--strict", "--min-level", "warning", capsys=capsys) == (1, ["CL002"], False)
+
+
+def test_lint_min_level_does_not_hide_errors_from_exit_code(tmp_path, capsys):
+    path = tmp_path / "levels.yaml"
+    path.write_text(_LEVELS_FILE, encoding="utf-8")
+    assert _lint_codes(path, "--min-level", "error", capsys=capsys)[0] == 1
+
+
+def test_lint_min_level_rejects_unknown_level(capsys):
+    with pytest.raises(SystemExit) as exc:
+        main(["lint", "experiments/reference/baseline.yaml", "--min-level", "fatal"])
+    assert exc.value.code == 4
+    assert "unknown level 'fatal'; use one of error, warning, info" in capsys.readouterr().err
+
+
 def test_test_contracts_json_output(capsys):
     import json
 

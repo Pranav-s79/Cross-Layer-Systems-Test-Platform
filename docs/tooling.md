@@ -56,6 +56,12 @@ crosslayer lint experiments/reference/*.yaml --strict      # experiments
 crosslayer lint contracts.yaml --adapter sensor_pipeline   # contract file + adapter
 ```
 
+`--min-level error|warning|info` (default `info`) hides findings below that
+level from the text and `--json` output and from the `--strict` exit decision,
+so a team adopting contracts gradually can gate on errors first:
+`--strict --min-level error` exits 0 while only warnings remain. Errors always
+fail the run.
+
 `--json` prints `passed` and per-target `findings` (`code`, `level`,
 `contract_id`, `message`) instead of text.
 
