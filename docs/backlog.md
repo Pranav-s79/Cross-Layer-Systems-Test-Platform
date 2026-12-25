@@ -447,7 +447,7 @@ with a one-line reason and take the next one.
   any, else 0. Tests: a freshly written directory passes, an edited schema and
   a deleted schema each exit 1 and are named; mention it in CONTRIBUTING.md
   next to the `--write` step.
-- [ ] **`crosslayer lint --min-level error|warning|info`.** `lint` prints every
+- [x] **`crosslayer lint --min-level error|warning|info`.** `lint` prints every
   finding, so a team adopting contracts gradually cannot start by gating on
   errors only. Add `--min-level` (default `info`) that hides lower findings
   from the text and `--json` output and from the `--strict` exit decision.

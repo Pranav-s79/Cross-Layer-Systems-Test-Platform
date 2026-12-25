@@ -45,6 +45,10 @@ class LintLevel(StrEnum):
     WARNING = "warning"
     INFO = "info"
 
+    def at_least(self, minimum: "LintLevel") -> bool:
+        """True when this level is as severe as ``minimum`` or more (error > warning > info)."""
+        return _LEVEL_ORDER[self] <= _LEVEL_ORDER[minimum]
+
 
 _LEVEL_ORDER = {LintLevel.ERROR: 0, LintLevel.WARNING: 1, LintLevel.INFO: 2}
 

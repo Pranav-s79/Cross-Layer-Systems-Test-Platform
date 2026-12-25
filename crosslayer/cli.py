@@ -1045,6 +1045,7 @@ def _cmd_lint(args: argparse.Namespace) -> int:
             targets.append((str(path), lint_contract_file(path, args.adapter)))
 
     worst = 0
+    targets = [(label, [f for f in findings if f.level.at_least(args.min_level)]) for label, findings in targets]
     for label, findings in targets:
         if not args.json:
             print(f"{label}: {len(findings)} finding(s)")
@@ -1090,6 +1091,14 @@ def _severity(text: str) -> Criticality:
     except ValueError:
         raise argparse.ArgumentTypeError(
             f"unknown severity {text!r}; use one of {', '.join(c.value for c in Criticality)}") from None
+
+
+def _lint_level(text: str) -> LintLevel:
+    try:
+        return LintLevel(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(
+            f"unknown level {text!r}; use one of {', '.join(lv.value for lv in LintLevel)}") from None
 
 
 def _retries(text: str) -> int:
@@ -1959,6 +1968,9 @@ def build_parser() -> argparse.ArgumentParser:
     lint.add_argument("files", type=Path, nargs="+")
     lint.add_argument("--adapter", help="check contract files against this adapter's catalog and subsystems")
     lint.add_argument("--strict", action="store_true", help="treat warnings as failures")
+    lint.add_argument("--min-level", type=_lint_level, default=LintLevel.INFO, metavar="LEVEL",
+                      help="hide findings below this level (error, warning or info; default info); "
+                           "hidden findings never affect the exit code")
     lint.add_argument("--json", action="store_true", help="print one JSON document instead of text")
     lint.add_argument("--fix-suggestions", action="store_true",
                       help="print a suggested change under findings that have an obvious remedy (files are not edited)")
