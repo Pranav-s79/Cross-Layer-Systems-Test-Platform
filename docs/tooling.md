@@ -100,6 +100,7 @@ honest against real output.
 ```sh
 crosslayer schema contracts            # print one schema
 crosslayer schema --write schemas/     # regenerate the checked-in copies
+crosslayer schema --check schemas/     # exit 1 if any copy is missing or stale
 ```
 
 With the YAML language server (for example Red Hat YAML in VS Code), add this
