@@ -439,6 +439,9 @@ hash, so `crosslayer replay` reproduces it. It combines with `--seed` and
 crosslayer run experiments/reference/baseline.yaml --set packets=800 --dry-run
 ```
 
+`crosslayer replay runs --all` replays every bundle under a directory and exits 1 if any
+config hash or event fingerprint differs; see [run-bundle.md](run-bundle.md).
+
 `crosslayer run EXPERIMENT --fail-on SEVERITY` (`critical`, `major`, `minor`)
 sets the exit code from failing contracts at or above that severity only.
 A FAIL whose failing contracts are all lower prints `verdict FAIL` as usual

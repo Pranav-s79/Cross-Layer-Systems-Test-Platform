@@ -431,7 +431,7 @@ with a one-line reason and take the next one.
   handling stays as in the existing diff; document in
   `docs/contract-language.md` and `docs/tooling.md`.
 
-- [ ] **`crosslayer replay --all DIR`.** `replay` re-runs one bundle, so
+- [x] **`crosslayer replay --all DIR`.** `replay` re-runs one bundle, so
   checking that a whole `runs/` directory is reproducible means a shell loop.
   With `--all`, replay every bundle found under DIR (a directory containing
   `manifest.json`), print one line per bundle (config hash and fingerprint

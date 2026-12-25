@@ -55,6 +55,12 @@ style (`crosslayer/core/artifacts/web.py`).
   `configuration.yaml` on any OS, then compares config hash and event
   fingerprint with the original. Exit 0 if both match, 1 otherwise. `--json` prints
   `config_hash_match` and `fingerprint_match`.
+* **Replay a directory:** `crosslayer replay DIR --all [--out DIR] [--json]` replays every
+  bundle under `DIR` (replays go to `DIR/replays`, which later passes skip) and prints one line
+  per bundle with config hash and fingerprint `match` or `DIFFERENT`, then a total. A bundle
+  that cannot be replayed (for example no `configuration.yaml`) is listed as `ERROR` and counts
+  as differing. Exit 0 if all match, 1 if any differs, 4 if `DIR` has no bundles. `--json`
+  prints `bundles` (each with `ok`), `total` and `differ`.
 * **Summary:** `crosslayer show <bundle> [--limit N] [--json]` prints the verdict, per-contract table, first violations, and the first failing event (raw line, plus observed vs reference values for attribute pairs named `<p>.ref_<n>` / `<n>_ref`) from `manifest.json`, `contracts.json` and `normalized_events.jsonl`. `--json` adds it as `first_failure`. It runs nothing.
 * **One contract:** `crosslayer show <bundle> --contract ID [--limit N] [--json]` prints that contract's severity, owner, boundary, stats and findings (`--limit` caps the findings, default 5). Each evidence reference is resolved to the raw line it points at, or to the event's attributes when the raw file is missing. An unknown id exits 4 and lists the bundle's contract ids.
 * **Diagnosis trail:** `crosslayer show <bundle> --diagnosis [--json]` adds the trail `crosslayer diagnose` wrote to `<bundle>.diagnosis/diagnosis.json`: each action run with its verdict and outcome, the probability of the suspect it left on top before and after (the first step starts from the localization), and the final suspect. A bundle never diagnosed prints `diagnosis none`; with `--json`, `diagnosis` is `null`. An unreadable trail exits 4 naming the file. Without the flag the output is unchanged.
