@@ -431,6 +431,30 @@ with a one-line reason and take the next one.
   handling stays as in the existing diff; document in
   `docs/contract-language.md` and `docs/tooling.md`.
 
+- [ ] **`crosslayer replay --all DIR`.** `replay` re-runs one bundle, so
+  checking that a whole `runs/` directory is reproducible means a shell loop.
+  With `--all`, replay every bundle found under DIR (a directory containing
+  `manifest.json`), print one line per bundle (config hash and fingerprint
+  match or differ) and a total, and exit 1 if any bundle differs, 4 if DIR has
+  no bundles. `--json` lists `bundles` with `ok`. Tests: two matching
+  sensor-pipeline bundles exit 0, one with an edited `configuration.yaml`
+  exits 1, an empty directory exits 4; document in `docs/run-bundle.md` and
+  `docs/tooling.md`.
+- [ ] **`crosslayer schema --check DIR`.** `schema --write DIR` regenerates the
+  JSON Schemas, but only the drift test tells a contributor that the committed
+  copies are stale. Add `--check DIR`: compare each generated schema with the
+  file in DIR, print the names of missing or differing files, and exit 1 if
+  any, else 0. Tests: a freshly written directory passes, an edited schema and
+  a deleted schema each exit 1 and are named; mention it in CONTRIBUTING.md
+  next to the `--write` step.
+- [ ] **`crosslayer lint --min-level error|warning|info`.** `lint` prints every
+  finding, so a team adopting contracts gradually cannot start by gating on
+  errors only. Add `--min-level` (default `info`) that hides lower findings
+  from the text and `--json` output and from the `--strict` exit decision.
+  Tests: a file with one error and one warning under each level; `--strict`
+  with `--min-level error` exits 0 when only warnings remain; document in
+  `docs/tooling.md`.
+
 Coverage-only items below are lower priority: take them only when no
 capability item above is open, and prefer folding such tests into a feature.
 
