@@ -222,6 +222,21 @@ def test_test_contracts_command(capsys):
     assert "coverage: 9/9" in capsys.readouterr().out
 
 
+def test_schema_check(tmp_path, capsys):
+    assert main(["schema", "--write", str(tmp_path)]) == 0
+    capsys.readouterr()
+    assert main(["schema", "--check", str(tmp_path)]) == 0
+    assert "up to date" in capsys.readouterr().out
+    (tmp_path / "contracts.schema.json").write_text("{}\n", encoding="utf-8")
+    (tmp_path / "mutation.schema.json").unlink()
+    assert main(["schema", "--check", str(tmp_path)]) == 1
+    out = capsys.readouterr().out
+    assert "differs: " in out and "contracts.schema.json" in out
+    assert "missing: " in out and "mutation.schema.json" in out
+    assert "experiment.schema.json" not in out
+    assert main(["schema", "--check", str(tmp_path / "nope")]) == 1
+
+
 def test_schema_command(tmp_path, capsys):
     import json
 

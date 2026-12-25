@@ -14,6 +14,7 @@ All notable changes are recorded here, in the
 
 **Added**
 
+- `crosslayer schema --check DIR` names the schema files in DIR that are missing or differ from the generated ones and exits 1.
 - `crosslayer replay DIR --all` replays every bundle under a directory and exits 1 if any differs; `--json` lists `bundles` with `ok`.
 - `crosslayer diff-contracts --fail-on-loosened` exits 1 when a contract is removed or checks less (lower severity, relaxed `on_fail`, widened threshold, `within_ms` or `count` bound, added `precondition` or `when`); `--json` gains a `loosened` list.
 - `crosslayer shrink`: reduces a failing run's trace to the few events that break a contract, and prints them as a contract test.

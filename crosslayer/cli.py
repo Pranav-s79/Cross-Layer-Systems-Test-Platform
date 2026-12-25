@@ -32,7 +32,7 @@
     crosslayer contracts unused BUNDLE FILE... [--json]  contracts with nothing to check (exit 1 if any)
     crosslayer test-contracts FILE... run contract tests (known-good / known-bad traces); --json, --junit PATH
     crosslayer lint FILE...           static checks; --adapter for catalog checks, --strict, --json
-    crosslayer schema [NAME]          JSON Schemas for editors (--write DIR)
+    crosslayer schema [NAME]          JSON Schemas for editors (--write DIR, --check DIR)
     crosslayer diff-contracts OLD NEW [--json] per-owner changelog; fails on unversioned semantic changes
                                              (--fail-on-loosened also fails on removed or weakened contracts)
     crosslayer new adapter NAME       scaffold a working adapter project (--dir DIR)
@@ -1402,7 +1402,27 @@ def _schema_text(name: str) -> str:
     return json.dumps(_schemas()[name](), indent=2) + "\n"
 
 
+def _check_schemas(directory: Path) -> int:
+    """Compare every generated schema with the file in ``directory``."""
+    stale: list[str] = []
+    for name in _schemas():
+        path = directory / f"{name}.schema.json"
+        if not path.is_file():
+            stale.append(f"missing: {path}")
+        elif path.read_bytes().replace(b"\r\n", b"\n") != _schema_text(name).encode("utf-8"):
+            stale.append(f"differs: {path}")
+    for line in stale:
+        print(line)
+    if stale:
+        print(f"{len(stale)} schema file(s) out of date; run: crosslayer schema --write {directory}")
+        return 1
+    print(f"schemas in {directory} are up to date")
+    return 0
+
+
 def _cmd_schema(args: argparse.Namespace) -> int:
+    if args.check:
+        return _check_schemas(args.check)
     if args.write:
         args.write.mkdir(parents=True, exist_ok=True)
         for name in _schemas():
@@ -1963,6 +1983,10 @@ def build_parser() -> argparse.ArgumentParser:
     schema = sub.add_parser("schema", help="print or write JSON Schemas for editor validation")
     schema.add_argument("name", nargs="?", choices=sorted(_schemas()))
     schema.add_argument("--write", type=Path, metavar="DIR", help="write every schema into DIR")
+    schema.add_argument(
+        "--check", type=Path, metavar="DIR",
+        help="exit 1 if any schema file in DIR is missing or differs from the generated one",
+    )
     schema.set_defaults(func=_cmd_schema)
 
     verify = sub.add_parser("verify", help="verify a bundle against its manifest hashes")

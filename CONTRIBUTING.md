@@ -43,6 +43,7 @@ experiment, or contract-test format, run:
 crosslayer schema --write schemas
 ```
 
+`crosslayer schema --check schemas` lists missing or stale files and exits 1.
 A drift test fails if the committed files are out of date.
 
 ## Add an adapter

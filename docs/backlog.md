@@ -440,7 +440,7 @@ with a one-line reason and take the next one.
   sensor-pipeline bundles exit 0, one with an edited `configuration.yaml`
   exits 1, an empty directory exits 4; document in `docs/run-bundle.md` and
   `docs/tooling.md`.
-- [ ] **`crosslayer schema --check DIR`.** `schema --write DIR` regenerates the
+- [x] **`crosslayer schema --check DIR`.** `schema --write DIR` regenerates the
   JSON Schemas, but only the drift test tells a contributor that the committed
   copies are stale. Add `--check DIR`: compare each generated schema with the
   file in DIR, print the names of missing or differing files, and exit 1 if
