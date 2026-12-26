@@ -298,6 +298,65 @@ def test_outputs_are_written_and_the_command_gates_on_the_score(tmp_path, capsys
             main(["mutate", path, "--sample", bad])
 
 
+def _patched_main(monkeypatch):
+    import crosslayer.core.mutation.campaign as campaign_mod
+
+    original = campaign_mod.CampaignRunner.__init__
+
+    def init(self, output_root, **kwargs):
+        original(self, output_root, **{**kwargs, "runner_factory": _factory()})
+
+    monkeypatch.setattr(campaign_mod.CampaignRunner, "__init__", init)
+
+
+def test_junit_has_one_testcase_per_mutant_and_the_exit_code_is_unchanged(tmp_path, capsys, monkeypatch):
+    import xml.etree.ElementTree as ET
+
+    _patched_main(monkeypatch)
+    path, out, junit = str(_files(tmp_path)), str(tmp_path / "out"), tmp_path / "ci" / "mutants.xml"
+    assert main(["mutate", path, "--out", out, "--min-score", "0.5", "--junit", str(junit)]) == 1
+    assert "output" in capsys.readouterr().out
+    suite = ET.parse(junit).getroot()
+    assert (suite.get("tests"), suite.get("failures"), suite.get("errors"), suite.get("skipped")) == ("8", "2", "1", "2")
+    cases = {c.get("name"): c for c in suite.iter("testcase")}
+    assert set(cases) == set(EXPECTED)
+    for mutant_id, status in EXPECTED.items():
+        kinds = {child.tag for child in cases[mutant_id]}
+        want = {"killed": set(), "timeout": set(), "survived": {"failure"}, "inconclusive": {"failure"},
+                "error": {"error"}, "identical": {"skipped"}, "stillborn": {"skipped"}}[status]
+        assert kinds == want, mutant_id
+    failure = cases["sys.v:3:1:rel"].find("failure")
+    assert failure is not None and "sys.v:3:1:rel" in failure.get("message", "") and "line 3" in (failure.text or "")
+    error = cases["sys.v:7:1:neg"].find("error")
+    assert error is not None and "parser exploded" in error.get("message", "")
+    # the same campaign without the flag gives the same exit code
+    assert main(["mutate", path, "--out", out, "--min-score", "0.5"]) == 1
+
+
+def test_junit_is_written_when_the_score_gate_fails_and_a_passing_campaign_has_no_failures(tmp_path, monkeypatch):
+    import xml.etree.ElementTree as ET
+
+    _patched_main(monkeypatch)
+    path, out = str(_files(tmp_path)), str(tmp_path / "out")
+    junit = tmp_path / "gate.xml"
+    assert main(["mutate", path, "--out", out, "--min-score", "0.9", "--junit", str(junit)]) == 1
+    assert ET.parse(junit).getroot().get("failures") == "2"
+    clean = tmp_path / "clean.xml"
+    assert main(["mutate", path, "--out", out, "--only", "sys.v:1:1:drop,sys.v:2:1:drop", "--junit", str(clean)]) == 0
+    suite = ET.parse(clean).getroot()
+    assert (suite.get("tests"), suite.get("failures"), suite.get("errors")) == ("2", "0", "0")
+
+
+def test_junit_path_is_checked_before_the_campaign_runs(tmp_path, capsys, monkeypatch):
+    _patched_main(monkeypatch)
+    path, out = str(_files(tmp_path)), tmp_path / "out"
+    assert main(["mutate", path, "--out", str(out), "--junit", str(tmp_path)]) == 4
+    assert "--junit" in capsys.readouterr().err
+    assert main(["mutate", path, "--list", "--junit", str(tmp_path / "x.xml")]) == 4
+    assert "--list runs nothing, so it writes no --junit file" in capsys.readouterr().err
+    assert not out.exists() and not (tmp_path / "x.xml").exists()
+
+
 # -- nothing that goes wrong in the harness may flatter the score --------------------
 
 

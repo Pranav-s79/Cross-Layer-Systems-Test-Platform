@@ -462,7 +462,7 @@ with a one-line reason and take the next one.
   `suite --junit` uses. Tests: a passing and a failing reference run parse as
   valid XML with the expected counts; the exit code is unchanged by the flag;
   document in `docs/tooling.md`.
-- [ ] **`crosslayer mutate --junit PATH`.** A CI job that gates on mutation
+- [x] **`crosslayer mutate --junit PATH`.** A CI job that gates on mutation
   score gets only an exit code today. Add `--junit PATH` with one
   `<testcase>` per mutant (name = mutant id): killed mutants pass, survivors
   are `<failure>` naming the mutant, and errored mutants are `<error>`.

@@ -14,6 +14,7 @@ All notable changes are recorded here, in the
 
 **Added**
 
+- `crosslayer mutate --junit PATH` writes one JUnit test case per mutant: survivors fail, harness errors error, excluded mutants are skipped.
 - `crosslayer run --junit PATH` writes the run's JUnit XML (one test case per contract) for CI dashboards.
 - `crosslayer lint --min-level error|warning|info` hides findings below a level, including from the `--strict` exit decision.
 - `crosslayer schema --check DIR` names the schema files in DIR that are missing or differ from the generated ones and exits 1.

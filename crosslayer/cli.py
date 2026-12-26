@@ -14,7 +14,7 @@
                                       ranked fault hypotheses; --score: accuracy against fault labels
     crosslayer diagnose BUNDLE|DIR... [--budget N] [--threshold P] [--all] [--min-top1 R] [--json]
                                       run the follow-up experiments that best separate the suspects
-    crosslayer mutate CAMPAIGN [-j N] [--sample N] [--seed S] [--only ID,...] [--min-score R] [--shard I/N [--durations FILE]] [--list] [--json]
+    crosslayer mutate CAMPAIGN [-j N] [--sample N] [--seed S] [--only ID,...] [--min-score R] [--junit PATH] [--shard I/N [--durations FILE]] [--list] [--json]
                                       inject many small faults; how many does the battery catch?
     crosslayer merge DIR... [--out DIR] [--min-score R] [--junit PATH] [--summary-json PATH] [--summary-md PATH] [--json]
                                       one result from the outputs of every --shard; a missing one is an error
@@ -1282,6 +1282,10 @@ def _cmd_mutate(args: argparse.Namespace) -> int:
         raise ConfigError("--durations balances shards; give --shard I/N as well")
     if args.shard is not None and args.min_score is not None:
         raise ConfigError("a shard's score is not the campaign's; give --min-score to `crosslayer merge`")
+    if args.junit is not None:
+        if args.list:
+            raise ConfigError("--list runs nothing, so it writes no --junit file")
+        _check_writable(args.junit, "--junit")  # before the campaign, not after it
     runner = CampaignRunner(args.out, jobs=args.jobs, only=only or None, shard=args.shard, durations=args.durations)
     if args.list:
         chosen = runner.chosen(campaign, runner.population(campaign))
@@ -1302,6 +1306,10 @@ def _cmd_mutate(args: argparse.Namespace) -> int:
             print(f"  ... {sum(tally.values())} mutants: " + ", ".join(f"{n} {s}" for s, n in sorted(tally.items())))
 
     outcome = runner.run(campaign, on_result=show)
+    if args.junit is not None:
+        from crosslayer.core.mutation.junit import render_junit
+
+        args.junit.write_text(render_junit(outcome.results), encoding="utf-8", newline="\n")
     return report_campaign(outcome, args)
 
 
@@ -1866,6 +1874,8 @@ def build_parser() -> argparse.ArgumentParser:
     mutate.add_argument("--only", action="append", type=_id_list, metavar="ID[,ID...]",
                         help="run only these mutants (repeatable)")
     mutate.add_argument("--min-score", type=_rate, metavar="R", help="exit 1 if the mutation score is below R (0-1)")
+    mutate.add_argument("--junit", type=Path, metavar="PATH",
+                        help="also write JUnit XML with one test per mutant: survivors fail, errors error")
     mutate.add_argument("--list", action="store_true", help="list the selected mutants without running them")
     mutate.add_argument("--json", action="store_true", help="print one JSON document")
     _add_shard_args(mutate, "an earlier results.json of the campaign")
