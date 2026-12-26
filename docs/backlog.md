@@ -454,6 +454,28 @@ with a one-line reason and take the next one.
   Tests: a file with one error and one warning under each level; `--strict`
   with `--min-level error` exits 0 when only warnings remain; document in
   `docs/tooling.md`.
+- [ ] **`crosslayer run --junit PATH`.** `suite` and `test-contracts` write
+  JUnit XML for CI dashboards, but a single `run` cannot. Add `--junit PATH`
+  that writes one `<testcase>` per contract result (classname = experiment
+  name, name = contract id); FAIL becomes `<failure>` carrying the first
+  violation, INCONCLUSIVE and SKIPPED become `<skipped>`. Reuse the writer
+  `suite --junit` uses. Tests: a passing and a failing reference run parse as
+  valid XML with the expected counts; the exit code is unchanged by the flag;
+  document in `docs/tooling.md`.
+- [ ] **`crosslayer mutate --junit PATH`.** A CI job that gates on mutation
+  score gets only an exit code today. Add `--junit PATH` with one
+  `<testcase>` per mutant (name = mutant id): killed mutants pass, survivors
+  are `<failure>` naming the mutant, and errored mutants are `<error>`.
+  Tests: a small campaign with one survivor produces exactly one failure;
+  `--min-score` still decides the exit code; document in `docs/tooling.md`.
+- [ ] **`crosslayer index runs --contract ID`.** `history` follows one
+  contract, but `index runs` cannot answer "which runs evaluated this
+  contract and failed it". Add `--contract ID` (repeatable, any match) that
+  keeps only runs with a result for that id, combinable with `--verdict`
+  applied to the contract's own result when `--contract` is given. Reject an
+  id the index has never seen with exit 4 and a message naming it. Tests:
+  filter by contract, by contract plus verdict, unknown id, and the `--json`
+  output; document in `docs/tooling.md`.
 
 Coverage-only items below are lower priority: take them only when no
 capability item above is open, and prefer folding such tests into a feature.
