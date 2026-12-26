@@ -131,6 +131,20 @@ line has changed since is stale, a config error (exit 4).
 The command exits 1 if the score is below `--min-score`, if a mutant ended in
 `error`, or if a review was wrong.
 
+`--junit PATH` also writes JUnit XML for CI dashboards: one test case per mutant
+(classname = campaign, name = mutant id), written before the exit code is decided.
+
+| Mutant status | JUnit |
+|---|---|
+| `killed`, `timeout` | passes |
+| `survived`, `inconclusive` | `<failure>` naming the mutant, with its source line and the change |
+| `error` | `<error>` with the harness note |
+| `stillborn`, `identical`, `equivalent` | `<skipped>` (excluded from the score) |
+
+The report does not apply `--min-score`; the exit code does. A directory or
+unwritable `PATH`, or `--list`, is a config error (exit 4) before anything runs.
+`crosslayer merge` does not write it.
+
 ## Fault types (RTL)
 
 | Operator | Change |
