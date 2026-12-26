@@ -1,6 +1,6 @@
 """Command-line entry point.
 
-    crosslayer run EXPERIMENT [--out DIR] [--seed N] [--fail-on SEVERITY] [--waivers FILE] [--json | --watch]
+    crosslayer run EXPERIMENT [--out DIR] [--seed N] [--fail-on SEVERITY] [--waivers FILE] [--junit PATH] [--json | --watch]
     crosslayer suite SUITE [--out DIR] [--fail-fast] [--retries N] [--fail-on SEVERITY] [--waivers FILE] [--only ID[,ID...] | --since-ref REF] [--junit PATH] [--summary-json PATH] [--summary-md PATH] [--shard I/N [--durations FILE]] [-j N]
                                       experiments in dependency order, with expected verdicts
     crosslayer suite SUITE --list [--only ID[,ID...] | --since-ref REF] [--json]   print the plan, run nothing
@@ -264,8 +264,8 @@ def _poll_wait() -> bool:
 
 
 def _cmd_run_watch(args: argparse.Namespace) -> int:
-    if args.json or args.dry_run:
-        flag = "--json" if args.json else "--dry-run"
+    if args.json or args.dry_run or args.junit is not None:
+        flag = "--json" if args.json else "--dry-run" if args.dry_run else "--junit"
         raise ConfigError(f"--watch cannot be combined with {flag}", location=str(args.experiment))
     loaded: ExperimentConfig | None = None
 
@@ -306,6 +306,10 @@ def _cmd_run(args: argparse.Namespace) -> int:
         experiment = experiment.with_parameters(parse_overrides(args.set))
     if args.waivers:
         load_waivers(args.waivers)  # a mistake in it must not cost a run
+    if args.junit is not None:
+        if args.dry_run:
+            raise ConfigError("--dry-run runs nothing, so it writes no --junit file", location=str(args.experiment))
+        _check_writable(args.junit, "--junit")  # before the run, not after it
     runner = ExperimentRunner(args.out)
     if args.dry_run and args.json:
         plan = runner.plan(experiment)
@@ -337,6 +341,10 @@ def _cmd_run(args: argparse.Namespace) -> int:
     m = result.manifest
     exit_ = _judge_run(result, args)
     verdict = exit_.judgement.verdict
+    if args.junit is not None:
+        # The bundle's junit.xml is the same document `suite` and `merge` read.
+        args.junit.write_text((result.bundle_dir / "junit.xml").read_text(encoding="utf-8"),
+                              encoding="utf-8", newline="\n")
 
     if args.json:
         print(json.dumps(_run_document(result, exit_), indent=2))
@@ -356,6 +364,8 @@ def _cmd_run(args: argparse.Namespace) -> int:
             print(f"  {r.verdict.upper():<12} {r.contract.id:<{width}}  {r.summary}")
         print()
     print(f"bundle    {result.bundle_dir}")
+    if args.junit is not None:
+        print(f"junit     {args.junit}")
     for use in exit_.judgement.applied:
         print(f"waived    {use.waiver.describe()}: {use.violations} violations")
     for message in waiver_messages(exit_.waivers):
@@ -1808,6 +1818,8 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--watch", action="store_true",
                      help="re-run into a new bundle whenever the experiment, its contract files or its inputs "
                           "change; Ctrl-C exits with the last run's code")
+    run.add_argument("--junit", type=Path, metavar="PATH",
+                     help="also write the run's JUnit XML (one test case per contract) to PATH")
     run.add_argument("--quiet", action="store_true", help="do not list per-contract results")
     run.add_argument("--json", action="store_true",
                      help="print one JSON document on stdout (with --dry-run: the plan) instead of the text summary")

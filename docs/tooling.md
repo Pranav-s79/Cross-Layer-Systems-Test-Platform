@@ -418,6 +418,13 @@ With `--dry-run` it prints the plan instead (`dry_run`, `experiment`,
 `adapter`, `mode`, `faults`, `overrides`, `contracts`). A configuration error
 still exits 4 with the message on stderr and nothing on stdout.
 
+`crosslayer run EXPERIMENT --junit PATH` also writes the run's JUnit XML to
+PATH: one `<testcase>` per contract (classname `crosslayer.<owner>`, name = contract
+id). FAIL is a `<failure>` with the first violation; INCONCLUSIVE, SKIPPED and
+warn-only failures are `<skipped>`. It is a copy of the bundle's `junit.xml`. The
+path is checked before the run; the exit code is unchanged. `--dry-run` and
+`--watch` reject it.
+
 ## Watch mode
 
 `crosslayer run EXPERIMENT --watch` runs once, then polls every second the

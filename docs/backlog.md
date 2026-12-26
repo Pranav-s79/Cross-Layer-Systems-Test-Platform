@@ -454,7 +454,7 @@ with a one-line reason and take the next one.
   Tests: a file with one error and one warning under each level; `--strict`
   with `--min-level error` exits 0 when only warnings remain; document in
   `docs/tooling.md`.
-- [ ] **`crosslayer run --junit PATH`.** `suite` and `test-contracts` write
+- [x] **`crosslayer run --junit PATH`.** `suite` and `test-contracts` write
   JUnit XML for CI dashboards, but a single `run` cannot. Add `--junit PATH`
   that writes one `<testcase>` per contract result (classname = experiment
   name, name = contract id); FAIL becomes `<failure>` carrying the first
