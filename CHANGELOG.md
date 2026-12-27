@@ -14,6 +14,7 @@ All notable changes are recorded here, in the
 
 **Added**
 
+- `crosslayer index runs --contract ID` (repeatable) lists the runs that evaluated a contract; with it `--verdict` matches the contract's own verdict, so "which runs failed this contract" is one command.
 - `crosslayer mutate --junit PATH` writes one JUnit test case per mutant: survivors fail, harness errors error, excluded mutants are skipped.
 - `crosslayer run --junit PATH` writes the run's JUnit XML (one test case per contract) for CI dashboards.
 - `crosslayer lint --min-level error|warning|info` hides findings below a level, including from the `--strict` exit decision.
