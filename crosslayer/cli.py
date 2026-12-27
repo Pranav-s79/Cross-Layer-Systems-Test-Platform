@@ -54,7 +54,7 @@
                                       check indexed bundles still exist and match their manifests
     crosslayer index summary [--db FILE] [--json]
                                       run counts, date range, verdicts, vanished bundles, most-failing contracts
-    crosslayer index runs [--db FILE] [--experiment N] [--verdict V] [--since D] [--limit N] [--json]
+    crosslayer index runs [--db FILE] [--experiment N] [--contract ID]... [--verdict V] [--since D] [--limit N] [--json]
     crosslayer history CONTRACT_ID [--experiment N] [--verdict V] [--since D] [--db FILE] [--limit N] [--json]
                                       one contract's verdicts over time, from the index
     crosslayer history --owner NAME [--experiment N] [--since D] [--db FILE] [--limit DAYS] [--json]
@@ -1678,7 +1678,12 @@ def _cmd_index(args: argparse.Namespace) -> int:
         return 0
     since = parse_since(args.since) if args.since else None
     with RunIndex(args.db) as index:
-        runs = index.runs(experiment=args.experiment, verdict=args.verdict, since=since, limit=args.limit)
+        wanted = list(dict.fromkeys(args.contract))
+        unknown = [c for c in wanted if c not in index.known_contracts()]
+        if unknown:
+            raise ConfigError(f"no contract {', '.join(repr(c) for c in unknown)} in the index", location=str(args.db))
+        runs = index.runs(experiment=args.experiment, verdict=args.verdict, since=since, limit=args.limit,
+                          contracts=wanted)
     if args.json:
         print(json.dumps({"runs": runs}, indent=2))
         return 0
@@ -2084,7 +2089,12 @@ def build_parser() -> argparse.ArgumentParser:
     runs = index_sub.add_parser("runs", help="list indexed runs, newest first")
     runs.add_argument("--db", type=Path, default=DEFAULT_DB, help=f"index file (default: {DEFAULT_DB})")
     runs.add_argument("--experiment", help="only this experiment name")
-    runs.add_argument("--verdict", choices=["pass", "fail", "inconclusive", "error"], help="only this run verdict")
+    runs.add_argument("--contract", action="append", default=[], metavar="ID",
+                      help="only runs with a result for this contract id (repeatable, any match); "
+                           "--verdict then applies to that contract's result")
+    runs.add_argument("--verdict", type=_verdict_name, metavar="V",
+                      help="only this run verdict, or with --contract this contract verdict ("
+                           + "|".join(v.value for v in Verdict) + ")")
     runs.add_argument("--since", metavar="DATE", help="only runs started at or after YYYY-MM-DD or an ISO date-time (UTC)")
     runs.add_argument("--limit", type=_positive, default=None, metavar="N", help="at most N runs")
     runs.add_argument("--json", action="store_true", help="print one JSON document")

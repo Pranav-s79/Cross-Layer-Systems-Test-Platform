@@ -468,7 +468,7 @@ with a one-line reason and take the next one.
   are `<failure>` naming the mutant, and errored mutants are `<error>`.
   Tests: a small campaign with one survivor produces exactly one failure;
   `--min-score` still decides the exit code; document in `docs/tooling.md`.
-- [ ] **`crosslayer index runs --contract ID`.** `history` follows one
+- [x] **`crosslayer index runs --contract ID`.** `history` follows one
   contract, but `index runs` cannot answer "which runs evaluated this
   contract and failed it". Add `--contract ID` (repeatable, any match) that
   keeps only runs with a result for that id, combinable with `--verdict`

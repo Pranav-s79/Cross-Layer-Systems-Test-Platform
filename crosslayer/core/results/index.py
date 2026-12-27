@@ -25,7 +25,7 @@ import sqlite3
 import urllib.parse
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any, Iterable, Sequence
 
 from crosslayer.core.artifacts.bundle import MANIFEST, load_json, load_manifest, verify_bundle
 from crosslayer.core.errors import ConfigError
@@ -519,9 +519,20 @@ class RunIndex:
         return counts
 
     def runs(self, *, experiment: str | None = None, verdict: str | None = None, since: str | None = None,
-             limit: int | None = None) -> list[dict[str, Any]]:
-        """Runs, newest first. ``since`` is a normalized timestamp (see :func:`parse_since`)."""
-        where, params = self._filters(experiment=experiment, verdict=verdict, since=since)
+             limit: int | None = None, contracts: Sequence[str] = ()) -> list[dict[str, Any]]:
+        """Runs, newest first. ``since`` is a normalized timestamp (see :func:`parse_since`).
+
+        With ``contracts``, only runs that have a result for at least one of those ids are kept, and
+        ``verdict`` then applies to that contract's own result instead of the run's.
+        """
+        where, params = self._filters(experiment=experiment, verdict=None if contracts else verdict, since=since)
+        if contracts:
+            sub = f"SELECT run_id FROM contract_results WHERE contract_id IN ({','.join('?' * len(contracts))})"
+            params.extend(contracts)
+            if verdict is not None:
+                sub += " AND verdict = ?"
+                params.append(verdict)
+            where += (" AND " if where else "WHERE ") + f"run_id IN ({sub})"
         sql = f"SELECT * FROM runs {where} ORDER BY started_at DESC, run_id DESC"
         if limit is not None:
             sql += " LIMIT ?"

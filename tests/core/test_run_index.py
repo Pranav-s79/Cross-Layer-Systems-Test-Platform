@@ -976,3 +976,43 @@ def test_cli_named_errors_exit_4(preset_index, capsys, argv, message):
 def test_cli_named_on_a_missing_index_exits_4(tmp_path, capsys):
     assert main(["index", "query", "--named", "slowest-stages", "--db", str(tmp_path / "none.sqlite")]) == 4
     assert "no run index" in capsys.readouterr().err
+
+
+def test_runs_filter_by_contract_and_contract_verdict(history):
+    cid = "pipeline.rx_accounted"
+    everyone = history.runs()
+    with_it = history.runs(contracts=[cid])
+    assert {r["run_id"] for r in with_it} == {r["run_id"] for r in everyone if cid in {c["contract_id"] for c in r["contracts"]}}
+    failed = history.runs(contracts=[cid], verdict="fail")
+    assert {r["experiment"] for r in failed} == {"sensor-pipeline-silent-drop"}
+    verdict_of = lambda r: next(c["verdict"] for c in r["contracts"] if c["contract_id"] == cid)  # noqa: E731
+    assert {verdict_of(r) for r in history.runs(contracts=[cid], verdict="pass")} == {"pass"}
+    assert history.runs(contracts=[cid], verdict="skipped") == []
+    # Any match, newest first, combined with the other filters.
+    other = next(c["contract_id"] for r in everyone for c in r["contracts"] if c["contract_id"] != cid)
+    assert {r["run_id"] for r in history.runs(contracts=[cid, other])} >= {r["run_id"] for r in with_it}
+    assert len(history.runs(contracts=[cid], limit=2)) == 2
+    assert {r["experiment"] for r in history.runs(contracts=[cid], experiment="sensor-pipeline-baseline")} == {
+        "sensor-pipeline-baseline"}
+    assert history.runs(contracts=[cid], since=parse_since("2999-01-01")) == []
+
+
+def test_cli_index_runs_contract(tmp_path, runs_dir, capsys):
+    db = str(tmp_path / "i.sqlite")
+    main(["index", "add", str(runs_dir), "--db", db])
+    capsys.readouterr()
+    cid = "pipeline.rx_accounted"
+    assert main(["index", "runs", "--db", db, "--contract", cid, "--verdict", "fail", "--json"]) == 0
+    [run] = json.loads(capsys.readouterr().out)["runs"]
+    assert run["experiment"] == "sensor-pipeline-silent-drop"
+    assert main(["index", "runs", "--db", db, "--contract", cid]) == 0
+    assert "2 run(s)" in capsys.readouterr().out
+    # The run verdict filter is still the default meaning without --contract.
+    assert main(["index", "runs", "--db", db, "--verdict", "skipped"]) == 0
+    assert "0 run(s)" in capsys.readouterr().out
+    assert main(["index", "runs", "--db", db, "--contract", cid, "--contract", "no.such", "--contract", "nope.too"]) == 4
+    err = capsys.readouterr().err
+    assert "'no.such'" in err and "'nope.too'" in err and cid not in err
+    with pytest.raises(SystemExit):
+        main(["index", "runs", "--db", db, "--contract", cid, "--verdict", "green"])
+    assert "unknown verdict 'green'" in capsys.readouterr().err
