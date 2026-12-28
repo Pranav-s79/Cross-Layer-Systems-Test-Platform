@@ -476,6 +476,34 @@ with a one-line reason and take the next one.
   id the index has never seen with exit 4 and a message naming it. Tests:
   filter by contract, by contract plus verdict, unknown id, and the `--json`
   output; document in `docs/tooling.md`.
+- [ ] **`crosslayer regressions --junit PATH`.** `run`, `suite`, `mutate` and
+  `test-contracts` write JUnit XML, but `regressions` (exit 1 on a regression)
+  only prints text or JSON, so CI cannot show each regression as a failed test.
+  Add `--junit PATH` with one `<testcase>` per experiment compared (name = the
+  experiment): a regression is a `<failure>` whose message names the kind
+  (verdict flip, newly failing contract, timing, violation time) and the first
+  run where it appeared; an experiment with no regression passes. The exit
+  code is unchanged. Tests: one regressed and one clean experiment give
+  exactly one failure, `--kind` filtering is reflected, an unwritable path
+  exits 4 naming it; document in `docs/tooling.md`.
+- [ ] **`crosslayer requirements --fail-on unproven`.** `requirements` prints
+  which requirements have contracts and passing runs, but always exits 0, so a
+  release gate cannot require traceability. Add `--fail-on
+  uncovered|unproven` (default: never fail): `uncovered` exits 1 if any
+  requirement has no contract, `unproven` also exits 1 if any has no passing
+  run in `--runs`. Print the offending requirement ids on stderr; reject an
+  unknown level with a message listing the choices. Tests: all three levels on
+  a fixture with one uncovered and one unproven requirement, `--json` still
+  prints the full document, no `--runs` with `unproven` is an error naming
+  the flag; document in `docs/tooling.md`.
+- [ ] **`crosslayer triage --fail-on-new`.** `triage --new-since DATE` lists
+  failure groups first seen on or after a date, but a nightly job cannot turn
+  that into a signal. Add `--fail-on-new`, which requires `--new-since` (a
+  message naming both flags otherwise) and exits 1 when at least one new group
+  exists, printing each new group's id and size on stderr. Output on stdout is
+  unchanged. Tests: no new groups exits 0, a new group exits 1 and is named,
+  `--fail-on-new` without `--new-since` is a usage error, `--json` combined
+  with the flag keeps the document intact; document in `docs/tooling.md`.
 
 Coverage-only items below are lower priority: take them only when no
 capability item above is open, and prefer folding such tests into a feature.
